@@ -6,6 +6,7 @@ import VerifiedExternCTools.Elf
 import VerifiedExtern.Hygiene
 import Lean.Setup
 import Lean.Data.Json
+import Lean.Compiler.FFI
 
 /-!
 # `verified_extern_c_imagecheck <request.json>`: the link audit at the `clang` level
@@ -25,8 +26,8 @@ does the rest (PLAN.md, *Merged image check and replay*):
    no global symbol other than those, each once as a function, and refers to no verified symbol.
    Every linked module with a C binding must have its unit object linked.
 2. **The callers.** Each caller object is byte-identical to its checked recompilation (made by the
-   script), defines no symbol with a verified prefix, and refers only to verified symbols of the
-   inventory.
+   script, which pins its SHA-256 in the request), defines no symbol with a verified prefix, and
+   refers only to verified symbols of the inventory.
 3. **The link.** It links the image itself, from exactly the unit and caller objects, Lake's
    `-rdynamic` for an executable that supports the interpreter, and the toolchain's own link flags
    (no consumer link argument: the script refuses any), with the checked link profile:
@@ -43,10 +44,15 @@ does the rest (PLAN.md, *Merged image check and replay*):
 5. **The image.** Every symbol of the inventory is defined exactly once in the image's symbol
    table, as a function; no other symbol with a verified prefix is global.
 
-Only then does the image move to `elf/`, and it writes `image.json`: the image's path (relative to
-the record's directory, so that the directory can be copied whole) and SHA-256, the link, every
-input with its digest, the unit objects and callers, the bindings, and the inventory and setup files
-with the digests of every artifact they name, which the replay
+The toolchain must be the one this checker was built with (its `lean --githash`, and its own
+`clang`), and the toolchain's link flags are derived here from that installation (Lake's
+`LeanInstall.ccLinkFlags`), not read from the request.
+
+When every step has passed, it writes `image.json` in the staging directory, then moves the image
+to `elf/` and the record next to it (removing both if that fails). The record holds the image's
+path (relative to the record's directory, so that the directory can be copied whole) and SHA-256,
+the link, every input with its digest, the unit objects and callers, the bindings, and the
+inventory and setup files with the digests of every artifact they name, which the replay
 (`lake run verified_extern_replay --image EXE`) checks and replays. Before anything else it removes
 the outputs of an earlier run, so a run that fails leaves no image and no record.
 
@@ -211,9 +217,27 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     if ← f.pathExists then IO.FS.removeFile f
   for d in [dir / "elf", dir / "stage", dir / "replay"] do
     if ← d.pathExists then IO.FS.removeDirAll d
+  -- Every field the record needs, before anything is linked.
+  let target ← lift "the request" (req.getObjVal? "target")
+  let toolchain ← lift "the request" (req.getObjVal? "toolchain")
+  let sharedLean ← lift "the request" (req.getObjValAs? Bool "sharedLean")
   unless (← sha256File invFile) == invSha && (← sha256File setupFile) == setupSha do
     fail s!"the inventory {invFile} or the setup file {setupFile} changed after the reader read \
       them"
+  -- The toolchain is the one this checker was built with: its `lean` has this checker's githash,
+  -- and the compiler is its own `clang`. The link flags are derived from it below, not read from
+  -- the request.
+  let githash ← lift "the request" (toolchain.getObjValAs? String "githash")
+  let leanCmd := (System.FilePath.mk sysroot / "bin" / "lean").toString
+  let leanOut ← (IO.Process.output { cmd := leanCmd, args := #["--githash"] }).toBaseIO
+  let sysrootHash := match leanOut with
+    | .ok o => if o.exitCode == 0 then o.stdout.trimAscii.toString else ""
+    | .error _ => ""
+  unless githash == Lean.githash && sysrootHash == Lean.githash do
+    fail s!"the request's toolchain ({githash}, at {sysroot}, whose `lean` reports \
+      `{sysrootHash}`) is not the one this checker was built with ({Lean.githash})"
+  unless cc == (System.FilePath.mk sysroot / "bin" / "clang").toString do
+    fail s!"the request's C compiler `{cc}` is not the toolchain's `clang`"
   -- The snapshot names exactly the setup's artifacts.
   let setup ← parseFile "the setup" setupFile
   let arts ← lift s!"the setup {setupFile}" do
@@ -284,11 +308,18 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let callersJ ← lift "the request" do (← req.getObjVal? "callers").getArr?
   let mut callers : Array (String × String × String × String) := #[]
   for c in callersJ do
-    let (m, o, re, cFile) ← lift "the request" do
+    let (m, o, re, reSha, cFile) ← lift "the request" do
       return ((← c.getObjValAs? String "module" : String),
         (← c.getObjValAs? String "object" : String),
-        (← c.getObjValAs? String "recompiled" : String), (← c.getObjValAs? String "c" : String))
+        (← c.getObjValAs? String "recompiled" : String),
+        (← c.getObjValAs? String "recompiledSha256" : String),
+        (← c.getObjValAs? String "c" : String))
     let bytes ← IO.FS.readBinFile o
+    -- The recompilation is the one the script made from the checked C file: its digest is pinned
+    -- in the request, so replacing both files with other matching bytes is refused too.
+    unless (← sha256File re) == reSha do
+      fail s!"the checked recompilation {re} of `{m}` is not the one the image check made (its \
+        SHA-256 was {reSha})"
     unless bytes == (← IO.FS.readBinFile re) do
       fail s!"the caller object {o} of `{m}` is not its checked recompilation {re}"
     let f ← match read bytes with
@@ -313,7 +344,11 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let exeOnly ← lift "the request" (req.getObjValAs? (Array String) "exeOnlyLinkArgs")
   unless exeOnly == #[] || exeOnly == #["-rdynamic"] do
     fail s!"the executable's own link arguments are {exeOnly.toList}, not Lake's"
-  let toolchainArgs ← lift "the request" (req.getObjValAs? (Array String) "toolchainLinkArgs")
+  -- The toolchain's own link flags (Lake's `LeanInstall.ccLinkFlags` for its bundled `clang`),
+  -- from the runtime this checker is linked with, which is the pinned toolchain's (checked above).
+  let toolchainArgs := #["-L", (System.FilePath.mk sysroot / "lib" / "lean").toString] ++
+    Lean.Compiler.FFI.getInternalLinkerFlags sysroot ++
+    Lean.Compiler.FFI.getLinkerFlags' (linkStatic := !sharedLean)
   let lakeArgs := objects ++ exeOnly ++ toolchainArgs
   IO.FS.createDirAll (dir / "stage")
   let out := dir / "stage" / name
@@ -415,17 +450,12 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
       fail s!"the artifact {p} changed after the reader read it (its SHA-256 was {h}, and is {h'})"
   unless (← sha256File invFile) == invSha && (← sha256File setupFile) == setupSha do
     fail s!"the inventory {invFile} or the setup file {setupFile} changed during the check"
-  -- Every check has passed: publish the image.
+  -- Every check has passed. The record is written in the staging directory first; then the image
+  -- moves to `elf/` and the record next to it. If publishing fails, neither is left behind.
   let imageSha ← sha256File out
-  IO.FS.createDirAll (dir / "elf")
-  IO.FS.rename out (dir / "elf" / name)
-  IO.FS.removeDirAll (dir / "stage")
-  let out := dir / "elf" / name
-  unless (← sha256File out) == imageSha do fail s!"the image {out} changed while it was published"
   let obj := Json.mkObj
   let record := obj [("schema", "verified_extern.c.image-1"), ("status", "image-checked"),
-    ("level", "clang"), ("target", ← lift "the request" (req.getObjVal? "target")),
-    ("toolchain", ← lift "the request" (req.getObjVal? "toolchain")),
+    ("level", "clang"), ("target", target), ("toolchain", toolchain),
     ("image", s!"elf/{name}"), ("sha256", imageSha),
     ("link", obj [("command", Lean.toJson cmd), ("arguments", Lean.toJson all),
       ("profile", Lean.toJson (profile.push "-Wl,--no-gc-sections"))]),
@@ -441,7 +471,26 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     ("setup", obj [("path", setupFile.toString), ("sha256", setupSha)]),
     ("artifacts", Json.arr <| snapshot.map fun (m, f, h) =>
       obj [("module", m), ("path", f), ("sha256", h)])]
-  IO.FS.writeFile (dir / "image.json") (record.pretty ++ "\n")
+  let stagedRecord := dir / "stage" / "image.json"
+  IO.FS.writeFile stagedRecord (record.pretty ++ "\n")
+  let published := dir / "elf" / name
+  let publish : IO (Except String Unit) := do
+    IO.FS.createDirAll (dir / "elf")
+    IO.FS.rename out published
+    unless (← sha256File published) == imageSha do
+      return .error s!"the image {published} changed while it was published"
+    IO.FS.rename stagedRecord (dir / "image.json")
+    IO.FS.removeDirAll (dir / "stage")
+    return .ok ()
+  let unpublish : IO Unit := do
+    for f in [dir / "image.json"] do
+      if ← f.pathExists then IO.FS.removeFile f
+    if ← (dir / "elf").pathExists then IO.FS.removeDirAll (dir / "elf")
+  match ← publish.toBaseIO with
+  | .ok (.ok ()) => pure ()
+  | .ok (.error why) => unpublish; fail why
+  | .error e => unpublish; fail s!"cannot publish the image: {e}"
+  let out := published
   IO.println s!"verified_extern_imagecheck: {name}: {units.size} unit object(s) with \
     {symbols.size} verified symbol(s), {callers.size} caller object(s), {toAudit.size} toolchain \
     input(s) audited; the checked image is {out}"

@@ -5,11 +5,13 @@
 # The C backend's image check and replay (c/lakefile.lean, PLAN.md *Merged image check and
 # replay*), milestone 1 at the `clang` level, on stand-ins (decision 9 a). Run in c/ after
 # `lake build verified_extern_c_read verified_extern_c_units verified_extern_c_imagecheck
-# verified_extern_c_replay c_examples_demo c_examples_difftest c_examples_unreferenced`.
-# - `c_examples_demo`, `c_examples_difftest` and `c_examples_unreferenced` are image-checked and
-#   replay-checked, and each checked image runs with exit status 0 (the difftest with no
-#   disagreement); the checked link has `BIND_NOW`, and keeps the section of `vx_xorshift64`,
-#   which `c_examples_unreferenced` never calls and Lake's own link (`--gc-sections`) drops.
+# verified_extern_c_replay c_examples_demo c_examples_difftest c_examples_unreferenced
+# c_examples_postponed`.
+# - `c_examples_demo`, `c_examples_difftest`, `c_examples_unreferenced` and `c_examples_postponed`
+#   (whose root's code generation Lake postpones to `leanir`) are image-checked and replay-checked,
+#   and each checked image runs with exit status 0 (the difftest with no disagreement); the
+#   checked link has `BIND_NOW`, and keeps the section of `vx_xorshift64`, which
+#   `c_examples_unreferenced` never calls and Lake's own link (`--gc-sections`) drops.
 # - Must fail, each with its message:
 #   - a unit object changed after the facet compiled it: the checker, run again on the saved
 #     request with the object replaced by a changed copy (in a scratch copy of the image check's
@@ -20,6 +22,9 @@
 #   - a spec proved from a theorem the kernel never checked (`c_skip_kernel`): it passes the image
 #     check, and the replay refuses it (a throwaway build);
 #   - an artifact changed after the reader read it: the checker on a scratch request;
+#   - a scratch request naming another toolchain, one whose caller object and recompilation are
+#     both replaced by other matching bytes, and one without its `target`: the checker refuses
+#     each, and publishes no image;
 #   - a record whose bindings summary, or whose artifact list, disagrees with its inventory or
 #     setup: the replay of a scratch record;
 #   - a consumer link argument (`c_reject_link_args`), and an executable whose root is a library's
@@ -37,7 +42,7 @@ trap 'rm -rf "$tmp"' EXIT
 img() { echo ".lake/build/verified_extern/image/verified_extern_c/$1"; }
 
 # The examples: image check, replay, and the checked image runs.
-for exe in c_examples_demo c_examples_difftest c_examples_unreferenced; do
+for exe in c_examples_demo c_examples_difftest c_examples_unreferenced c_examples_postponed; do
   if out=$(lake run verified_extern_imagecheck "$exe" 2>&1) && has "$out" "\`$exe\` is image-checked"; then
     echo "c-image: $exe: image-checked"
   else
@@ -134,6 +139,38 @@ if out=$("$checker" "$tmp/artifact.json" 2>&1); then fail "the checker accepted 
 elif has "$out" "$want"; then echo "c-image: a changed artifact: the image check refuses it"
 else fail "the checker refused a changed artifact, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 [ ! -e "$tmp/demo/elf" ] || fail "the refused image check published its image"
+
+# MUST FAIL the image check: scratch requests naming another toolchain, with a caller object and
+# its recompilation both replaced by other matching bytes, and without a `target`.
+reqedit() {
+  python3 -I - "$tmp/demo/request.json" "$tmp/req-$1.json" "$1" "$tmp" <<'PY'
+import json, shutil, sys
+req, kind, tmp = json.load(open(sys.argv[1])), sys.argv[3], sys.argv[4]
+if kind == "toolchain": req["toolchain"]["githash"] = "0" * 40
+elif kind == "target": del req["target"]
+else:
+    c = req["callers"][0]
+    for k in ["object", "recompiled"]:
+        copy = f"{tmp}/caller-{k}.o"
+        shutil.copyfile(c[k], copy)
+        open(copy, "ab").write(b"\0")
+        if k == "object": req["objects"] = [copy if o == c[k] else o for o in req["objects"]]
+        c[k] = copy
+json.dump(req, open(sys.argv[2], "w"))
+PY
+}
+for spec in "toolchain:is not the one this checker was built with" \
+    "caller:the checked recompilation $tmp/caller-recompiled.o of" \
+    "target:property not found: target"; do
+  kind=${spec%%:*}; want=${spec#*:}
+  reqedit "$kind"
+  mkdir -p "$tmp/demo/elf"; : > "$tmp/demo/elf/c_examples_demo"; : > "$tmp/demo/image.json"
+  if out=$("$checker" "$tmp/req-$kind.json" 2>&1); then fail "the checker accepted a request with an edited $kind"
+  elif has "$out" "$want"; then echo "c-image: a request with an edited $kind: the image check refuses it"
+  else fail "the checker refused a request with an edited $kind, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+  [ ! -e "$tmp/demo/elf" ] && [ ! -e "$tmp/demo/image.json" ] ||
+    fail "the refused image check (edited $kind) published an image or a record"
+done
 
 # MUST FAIL the replay: a record whose summary or artifacts disagree with its inventory and setup
 # (fresh scratch records from the checker, each edited in one field).

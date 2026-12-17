@@ -40,8 +40,8 @@ Milestone 1's `c` part at the `clang` level, built ahead of its producers agains
 - The replay, `lake run verified_extern_replay --image EXE`: the digests of the image, its inventory
   and every artifact, then the kernel on each binding module's closure, in a fresh process.
 - `scripts/c-image.sh`: the examples image-checked, replayed and run from their checked images, and
-  the image-level must-fail fixtures (a changed unit object, a changed image, a missing facet, a
-  spec proved from a theorem the kernel never checked).
+  the image-level must-fail fixtures (among them a changed unit object, a changed image, a missing
+  facet, and a spec proved from a theorem the kernel never checked).
 
 What remains for milestone 1 is to replace the stand-ins by the producers' interfaces (*Waiting
 on*): then the facet compiles the frontend's elaborated unit and revalidates its header record, the

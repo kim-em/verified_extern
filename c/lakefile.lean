@@ -977,23 +977,25 @@ def facetCheck (exported : Bool) (mod : Module) : FetchM (Job FilePath) := do
    refused;
 3. takes the SHA-256 of every artifact of the linked modules (their `.olean` and `.ir` parts),
    which the checker requires again at the end and the record holds; elaborates each linked module
-   again from its source with the exact artifacts of its imports and requires the same `.olean`
-   parts, `.ir` parts and C file, so the C the callers are compiled from is Lean's output for the
-   very `.olean` the reader checks; then runs the C reader on the executable's root with the exact
-   artifacts (`--setup`), which checks every binding of every linked module and the extern hygiene
-   of all of them, and lists every binding (`verified_extern_c_units --all`): the image's
-   inventory;
+   again from its source with the exact artifacts of its imports and Lake's setup for this build
+   (its `setup` facet), running `leanir` after it where Lake postpones code generation
+   (`compiler.postponeCompile`), and requires the same `.olean` parts, `.ir` parts and C file, so
+   the C the callers are compiled from is Lean's output for the very `.olean` the reader checks;
+   then runs the C reader on the executable's root with the exact artifacts (`--setup`), which
+   checks every binding of every linked module and the extern hygiene of all of them, and lists
+   every binding (`verified_extern_c_units --all`): the image's inventory;
 4. compiles each linked module's C file again, with the toolchain's C compiler and Lake's
    arguments for it, and requires the result to be byte-identical to the caller object that is
    linked, as `asm_extern`'s image check does (the object records the base name of the C file it
    was compiled from: the build directory's `<module>.c` or the artifact cache's `<hash>.c`, so both
    names are tried; an object built with `-g` elsewhere records other paths and is refused, so
-   rebuild it here);
+   rebuild it here); the request pins the digest of each recompilation;
 5. writes the request and runs `verified_extern_c_imagecheck` on it, which audits the unit objects
    against their records and the inventory, performs the link itself from the checked objects and
-   the toolchain's own flags in the checked link profile (`-Wl,-z,now`, and `-Wl,--no-gc-sections`
-   last), audits every input the linker consumed, and only then publishes the checked image and
-   writes `image.json` (`VerifiedExternCTools/ImageCheck.lean`).
+   the toolchain's own flags (which it derives itself from the toolchain it was built with, and
+   requires the request to name) in the checked link profile (`-Wl,-z,now`, and
+   `-Wl,--no-gc-sections` last), audits every input the linker consumed, and only then writes
+   `image.json` and publishes it with the checked image (`VerifiedExternCTools/ImageCheck.lean`).
 
 The checked image is `.lake/build/verified_extern/image/<package>/<exe>/elf/<file>`, not the file
 Lake links; ship that copy. The checker can be run again on the saved `request.json` without a
@@ -1139,34 +1141,60 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
     -- the C file the callers are recompiled from is Lean's output for the very `.olean` the
     -- reader checks, not a file that could have been replaced after Lean wrote it.
     IO.FS.createDirAll (dir / "elab" / "tmp")
+    -- Lake's setup of each module comes from its `setup` facet for this build (the setup file
+    -- Lake wrote is not restored with artifacts from the cache, and may be stale). A module whose
+    -- code generation Lake postpones (`compiler.postponeCompile`, under the module system) is
+    -- elaborated without `-c`, and its IR and C file come from `leanir`, as in Lake's `irArts`.
+    let tmpEnv := env.push ("TMPDIR", some (dir / "elab" / "tmp").toString)
     let mut elabCmds : Array IO.Process.SpawnArgs := #[]
-    let mut elabOuts : Array (Module × FilePath) := #[]
+    let mut elabOuts : Array (Module × FilePath × Option Lean.ModuleSetup) := #[]
     for (m, _) in irs do
-      let some lakeSetup := (Lean.Json.parse (← IO.FS.readFile m.setupFile)).toOption
-        | error s!"verified_extern: cannot read Lake's setup file {m.setupFile} of `{m.name}`"
+      let lakeSetup ← (← m.setup.fetch).await
+      let postponed := lakeSetup.isModule &&
+        Lean.Compiler.compiler.postponeCompile.get lakeSetup.options.toOptions
       let mi ← (← m.transImports.fetch).await
       let mine := mi.foldl (init := ({} : Lean.NameMap Lean.ImportArtifacts)) fun acc d =>
         match importArts.find? d.name with
         | some a => acc.insert d.name a
         | none => acc
-      let some (.obj fields) := some lakeSetup
-        | error s!"verified_extern: {m.setupFile} is not an object"
-      let mSetup := Lean.Json.obj (fields.insert "importArts" (Lean.toJson mine))
+      let mSetup := { lakeSetup with importArts := mine }
       let od := dir / "elab" / m.name.toString
       IO.FS.createDirAll od
-      IO.FS.writeFile (od / "setup.json") mSetup.compress
-      elabCmds := elabCmds.push { cmd := lean.lean.toString, env := env.push ("TMPDIR",
-        some (dir / "elab" / "tmp").toString), args := m.weakLeanArgs ++ m.leanArgs ++
-        #[m.leanFile.toString, "-o", (od / "m.olean").toString, "-i", (od / "m.ilean").toString,
-          "-c", (od / "m.c").toString, "--setup", (od / "setup.json").toString] }
-      elabOuts := elabOuts.push (m, od)
-    for (out, ((m, od), (_, a))) in (← runPool (← parallelism) elabCmds).zip (elabOuts.zip irs) do
+      IO.FS.writeFile (od / "setup.json") (Lean.toJson mSetup).compress
+      let cArgs := if postponed then #[] else #["-c", (od / "m.c").toString]
+      let args := m.weakLeanArgs ++ m.leanArgs ++ #[m.leanFile.toString, "-o",
+        (od / "m.olean").toString, "-i", (od / "m.ilean").toString] ++ cArgs ++
+        #["--setup", (od / "setup.json").toString]
+      elabCmds := elabCmds.push { cmd := lean.lean.toString, env := tmpEnv, args }
+      -- `leanir` imports the module itself: from the outputs just written.
+      let own := Lean.ImportArtifacts.ofArrays #[#[od / "m.olean", od / "m.olean.server",
+        od / "m.olean.private"]]
+      let irSetup := if postponed then some { mSetup with importArts := mine.insert m.name own }
+        else none
+      elabOuts := elabOuts.push (m, od, irSetup)
+    let elabRes ← runPool (← parallelism) elabCmds
+    let mut irCmds : Array IO.Process.SpawnArgs := #[]
+    for (out, (m, od, irSetup?)) in elabRes.zip elabOuts do
       match out with
       | .ok o =>
         unless o.exitCode == 0 do
           error s!"verified_extern: `{m.name}` does not elaborate again with the exact artifacts \
             of its imports:\n{o.stdout}{o.stderr}"
       | .error e => error s!"verified_extern: could not elaborate `{m.name}` again: {e}"
+      if let some irSetup := irSetup? then
+        IO.FS.writeFile (od / "ir-setup.json") (Lean.toJson irSetup).compress
+        let args := #[(od / "ir-setup.json").toString, (od / "m.ir").toString,
+          (od / "m.c").toString]
+        irCmds := irCmds.push { cmd := lean.leanir.toString, env := tmpEnv, args }
+    let irPostponed := elabOuts.filter (·.2.2.isSome)
+    for (out, (m, _, _)) in (← runPool (← parallelism) irCmds).zip irPostponed do
+      match out with
+      | .ok o =>
+        unless o.exitCode == 0 do
+          error s!"verified_extern: `leanir` fails on `{m.name}`, elaborated again:\n\
+            {o.stdout}{o.stderr}"
+      | .error e => error s!"verified_extern: could not run `leanir` on `{m.name}`: {e}"
+    for ((m, od, _), (_, a)) in elabOuts.zip irs do
       let some c := a.c? | error s!"verified_extern: the build result of `{m.name}` has no C file"
       let pairs : Array (String × Option FilePath × FilePath) := #[
         ("the `.olean`", some a.olean.path, od / "m.olean"),
@@ -1240,7 +1268,8 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
         error s!"verified_extern: the checked recompilation of {cFile} failed:\n{out.stderr}"
       if (← IO.FS.readBinFile o) == (← IO.FS.readBinFile re) then
         callerJson := callerJson.push <| Lean.Json.mkObj [("module", m.name.toString),
-          ("object", o.toString), ("recompiled", re.toString), ("c", cFile.toString)]
+          ("object", o.toString), ("recompiled", re.toString),
+          ("recompiledSha256", ← sha256File re), ("c", cFile.toString)]
       else
         for (_, src, _, _) in alts do
           IO.FS.createDirAll (src.parent.getD dir)
@@ -1265,7 +1294,8 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
             {alts.toList.map (·.1)}; the recompiled object is {re}): it was built with other \
             options, or restored from elsewhere. Remove it and run `lake build` again"
       callerJson := callerJson.push <| Lean.Json.mkObj [("module", m.name.toString),
-        ("object", o.toString), ("recompiled", alt.toString), ("c", cFile.toString)]
+        ("object", o.toString), ("recompiled", alt.toString),
+        ("recompiledSha256", ← sha256File alt), ("c", cFile.toString)]
     -- 5. The request: the parts of Lake's link command for the executable (`buildLeanExeSync`),
     -- with no consumer argument (refused above).
     let req := Lean.Json.mkObj [("schema", "verified_extern.c.imagecheck-request-1"),
@@ -1276,8 +1306,7 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
       ("sysroot", lean.sysroot.toString),
       ("objects", Lean.toJson (info.objs.map (·.toString))),
       ("exeOnlyLinkArgs", Lean.toJson exe.exeOnlyLinkArgs),
-      ("toolchainLinkArgs", Lean.toJson (#["-L", lean.leanLibDir.toString] ++
-        lean.ccLinkFlags exe.sharedLean)),
+      ("sharedLean", Lean.toJson exe.sharedLean),
       ("artifacts", Lean.Json.arr artJson),
       ("inventorySha256", invSha), ("setupSha256", setupSha),
       ("callers", Lean.Json.arr callerJson),
@@ -1537,6 +1566,12 @@ verified section survives the image check's link). -/
 lean_exe c_examples_unreferenced where
   srcDir := "examples"
   root := `ExamplesUnreferenced
+
+/-- A root whose code generation Lake postpones to `leanir` (`ExamplesPostponed`). -/
+lean_exe c_examples_postponed where
+  srcDir := "examples"
+  root := `ExamplesPostponed
+  leanOptions := #[⟨`compiler.postponeCompile, true⟩]
 
 /-! ## Must-fail fixtures (scripts/c-backend.sh)
 

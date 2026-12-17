@@ -115,6 +115,7 @@ jobs:
           lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units \
             verified_extern_c_imagecheck verified_extern_c_replay \
             Examples Examples:static c_examples_demo c_examples_difftest c_examples_unreferenced \
+            c_examples_postponed \
             2>&1 | tee build.log
           ! grep -E '^warning:' build.log
 
@@ -140,6 +141,7 @@ jobs:
           scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesDemo
           scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesDifftest
           scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesUnreferenced
+          scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesPostponed
           scripts/semantic-audit.sh c --src tests --prefix vx_ Accept
 
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
