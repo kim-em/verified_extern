@@ -26,7 +26,7 @@ def manifestUnits (m : Manifest) : Except String (Array Name) := do
 /-- The C backend's validator. It re-derives the binding from the spec's statement in the final
 environment (`Statement.decode`, as the backend does in the attribute) and compares it with the
 manifest: the symbol, the units with their files and source hashes, the declaration, the scalar
-signature and the compiler (`clang`). -/
+signature and the compiler (`clang` or `lvcc`). -/
 def cValidator : Validator where
   id := backendId
   symbolPrefix := VerifiedExternC.symbolPrefix
@@ -45,8 +45,9 @@ def cValidator : Validator where
         throw s!"the spec `{m.spec}` gives the {k} {v.compress}, but the manifest of `{m.decl}` \
           records {(m.backendFields.lookup k).map (·.compress)}"
     if let .error e := scalarOnly m.signature then throw s!"`{m.decl}`: {e}"
-    unless m.compiler == some `clang do
-      throw s!"`{m.decl}` records the compiler {m.compiler}; the C backend builds with `clang` only"
+    unless m.compiler == some `clang || m.compiler == some `lvcc do
+      throw s!"`{m.decl}` records the compiler {m.compiler}; the C backend builds with `clang` or \
+        `lvcc` only"
     let ok ← (runMeta env (withTransparency .all <| isDefEq s.fn (mkConst m.decl)) : IO _)
     unless ok do throw s!"the spec `{m.spec}` is not about `{m.decl}`"
 

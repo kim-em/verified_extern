@@ -47,6 +47,39 @@ What remains for milestone 1 is to replace the stand-ins by the producers' inter
 on*): then the facet compiles the frontend's elaborated unit and revalidates its header record, the
 source hash becomes the AST hash, and the specs are real proofs.
 
+## Milestone 1b: the `lvcc` compiler, object-built (draft, on the stand-ins)
+
+On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c-compiler#290 item
+1, landed in #298 at `920b53e6a`, docs/LVCC-COMPILE.md there).
+
+- The attribute and the validator accept `(compiler := lvcc)` (and the option
+  `verified_extern.compiler`). For such a unit the `verified_extern.o` facet keeps every check of
+  the `clang` level, clang checks the snapshot without compiling it, and the pinned `lean-cc`
+  compiles the unit's bytes with `-fvcc-ast-record=`; `lean-cc --check-ast-record` must accept the
+  record for the object, whose producer digest must be the pinned file's. `unit.json` records the
+  compiler, the pin, the record's digest, the post-intake unit's digest, the proof identity
+  (`identity.json`, `AstRecord.identity`) and its digest, and the clang flags `lean-cc` cannot
+  express. Any flag outside the facet's table is refused, and so is any diagnostic `lean-cc`
+  prints.
+- The pin: `c/lean-cc-rev`, built by `scripts/lean-cc-pin.sh` into `c/.lake/lean-cc/<rev>/` with
+  `pin.json`; the facet runs that file only, after checking its digest (no path or variable).
+- The image check (link audit) takes mixed images: each unit's compiler must be the one its
+  bindings' manifests select, and an `lvcc` unit's record must still have its digest and pass the
+  pinned `lean-cc`'s check again. Its level stays `clang`: image-checked at `lvcc` is milestone 8.
+- `--min-level lvcc` (the reader) accepts the `lvcc` bindings and refuses the `clang` ones.
+- Examples: `Examples.Mix` (phase 0's function, a file unit with a quoted include) and
+  `Examples.Rotl` (inline, with a `static` helper), linked by Lake's own PIE link with four clang
+  units into `c_examples_difftest` (six bindings, zero disagreements), which is image-checked,
+  replayed and run from its checked image.
+- Must-fail: a unit outside `lean-cc`'s slices (a thread-local object, refused with `lean-cc`'s
+  error naming it), a unit that includes `lean.h`, one unit with two compilers, a wrong pin (another
+  digest, another commit), an AST record changed after the facet, a tampered record with its digest
+  updated, another unit's record for the object, and another `lean-cc`.
+
+Not covered: nothing compares the record's proof identity with the unit a proof is about until
+the stand-ins give way to the frontend's elaborated unit and `C.CImplements`; and `lean-cc` has no
+PIC yet, so an `lvcc` unit is for executables (`-fPIC` is given to it as `-fPIE`).
+
 ## Milestone 0: lean-cc into asm_extern
 
 Complete, under PLAN.md's milestone-0 text (the fixture is the normalised assembly). Under the
@@ -94,7 +127,8 @@ lists them; each stays here until its interface is published. Since decision 6d 
 | `lean-verified-c-compiler` milestone 14's rest: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 (`lvcc`) | proposed, #236 |
 | `lean-ffi-proofs`' `LeanCImplements.link` and `.transport`, and a checked `StartupOK` proof for the linked C unit list | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
-| `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started |
+| `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started (#290 item 2) |
+| `lean-verified-c-compiler`'s `lvcc-compile`: one unit compiled with an AST record, and its check | milestone 1b | published (#290 item 1, #298); pinned at `920b53e6a` (`c/lean-cc-rev`) |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 6 at the `lvcc` level (milestone 8) | not started |
 | Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |

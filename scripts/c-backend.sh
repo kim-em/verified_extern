@@ -2,18 +2,25 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
-# The C backend (c/), milestone 1 at the `clang` level, on stand-ins (decision 9 a). Run in c/ after
+# The C backend (c/), milestone 1 at the `clang` level and milestone 1b's `lvcc` compiler
+# (object-built), on stand-ins (decision 9 a). Run in c/ after `scripts/lean-cc-pin.sh` and
 # `lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units
 # Examples Examples:static c_examples_demo c_examples_difftest`.
-# - The examples: the known answers (`c_examples_demo`), the difftest with no disagreement (four
-#   bindings; `Examples.Double` and `Examples.InlineInclude` are inline units, the second with a
-#   quoted include next to its module), the reader as the facet runs it, on the exact artifacts, on
-#   each example module and each executable root, and the library's static archive, which holds the
-#   object of `Examples.Xorshift`, a module neither of their roots imports.
+# - The pinned lean-cc is installed (`scripts/lean-cc-pin.sh --check`).
+# - The examples: the known answers (`c_examples_demo`), the difftest with no disagreement (six
+#   bindings in one image, four compiled by clang and two by lean-cc: `Examples.Double` and
+#   `Examples.InlineInclude` are inline units, the second with a quoted include next to its module;
+#   `Examples.Mix` and `Examples.Rotl` are `lvcc` units, a file with a quoted include and an inline
+#   unit), the reader as the facet runs it, on the exact artifacts, on each example module and each
+#   executable root, and the library's static archive, which holds the object of
+#   `Examples.Xorshift`, a module neither of their roots imports.
+# - The `lvcc` units: the facet's record names `lvcc`, the pin and the AST record, which the pinned
+#   lean-cc accepts for the object again; the reader's `--min-level lvcc` accepts an `lvcc` module
+#   and refuses a `clang` one.
 # - The facet's environment: `--no-build`, `LEAN_CC` and `CPATH` are refused.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
-#   write literally, an inline unit whose source is not a literal, a unit from another module, the
-#   `lvcc` compiler, a non-scalar signature and a spec with a non-standard axiom; the
+#   write literally, an inline unit whose source is not a literal, a unit from another module, a
+#   non-scalar signature and a spec with a non-standard axiom; the
 #   `verified_extern.o` facet of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
@@ -23,22 +30,31 @@
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
 #   symbol (a later `@[extern "vx_fnv1a_word"]` of another type); and a caller C flag outside the
 #   allowlist (`CRejectFlags`). The image-level fixtures are scripts/c-image.sh's.
+# - The `lvcc` must-fail fixtures: the facet of `CRejectLvcc` refuses a unit outside lean-cc's slices
+#   (a thread-local object, with lean-cc's error naming it), a unit that includes `lean.h`, and a
+#   unit whose bindings select two compilers; and a wrong pin (an installation whose `pin.json`
+#   gives another digest, or another commit) is refused before lean-cc runs.
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
 #   that includes a sibling named `unit.c`, and `__FILE__` and `__BASE_FILE__` under the unit's name.
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
-cd "$(dirname "$0")/../c"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root/c"
 fails=0
 fail() { echo "c-backend: $*" >&2; fails=$((fails + 1)); }
 has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
+
+# The pinned lean-cc.
+"$root/scripts/lean-cc-pin.sh" --check || fail "the pinned lean-cc is not installed (scripts/lean-cc-pin.sh)"
+lccdir=".lake/lean-cc/$(tr -d '[:space:]' < lean-cc-rev)"
 
 # The examples.
 if out=$(.lake/build/bin/c_examples_demo 2>&1); then echo "c-backend: c_examples_demo: $out"
 else fail "c_examples_demo failed:"; printf '%s\n' "$out" >&2; fi
 out=$(.lake/build/bin/c_examples_difftest 2>&1) || fail "c_examples_difftest failed"
 printf '%s\n' "$out"
-has "$out" "verified_extern_difftest: 4 bindings, 0 with disagreements" ||
-  fail "c_examples_difftest did not report 4 bindings with 0 disagreements"
+has "$out" "verified_extern_difftest: 6 bindings, 0 with disagreements" ||
+  fail "c_examples_difftest did not report 6 bindings with 0 disagreements"
 # The reader, as the facet runs it on each module, with the exact artifacts Lake fetched for this
 # build (`--setup`): the facet keeps its report, `read.txt`. Each example module, and each
 # executable root with its imports (an extern entry of the root itself is checked too).
@@ -50,7 +66,7 @@ fi
 report() { cat ".lake/build/verified_extern/$1/read.txt" 2>/dev/null || true; }
 for spec in Examples.SipHash:siphash13:vx_siphash13 Examples.Fnv1a:fnv1a:vx_fnv1a_word \
     Examples.Xorshift:xorshift64:vx_xorshift64 Examples.Double:double:vx_double \
-    Examples.InlineInclude:triple:vx_triple; do
+    Examples.InlineInclude:triple:vx_triple Examples.Mix:mix:vx_mix Examples.Rotl:rotl:vx_rotl; do
   IFS=: read -r m d sym <<< "$spec"
   out=$(report "$m")
   if has "$out" "$m.$d as $sym: ok" && has "$out" "verified_extern_read: 1 externs checked"; then
@@ -59,7 +75,7 @@ for spec in Examples.SipHash:siphash13:vx_siphash13 Examples.Fnv1a:fnv1a:vx_fnv1
     fail "the reader did not accept $m.$d as $sym:"; printf '%s\n' "$out" >&2
   fi
 done
-for spec in ExamplesDemo:2 ExamplesDifftest:4; do
+for spec in ExamplesDemo:2 ExamplesDifftest:6; do
   root=${spec%:*}; n=${spec#*:}
   out=$(report "$root")
   if has "$out" "verified_extern_read: $n externs checked"; then
@@ -75,6 +91,38 @@ if printf '%s\n' "$syms" | grep -E ' T vx_xorshift64$' >/dev/null; then
 else
   fail "Examples:static does not define vx_xorshift64"
 fi
+
+# The `lvcc` units: compiled by the pinned lean-cc, with an AST record that it accepts for the object
+# again; and the reader's minimum level.
+for spec in Examples.Mix:lvcc Examples.Rotl:lvcc Examples.Fnv1a:clang Examples.Double:clang; do
+  m=${spec%:*}; want=${spec#*:}
+  u=".lake/build/verified_extern/$m/unit.json"
+  got=$(jq -r .compiler "$u" 2>/dev/null || true)
+  if [ "$got" = "$want" ]; then echo "c-backend: $m is compiled by $want"
+  else fail "$m: the facet's record names the compiler \`$got\`, not \`$want\`"; continue; fi
+  [ "$want" = lvcc ] || continue
+  rec=$(jq -r .lvcc.record "$u"); obj=$(jq -r .object "$u")
+  if [ "$(jq -r .lvcc.leanCc.sha256 "$u")" = "$(jq -r .sha256 "$lccdir/pin.json")" ] &&
+      [ "$(jq -r .lvcc.recordSha256 "$u")" = "$(sha256sum "$rec" | cut -d' ' -f1)" ] &&
+      out=$(env -i LC_ALL=C PATH=/usr/bin:/bin XDG_CACHE_HOME="$tmp/xdg" "$lccdir/lean-cc" \
+        "--check-ast-record=$rec" "$obj" 2>&1) &&
+      has "$out" "(unit SHA-256 $(jq -r .lvcc.unitSha256 "$u"))"; then
+    echo "c-backend: $m: the pinned lean-cc accepts its AST record"
+  else
+    fail "$m: its AST record is not the pinned lean-cc's, or lean-cc refuses it:"; printf '%s\n' "$out" >&2
+  fi
+done
+R=.lake/build/bin/verified_extern_c_read
+setup() { echo ".lake/build/verified_extern/$1/setup.json"; }
+if out=$("$R" --min-level lvcc --setup "$(setup Examples.Mix)" Examples.Mix 2>&1) &&
+    has "$out" "Examples.Mix.mix as vx_mix: ok"; then
+  echo "c-backend: --min-level lvcc accepts Examples.Mix"
+else fail "--min-level lvcc refused Examples.Mix:"; printf '%s\n' "$out" >&2; fi
+want="\`Examples.Fnv1a.fnv1a\` was built with the compiler \`clang\`, below the required level \`lvcc\`"
+if out=$("$R" --min-level lvcc --setup "$(setup Examples.Fnv1a)" Examples.Fnv1a 2>&1); then
+  fail "--min-level lvcc accepted Examples.Fnv1a"
+elif has "$out" "$want"; then echo "c-backend: --min-level lvcc refuses Examples.Fnv1a"
+else fail "--min-level lvcc refused Examples.Fnv1a, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 
 # `--no-build`: the facet is never up to date, and fails before touching its outputs.
 o=.lake/build/verified_extern/Examples.Fnv1a/verified_extern.o
@@ -135,7 +183,6 @@ expectLean() {
 expectLean NotLiteral "the unit \`Reject.NotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
 expectLean InlineNotLiteral "the unit \`Reject.InlineNotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
 expectLean CrossModule "c backend: the unit \`Examples.Fnv1a.unit\` is declared in another module; milestone 1's units must be declared in the binding's own module"
-expectLean Lvcc "c backend: the \`lvcc\` level is milestone 8"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
 expectLean Axiom "verified_extern: \`Reject.Axiom.double.spec\` depends on [Reject.Axiom.trustMe]; only \`propext\`, \`Classical.choice\` and \`Quot.sound\` are allowed"
 
@@ -175,6 +222,49 @@ else
   done
   [ "$fails" -eq 0 ] || printf '%s\n' "$out" >&2
 fi
+
+# The `lvcc` must-fail fixtures, a throwaway build.
+if out=$(LAKE_ARTIFACT_CACHE=false lake build CRejectLvcc:static 2>&1); then
+  fail "CRejectLvcc built"
+else
+  for want in \
+      "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.ThreadLocal.unit\` of \`RejectLvcc.ThreadLocal\` (the \`lvcc\` compiler takes units inside lean-cc's current language slices only)" \
+      "thread_local.c:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
+      "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\`" \
+      "verified_extern: \`RejectLvcc.Mixed\` binds symbols of its C unit with the compilers [clang, lvcc]" \
+      ; do
+    if has "$out" "$want"; then echo "c-backend: CRejectLvcc: refused with \`$want\`"
+    else fail "CRejectLvcc failed, but not with \`$want\`"; fi
+  done
+  for m in ThreadLocal LeanHeader Mixed; do
+    has "$out" "- verified_extern_c/RejectLvcc.$m:verified_extern.o" ||
+      fail "CRejectLvcc: the facet of RejectLvcc.$m did not fail"
+  done
+fi
+
+# A wrong pin: the installation's `pin.json` gives another digest, or another commit (edited in
+# place, and restored on exit). The facet refuses before lean-cc runs. A throwaway build.
+pin="$lccdir/pin.json"
+cp "$pin" "$tmp/pin.json"
+trap 'cp "$tmp/pin.json" "$pin"; rm -rf "$tmp"' EXIT
+for spec in "sha256:has the SHA-256 $(jq -r .sha256 "$tmp/pin.json"), not the $(printf '0%.0s' $(seq 64)) that" \
+    "rev:names the commit \`$(printf 'f%.0s' $(seq 40))\`, not"; do
+  k=${spec%%:*}; want=${spec#*:}
+  case "$k" in
+    sha256) jq --arg v "$(printf '0%.0s' $(seq 64))" '.sha256 = $v' "$tmp/pin.json" > "$pin" ;;
+    rev) jq --arg v "$(printf 'f%.0s' $(seq 40))" '.rev = $v' "$tmp/pin.json" > "$pin" ;;
+  esac
+  if out=$(LAKE_ARTIFACT_CACHE=false lake build Examples.Mix:verified_extern.o 2>&1); then
+    fail "the facet built an lvcc unit with a pin.json of another $k"
+  elif has "$out" "verified_extern: \`Examples.Mix\` selects the \`lvcc\` compiler, but" && has "$out" "$want"; then
+    echo "c-backend: a pin of another $k: refused"
+  else
+    fail "with a pin of another $k, the facet failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2
+  fi
+  cp "$tmp/pin.json" "$pin"
+done
+# The real pin again, for the outputs the later scripts read.
+lake build Examples.Mix:verified_extern.o >/dev/null 2>&1 || fail "Examples.Mix does not build with the restored pin"
 
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
