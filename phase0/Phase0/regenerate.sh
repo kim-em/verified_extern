@@ -6,7 +6,9 @@
 # lean-cc's unit record (`.note.vcc.unit`) holds the source's canonical path, so the compile runs
 # on a copy at a fixed absolute path; the record then holds no working directory (it is `/`),
 # and the output does not depend on where this repository is checked out. The fixed directory is
-# held under a lock (`flock`), so concurrent runs on one host do not share it.
+# held under a lock (`flock`), so concurrent runs on one host do not share it. The path is fixed,
+# so one user at a time owns it: a lock or directory left by another user is reported, not shared
+# (a world-writable directory at a fixed `/tmp` path would let another user swap the source).
 set -eu
 cc=${LEAN_CC:-lean-cc}
 # A path (not a bare command name, which is looked up on PATH) is resolved before the `cd`.
@@ -17,8 +19,14 @@ case $cc in
 esac
 cd "$(dirname "$0")"
 dir=/tmp/verified_extern-phase0
+if [ -e "$dir.lock" ] && [ ! -w "$dir.lock" ]; then
+  echo "regenerate.sh: $dir.lock belongs to another user; remove it or run as that user" >&2; exit 1
+fi
 exec 9>"$dir.lock"
 flock 9
+if [ -e "$dir" ] && [ ! -O "$dir" ]; then
+  echo "regenerate.sh: $dir belongs to another user; remove it or run as that user" >&2; exit 1
+fi
 rm -rf "$dir"
 mkdir -p "$dir"
 cp mix.c "$dir/mix.c"
