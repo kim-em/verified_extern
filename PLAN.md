@@ -114,7 +114,10 @@ holds for every admissible area, and the binder instantiates it with the
 area it constructs from the linked image (*The trust story*); `link` and
 `transport` keep the quantifier. The attribute accepts that form and,
 from milestone 7, the concurrent head that `lean-ffi-proofs` milestone
-5 registers next to it (over the same `FrozenUnits`, symbol and spec),
+5 publishes next to it and this package's registry registers (over the
+same `FrozenUnits`, symbol and spec; the registry lives in
+`verified_extern/core`, which depends on `lean-ffi-proofs/core`, not the
+reverse),
 directly in place of the sequential one, and nothing else; a binding whose
 certificate has the sequential head is sequential-only (*The trust
 story*). The concurrent head's `link` and `transport` must lift its
@@ -126,11 +129,14 @@ modules; without it the concurrent guarantee needs a concurrent
 certificate for the final linked units. For the C backend, its `LeanFnSpec`
 must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*),
 whose ABI classification `sig : LeanSig` (the C argument list after
-erasure, boxed and unboxed) the attribute and the reader both compare
-with EmitC's projection of the final IR signature: its parameter list
-with erased and void parameters dropped, as `EmitC` drops them; the
-erased entries are checked only in the separate ownership
-classification,
+erasure, boxed and unboxed) is checked in two stages, as `asm_extern`
+does (`checkLowering`): the attribute, which installs `@[extern]`
+before Lean compiles the declaration, checks the preliminary lowering
+under a temporary extern registration, and the reader checks it
+definitively against EmitC's projection of the persisted final IR
+signature: its parameter list with erased and void parameters dropped,
+as `EmitC` drops them; the erased entries are checked only in the
+separate ownership classification,
 or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every
@@ -358,7 +364,11 @@ directories show, as `#asm_extern_info` does.
     names, even when object and record agree with each other. Intake
     also takes the frozen `systemFiles` set, which changes what is
     pruned without changing the AST, and `LinkedFrom` names the
-    post-intake unit, so the driver compares the `systemFiles` set and
+    post-intake unit, so the driver compares the `systemFiles` set (in
+    the frontend's occurrence-keyed form, with the inclusion index, the
+    same form in intake, unit records and proof replay, since a
+    path-only set loses which inclusion of a twice-included header was
+    a system one) and
     the post-intake digest with the proof's unit identity too. The
     reader extracts the source-model settings from the bound theorem
     (`LeanCImplements`' configuration argument) and the driver compares
@@ -446,8 +456,9 @@ replay and a difftest.
 
 **Decided: the attribute and its backend registry live here.**
 `asm_extern` requires `verified_extern/core` and registers `Implements`
-as one backend, next to the C backend, whose registered head is
-`LeanCImplementsAll`;
+as one backend, next to the C backend, whose registered heads are
+`LeanCImplementsAll` and, from milestone 7, the concurrent head that
+`lean-ffi-proofs` publishes; the registration is this package's;
 `@[asm_extern]` becomes an alias. Its facets and checks stay in
 `asm_extern`, called through the registry. C users never require
 `asm_extern`, its Kraken pin, GNU `as` or LLVM 15. `asm_extern` keeps
@@ -606,7 +617,11 @@ them this repository establishes and which remain assumptions.
     a call would (RC balance, frame, allocation lifetime and permitted
     ends: a closure returning the right value can still leak a counted
     reference to a capture through an ordinary `@[extern]`), have an
-    entry heap that decodes, and stay within the modelled
+    entry heap of supported reachable objects in valid runtime storage
+    (a caller-side premise; decoding in the compiler model, `DecodesC`
+    with its pointer provenance, stays a proof obligation of coverage
+    and of the compiler #24 bridge, not an assumption), and stay within
+    the modelled
     operations when applied: they do not re-enter a verified symbol,
     reach no promise or `external` object, which the heap model
     excludes, force no unforced thunk and wait on no task:
@@ -633,9 +648,7 @@ design):
 - the milestone 1 PR: compiler issues #239 and #240 still describe
   the plain `CImplements` interface and a lift with no statement change
   beyond AbiMatch; they are brought up to the invariant-aware and
-  trace-aware interfaces this milestone needs, and the image-side trace
-  gate is reconciled with `lean-ffi-proofs`' scalar milestone, which
-  lists the trace-aware process-end outcome;
+  trace-aware interfaces this milestone needs;
 - the milestone 7 PR: evidence for per-call ownership transfers that
   write no count (edges, held references and transfers in flight, as
   `lean-ffi-proofs` accounts for them), beyond attributed RC effects;
@@ -717,7 +730,11 @@ design):
      invocation's trace, and a `CallInTotal` that carries it), since
      `LeanFnSpec.of` uses it from milestone 1 and `lean-ffi-proofs`
      needs it to publish its proofs (a hard dependency, with no
-     fallback); and the
+     fallback); the image-side trace outcome is not a gate here: the
+     scalar specs permit no process end (they allocate nothing), so the
+     scalar image theorem ships without it, and it gates milestone 3,
+     the first with allocation, in this plan and in `lean-ffi-proofs`;
+     and the
      invariant-aware compiler theorem those build on
      (`C.CImplementsFrom`, `StartupEstablishes`, and a `toImage` that
      consumes them, requested by `lean-ffi-proofs` from compiler
@@ -875,7 +892,10 @@ design):
    (a sticky count) and each free in the inlined `lean.h` code is
    redirected to an instrumented operation that records the effect
    (object, old and new logical count, the path taken, the invocation)
-   and does the same operation, and nothing else changes. On a shared
+   and does the same operation, and nothing else changes. A sticky
+   skip performs no read-modify-write, so it is logged as a no-write
+   event carrying the count its deciding load observed, not as a
+   transition, and no atomic operation is added. On a shared
    object the old count is the one the committed atomic operation
    returns: the instrumented operation performs the same atomic
    read-modify-write, with the same memory order, and logs the
