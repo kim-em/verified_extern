@@ -17,6 +17,7 @@ symbol `vx_f` of the frozen unit `u` (`include_c` or `inline_c`). The backend's 
 the shared ones (`VerifiedExtern.Attr`):
 - the statement decodes (`Statement.decode`): one frozen unit, a literal symbol;
 - the statement is about `f`;
+- its unit is declared in `f`'s own module (`Statement.foreignUnit?`);
 - `f`'s signature is all scalars (milestone 1; objects are milestones 2–4);
 - the compiler is `clang` (the default); `lvcc` is milestone 8.
 
@@ -43,6 +44,9 @@ meta def backend : Backend where
     let s ← Statement.decode req.stmt
     unless ← withTransparency .all <| isDefEq s.fn (mkConst req.decl) do
       throwError "c backend: the statement is about{indentExpr s.fn}\nnot `{req.decl}`"
+    if let some u := s.foreignUnit? (← getEnv) req.decl then
+      throwError "c backend: the unit `{u}` is declared in another module; milestone 1's units \
+        must be declared in the binding's own module"
     if let .error e := scalarOnly req.sig then throwError "c backend: {e}"
     let compiler := req.compiler?.getD `clang
     if compiler == `lvcc then

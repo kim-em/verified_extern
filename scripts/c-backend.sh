@@ -5,19 +5,19 @@
 # The C backend (c/), milestone 1 at the `clang` level, on stand-ins (decision 9 a). Run in c/ after
 # `lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units
 # Examples Examples:static c_examples_demo c_examples_difftest`.
-# - The examples: the known answers (`c_examples_demo`), the difftest with no disagreement (three
-#   bindings, one of them an inline unit, `Examples.Double`), the reader on the four bindings and on
-#   each executable root, and the library's static archive,
-#   which holds the object of `Examples.Xorshift`, a module neither root imports.
-# - The facet's own refusals: `--no-build` (a build is required) and `LEAN_CC` set.
+# - The examples: the known answers (`c_examples_demo`), the difftest with no disagreement (four
+#   bindings; `Examples.Double` and `Examples.InlineInclude` are inline units, the second with a
+#   quoted include next to its module), the reader as the facet runs it, on the exact artifacts, on
+#   each example module and each executable root, and the library's static archive, which holds the
+#   object of `Examples.Xorshift`, a module neither root imports.
+# - The facet's environment: `--no-build` and `LEAN_CC` are refused; `CPATH` is ignored.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
-#   write literally, an inline unit whose source is not a literal, the `lvcc` compiler and a
-#   non-scalar signature; the `verified_extern.o` facet
-#   of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's
-#   prototype, an extra global definition, a unit without the bound symbol, an alias in the source
-#   (`__attribute__((alias))`), a second name at the bound symbol's address (`.set`), a data symbol,
-#   a reference to another verified symbol, a global name with whitespace, and a frozen literal
-#   whose file differs or is missing.
+#   write literally, an inline unit whose source is not a literal, a unit from another module, the
+#   `lvcc` compiler and a non-scalar signature; the `verified_extern.o` facet of the fixture library
+#   `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
+#   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
+#   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
+#   symbol, a global name with whitespace, and a frozen literal whose file differs or is missing.
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 cd "$(dirname "$0")/../c"
@@ -30,25 +30,35 @@ if out=$(.lake/build/bin/c_examples_demo 2>&1); then echo "c-backend: c_examples
 else fail "c_examples_demo failed:"; printf '%s\n' "$out" >&2; fi
 out=$(.lake/build/bin/c_examples_difftest 2>&1) || fail "c_examples_difftest failed"
 printf '%s\n' "$out"
-has "$out" "verified_extern_difftest: 3 bindings, 0 with disagreements" ||
-  fail "c_examples_difftest did not report 3 bindings with 0 disagreements"
-creader() { lake env .lake/build/bin/verified_extern_c_read "$@" 2>&1; }
-out=$(creader Examples.SipHash Examples.Fnv1a Examples.Xorshift Examples.Double) || fail "the reader rejected the examples"
-printf '%s\n' "$out"
-for want in "Examples.SipHash.siphash13 as vx_siphash13: ok" "Examples.Fnv1a.fnv1a as vx_fnv1a_word: ok" \
-    "Examples.Xorshift.xorshift64 as vx_xorshift64: ok" "Examples.Double.double as vx_double: ok" \
-    "verified_extern_read: 4 externs checked"; do
-  has "$out" "$want" || fail "the reader did not report \`$want\`"
-done
-# Each executable root, with its imports: an extern entry of the root itself is checked too.
-for spec in ExamplesDemo:2 ExamplesDifftest:3; do
-  root=${spec%:*}; n=${spec#*:}
-  if out=$(creader "$root"); then
-    has "$out" "verified_extern_read: $n externs checked" ||
-      fail "the reader on $root did not check $n externs:"$'\n'"$out"
-    echo "c-backend: the reader accepts $root"
+has "$out" "verified_extern_difftest: 4 bindings, 0 with disagreements" ||
+  fail "c_examples_difftest did not report 4 bindings with 0 disagreements"
+# The reader, as the facet runs it on each module, with the exact artifacts Lake fetched for this
+# build (`--setup`): the facet keeps its report, `read.txt`. Each example module, and each
+# executable root with its imports (an extern entry of the root itself is checked too).
+tmp=$(mktemp -d /var/tmp/c-backend.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+if ! out=$(lake build Examples:static ExamplesDemo:verified_extern.o ExamplesDifftest:verified_extern.o 2>&1); then
+  fail "the facets of the examples and the executable roots failed:"; printf '%s\n' "$out" >&2
+fi
+report() { cat ".lake/build/verified_extern/$1/read.txt" 2>/dev/null || true; }
+for spec in Examples.SipHash:siphash13:vx_siphash13 Examples.Fnv1a:fnv1a:vx_fnv1a_word \
+    Examples.Xorshift:xorshift64:vx_xorshift64 Examples.Double:double:vx_double \
+    Examples.InlineInclude:triple:vx_triple; do
+  IFS=: read -r m d sym <<< "$spec"
+  out=$(report "$m")
+  if has "$out" "$m.$d as $sym: ok" && has "$out" "verified_extern_read: 1 externs checked"; then
+    echo "c-backend: the reader accepts $m ($sym)"
   else
-    fail "the reader rejected $root:"; printf '%s\n' "$out" >&2
+    fail "the reader did not accept $m.$d as $sym:"; printf '%s\n' "$out" >&2
+  fi
+done
+for spec in ExamplesDemo:2 ExamplesDifftest:4; do
+  root=${spec%:*}; n=${spec#*:}
+  out=$(report "$root")
+  if has "$out" "verified_extern_read: $n externs checked"; then
+    echo "c-backend: the reader accepts $root ($n externs)"
+  else
+    fail "the reader on $root did not check $n externs:"; printf '%s\n' "$out" >&2
   fi
 done
 # The static archive holds every module's object, including that of a module neither root imports.
@@ -80,12 +90,21 @@ else
   fail "with LEAN_CC set, the facet failed, but not with the expected message:"; printf '%s\n' "$out" >&2
 fi
 
-# The attribute's must-fail fixtures, elaborated alone (they are in no library).
-tmp=$(mktemp -d /var/tmp/c-backend.XXXXXX)
-trap 'rm -rf "$tmp"' EXIT
+# The compiler's environment is cleared: a `CPATH` whose `stdint.h` is an `#error` changes nothing.
+mkdir "$tmp/cpath"
+printf '#error "CPATH reached the compiler"\n' > "$tmp/cpath/stdint.h"
+if out=$(CPATH="$tmp/cpath" C_INCLUDE_PATH="$tmp/cpath" LAKE_ARTIFACT_CACHE=false \
+    lake build Examples.Fnv1a:verified_extern.o 2>&1); then
+  echo "c-backend: CPATH: ignored, as expected"
+else
+  fail "with CPATH set, the facet failed:"; printf '%s\n' "$out" >&2
+fi
+
+# The attribute's must-fail fixtures, elaborated alone (they are in no library), by `lake lean`,
+# which passes the exact artifacts of their imports.
 expectLean() {
   f=$1; want=$2
-  if out=$(TMPDIR="$tmp" lake env lean "tests/Reject/$f.lean" 2>&1); then
+  if out=$(TMPDIR="$tmp" lake lean "tests/Reject/$f.lean" 2>&1); then
     fail "tests/Reject/$f.lean was accepted"; return
   fi
   if ! has "$out" "$want"; then
@@ -95,6 +114,7 @@ expectLean() {
 }
 expectLean NotLiteral "the unit \`Reject.NotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
 expectLean InlineNotLiteral "the unit \`Reject.InlineNotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
+expectLean CrossModule "c backend: the unit \`Examples.Fnv1a.unit\` is declared in another module; milestone 1's units must be declared in the binding's own module"
 expectLean Lvcc "c backend: the \`lvcc\` level is milestone 8"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
 
@@ -106,18 +126,19 @@ else
       "src/unit.c:4:10: error: conflicting types for 'vx_reject_wrong_type'" \
       "verified_extern: the C unit of \`Reject.ExtraGlobal\` defines the global symbol \`reject_extra_helper\`, which is not one of its verified symbols" \
       "verified_extern: the C unit of \`Reject.Undefined\` does not define \`vx_reject_undefined\`" \
-      "verified_extern: the C unit \`Reject.Alias.unit\` of \`Reject.Alias\` contains \`alias\`; a unit may not alias or rename symbols" \
-      "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\` (an alias)" \
+      "verified_extern: the C unit \`Reject.SecondName.unit\` of \`Reject.SecondName\` uses the attribute \`alias\`" \
+      "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
+      "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
       "verified_extern: the C unit of \`Reject.Data\` defines \`vx_reject_data\` as a \`OBJECT\` symbol; a verified symbol must be a function (\`FUNC\`)" \
       "verified_extern: the C unit of \`Reject.CallsVerified\` refers to \`vx_fnv1a_word\`, in the verified prefix \`vx_\`" \
-      "verified_extern: the object of \`Reject.Whitespace\` has a malformed symbol table line (a name with whitespace?)" \
+      "verified_extern: the C unit of \`Reject.Whitespace\` has the global or undefined symbol \`reject helper\`, which is not a C identifier" \
       "verified_extern: the frozen unit \`Reject.Stale.unit\` of \`Reject.Stale\` differs from its file" \
       "verified_extern: the frozen unit \`Reject.Missing.unit\` of \`Reject.Missing\` records the file \`missing.c\`, but" \
       ; do
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined Alias SetAlias Data CallsVerified Whitespace Stale Missing; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done

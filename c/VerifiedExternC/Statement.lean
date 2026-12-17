@@ -88,6 +88,12 @@ def Statement.decode (stmt : Expr) : MetaM Statement := do
     | throwError "the symbol must be a string literal, but it is{indentExpr args[2]!}"
   return { units, symbol, fn := args[3]! }
 
+/-- Milestone 1's units are declared in the binding's own module: the facet resolves a unit's file,
+and an inline unit's quoted includes, relative to that module's directory (decision 10). The
+check, for the declaration `decl` in `env`: a unit declared in another module, if any. -/
+def Statement.foreignUnit? (s : Statement) (env : Environment) (decl : Name) : Option Name :=
+  (s.units.find? fun u => env.getModuleIdxFor? u.const != env.getModuleIdxFor? decl).map (·.const)
+
 /-- The symbols of the C backend start with this (`Hygiene.verifiedPrefixes`). -/
 def symbolPrefix : String := "vx_"
 

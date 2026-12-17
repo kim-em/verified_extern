@@ -259,15 +259,15 @@ def compilerRank? : Name → Option Nat
 def usage : String :=
   "usage: <reader> [--min-level clang|lvcc] [--setup <setup.json>] <module>..."
 
-/-- Import `mods` at the private level. With `arts` (from `--setup`), Lean reads each module that
-`arts` names from exactly the files given there, not from the search path; every other module it
-loads must then be the toolchain's own (`isToolchainModule`). A build tool such as Lake passes
-the artifacts it fetched for this build, which, with its artifact cache, may exist only in the
-cache, or differ from a stale copy that `LEAN_PATH` would find. -/
-def importExact (mods : Array Name) (arts : NameMap ImportArtifacts) (libDir : System.FilePath) :
-    ExceptT String IO Environment := do
-  let env ← importModules (mods.map ({ module := · })) {} (arts := arts)
-  unless arts.isEmpty do
+/-- Import `mods` at the private level. With `some arts` (from `--setup`, even an empty map), Lean
+reads each module that `arts` names from exactly the files given there, not from the search path;
+every other module it loads must then be the toolchain's own (`isToolchainModule`). A build tool
+such as Lake passes the artifacts it fetched for this build, which, with its artifact cache, may
+exist only in the cache, or differ from a stale copy that `LEAN_PATH` would find. -/
+def importExact (mods : Array Name) (arts? : Option (NameMap ImportArtifacts))
+    (libDir : System.FilePath) : ExceptT String IO Environment := do
+  let env ← importModules (mods.map ({ module := · })) {} (arts := arts?.getD {})
+  if let some arts := arts? then
     for m in env.header.moduleNames do
       unless arts.contains m || (← isToolchainModule libDir m) do
         throw s!"the module `{m}` was loaded from the search path, not from the artifacts the \
@@ -296,10 +296,9 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
   let sysroot ← findSysroot
   initSearchPath sysroot
   let libDir := sysroot / "lib" / "lean"
-  let arts ← match setup? with
-    | some f => loadSetupArts f
-    | none => pure {}
-  let env ← match ← (importExact mods.toArray arts libDir).run with
+  let arts? ← setup?.mapM loadSetupArts
+  let arts := arts?.getD {}
+  let env ← match ← (importExact mods.toArray arts? libDir).run with
     | .ok env => pure env
     | .error e => IO.eprintln s!"verified_extern_read: {e}"; return 1
   let csimp := csimpEntries env

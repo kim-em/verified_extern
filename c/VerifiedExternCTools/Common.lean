@@ -34,6 +34,9 @@ def cValidator : Validator where
     let s ← match ← (runMeta env (Statement.decode stmt) |>.toBaseIO) with
       | .ok s => pure s
       | .error e => throw s!"the spec `{m.spec}` of `{m.decl}`: {e}"
+    if let some u := s.foreignUnit? env m.decl then
+      throw s!"the unit `{u}` of `{m.decl}` is declared in another module; milestone 1's units \
+        must be declared in the binding's own module"
     unless s.symbol == m.symbol do
       throw s!"the spec `{m.spec}` states the symbol `{s.symbol}`, but the manifest of `{m.decl}` \
         records `{m.symbol}`"

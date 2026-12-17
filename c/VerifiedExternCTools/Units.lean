@@ -26,7 +26,7 @@ def main (args : List String) : IO UInt32 := do
   let sysroot ← findSysroot
   initSearchPath sysroot
   let arts ← loadSetupArts setup
-  let env ← match ← (importExact #[mod] arts (sysroot / "lib" / "lean")).run with
+  let env ← match ← (importExact #[mod] (some arts) (sysroot / "lib" / "lean")).run with
     | .ok env => pure env
     | .error e => IO.eprintln s!"verified_extern_c_units: {e}"; return 1
   let some idx := env.getModuleIdx? mod
