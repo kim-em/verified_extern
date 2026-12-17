@@ -64,15 +64,26 @@ lists them; each stays here until its interface is published. Since decision 6d 
 |---|---|---|
 | `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs | milestone 1 | planning only; session started 2026-12-17 (kim-em/lean-ffi-proofs#2 for the two levels) |
 | `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
-| `lean-verified-c-compiler` milestone 14's C-level part: `C.CImplements`, `CallInTotal`, `c_exec` | milestone 1 | to be milestone 14's first exit (kim-em/lean-verified-c-compiler#261, accepted; #236 proposed) |
-| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
-| `lean-verified-c-compiler` milestone 14's rest: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 (`lvcc`) | proposed, #236 |
-| `lean-ffi-proofs`' `LeanCImplements.link` and `.transport`, and a checked `StartupOK` proof for the linked C unit list | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
+| The compiler's checked retirement of freed block announcements between calls: the source FOLLOWUP-7 step, and its refinement through the IRs and target | milestone 2 (source step), milestone 8 (refinement) | proposed, kim-em/lean-verified-c-compiler#236 |
+| `lean-verified-c-compiler` milestone 14's first exit: `C.CImplements`, `CallInTotal`, `c_exec`, in the invariant-aware and trace-aware forms (kim-em/lean-verified-c-compiler#239, #241, #261) | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
+| `lean-verified-c-compiler` milestone 14's later exits: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 | proposed, kim-em/lean-verified-c-compiler#236 |
+| A checked `StartupOK` proof for the exact linked C unit list (PLAN.md, *The trust story*; source-level, also for the `clang` audit) | milestones 1, 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
+| `lean-ffi-proofs`' `LeanCImplements.link` and `.transport` (published in its scalar exit, kim-em/lean-ffi-proofs#9) | milestones 1 (the `clang` audit's composition of separately certified units), 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
 | `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started |
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
+| `lean-c-frontend` milestone 16, the #200 follow-up: the persisted sidecar locator, the public resolver and revalidation, the checked AST-to-C operation, the role-tagged occurrence list | milestone 1 | proposed, kim-em/lean-c-frontend#200 |
+| `lean-verified-c-compiler` milestone 14's first exit: occurrence-aware slice intake | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
+| The shared toolchain v4.38.0-rc1 (frontend `main` is on it): the compiler's move, kim-em/lean-verified-c-compiler#253 (which also aligns `hardwarefloat` and the other shared Lake packages) | milestone 1 | open PR |
+| The lvcc CFrontend repin PR (to be opened): the compiler's `CFrontend` pin moved to the milestone 16 frontend API (#253 keeps it at `82abe900`) | milestone 1 | queued after #253 and frontend milestone 16 |
+| `asm_extern`'s move to v4.38.0-rc1, kim-em/asm_extern#121 | milestone 5 | open PR |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
-| `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 6 at the `lvcc` level (milestone 8) | not started |
+| `asm_extern`'s `FloatBridge` ported to the frontend-compatible `hardwarefloat`, with its replay pin aligned (#121 keeps the older `hardwarefloat`) | milestone 5 | not requested yet |
+| `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 8 (`lvcc` shared libraries) | not started |
+| `lean-verified-c-compiler` milestone 14's visibility interop and checking link wrapper (with its clang-audit mode) | milestone 6 (`clang` exit) | proposed, kim-em/lean-verified-c-compiler#236 |
 | Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |
-| `lean-ffi-proofs` milestone 5: the closure and thunk contracts, the relaxed-atomic RC change in a Lean release, the compiler's milestone-10 concurrency theorem | milestone 7 | planning only |
-| The concurrent per-call corollary covering Lean's relaxed RC operations (a `[from verified_extern]` request) | milestone 7 at the `lvcc` level (milestone 8) | not requested yet |
+| `lean-ffi-proofs` milestone 5's source-level exit: the closure and thunk contracts, the relaxed-atomic RC change in a Lean release, the compiler's milestone-10 concurrency theorem | milestone 7 | planning only |
+| `lean-ffi-proofs` milestone 5's image-level exit | milestone 8 (threaded `lvcc` examples) | planning only |
+| The concurrent per-call corollary covering Lean's relaxed RC operations (a `[from verified_extern]` request) | milestone 8 (threaded `lvcc` examples) | not requested yet |
+| The compiler's intake exception for the bundled `<stddef.h>`'s `max_align_t`, if the pinned header root supplies `<stddef.h>` | milestone 8 | listed in kim-em/lean-verified-c-compiler#236 for its fixtures |
 | The per-invocation difftest harness, instrumenting RC operations inlined into the frozen units | milestone 7 | this repository, after milestone 4 |

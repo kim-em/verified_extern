@@ -1,12 +1,23 @@
 # verified_extern
 
 `@[verified_extern spec]` binds a Lean declaration to a foreign implementation that is proved to
-compute it. A native `lake build` with the backend's facet wired in (`verified_extern.o` for C
+compute it (given enough native stack at each call, a premise stated to users). A native `lake build` with the backend's facet wired in (`verified_extern.o` for C
 externs, `asm_extern.o` for assembly ones, both in a mixed package) compiles exactly the proved
-implementation (a library-only build is no evidence of that); a separate image-check
+implementation. A build of Lean artifacts only does not run the native facet, and a static archive
+(which a wired `lake build Lib:static` does build with the facet) does not establish final symbol
+resolution, so neither is evidence that the image is what was proved; a separate image-check
 command relinks, checks the linked image and writes the copy to ship. There are two backends: C proved with
-[lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs)' `LeanCImplements` and compiled by
-`lean-cc`, and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
+[lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs)' `LeanCImplementsAll` (the
+area-quantified form of its `LeanCImplements`), or from milestone 7 its concurrent counterpart (a `LeanCImplementsAll`
+binding stays sequential-only), and compiled by clang by default (the `clang` level, which
+trusts clang and the frontend's printer, and where the image check is the link audit, the
+caller checks and the source-level certificate gates) or by `lean-cc` (the `lvcc` level, whose image check carries the proof to the
+linked bytes), and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
+At both levels, a sequential entry in a concurrent image that has only safety evidence is
+marked safety-only and has no functional guarantee in that image.
+
+Bindings with closure arguments are conditional: their guarantee holds under stated premises
+on the closure (see PLAN.md, *The trust story*).
 
 **Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
 
