@@ -114,10 +114,19 @@ ties `Implements` to the prototype.
 
 **Verified symbols are reserved.** Across the full set of linked modules,
 no ordinary `@[extern]` or `@[export]` entry, no inline `@[extern]`
-pattern, and no other `@[verified_extern]` may name a verified symbol. An
-inline pattern can mention the symbol without declaring an entry of that
-name, so inline patterns that mention a verified symbol are rejected in
-checked callers. The reader audits every module, as `asm_extern`'s
+pattern, and no other `@[verified_extern]` may name a verified symbol.
+An inline pattern is inserted into C, where preprocessing or aliases can
+change which symbol it names, so matching its text is not enough.
+Verified symbols use a reserved prefix, and in checked callers an inline
+pattern may neither contain that prefix nor use the hazardous syntax
+(preprocessor tokens, identifier pasting, aliases) that `asm_extern`'s
+reader rejects.
+
+**Every entry into the C units is admitted.** A frozen unit may define
+no externally visible symbol other than its verified ones. Helpers are
+`static` or hidden, and an ordinary `@[extern]` cannot call into a unit
+and change its state before a verified call. The image check rejects
+a unit that exports anything else. The reader audits every module, as `asm_extern`'s
 reader does for its namespace. A downstream module that declares the
 symbol with another signature fails the build.
 
@@ -195,7 +204,11 @@ directories show, as `#asm_extern_info` does.
   builds as evidence. A dependency cannot add a facet to its consumer, so
   the consumer's lakefile wires it in, as `asm_extern`'s does
   (`module_data` and an explicit `nativeFacets` override); the setup is
-  documented. When the facet is missing, the facet itself never runs, so
+  documented. The setup also includes the frontend's lakefile pattern
+  for every module that freezes a unit (`lean-c-frontend` milestone 16,
+  *Rebuilds*), so that a restored module is revalidated against its
+  header record. A test changes a header and checks that a cache hit is
+  refused. When the facet is missing, the facet itself never runs, so
   the diagnosis comes from an independent check, as `asm_extern`'s
   `facetcheck` does. It runs from this package on every executable the
   image check links, and names the missing setup. A library-only build
@@ -226,6 +239,11 @@ directories show, as `#asm_extern_info` does.
     none may define or reference a verified symbol. It then runs the backends' checks (`asm_extern`'s own
     link-input audit would refuse `verified_extern.o`, so it is not used
     for mixed images);
+  - the binding of inputs to proofs: the actual linker inputs,
+    selected archive members included, are reconciled with the facet's
+    inventory. For each C unit the driver recomputes the digest of the
+    AST it replays and compares it with the AST the binding's proof
+    names, even when object and record agree with each other;
   - for C units: `lean-cc`'s standalone image check against their unit
     records;
   - for assembly routines: `asm_extern`'s routine checks;
@@ -257,9 +275,10 @@ on generated inputs. Extended here:
   applies only to assembly externs, whose `asm_extern` contract requires
   it. A type whose `BEq` does not capture the contract names its
   comparator;
-- after each call, an RC check in a counting build of the runtime. It
-  checks `lean-ffi-proofs`' `RCBalanced` relation on the counts before
-  and after, with that relation's cases: for surviving counted objects,
+- after each call, an RC check in a counting build of the runtime. On
+  a quiescent run, with no other thread active, it checks
+  `lean-ffi-proofs`' `RCBalanced` relation on the counts before and
+  after, with that relation's cases: for surviving counted objects,
   each count changes by the change in in-heap references, minus
   consumed, plus produced, for the spec's ownership; persistent objects
   and the two sticky thresholds follow the model's exceptions. Fixtures
@@ -267,7 +286,10 @@ on generated inputs. Extended here:
   count. So an owned
   argument may be released or transferred to the result, a child freed
   with its parent may lose a count, and a borrowed object's child may
-  gain one for an owned result. Nothing leaks.
+  gain one for an owned result. Nothing leaks. Threaded difftests
+  (milestone 7) cannot use before-and-after counts, since other threads
+  change them legitimately. They use `lean-ffi-proofs`' per-call
+  ownership accounting instead.
 
 The same harness runs for both backends.
 
@@ -323,7 +345,12 @@ them this repository establishes and which remain assumptions.
     the image's complete C unit list (`LeanCImplements.link`) and
     transports it to one common admitted environment
     (`LeanCImplements.transport`), so `toImage` applies to the linked
-    program, not just to each unit alone;
+    program, not just to each unit alone. `link` has side conditions:
+    at first, the unit lists may neither call nor otherwise reach each
+    other's symbols, and every external reference must resolve as it
+    did in its proof. The image check checks them, and rejects other
+    compositions until the producer supplies their contract-discharge
+    and termination results;
   - `StartupOK` for the exact linked C unit list's static initialisers.
     The image check requires this proof for the unit list it links, and
     the replay inventory includes it.
@@ -333,7 +360,11 @@ them this repository establishes and which remain assumptions.
   - the environment (Lean's runtime and the host) makes progress on its
     own work and keeps its contracts;
   - stack exhaustion stays a possible witnessed fault, unless a
-    stack-bound certificate is proved.
+    stack-bound certificate is proved;
+  - until milestone 7, no other thread acts during a call. The proofs
+    are sequential. An argument tagged multi-threaded is covered, but
+    concurrent interference during the call is not, until the
+    concurrent corollary is published.
 
 ## Coordination
 
@@ -373,8 +404,11 @@ them this repository establishes and which remain assumptions.
    refuses. So the export also rewrites those, or the fixture is a
    function that avoids them. The proof and the image check cover the
    normalized assembly, not the unedited `lean-cc -S` output. CI starts
-   here. Exit: it builds, passes `asm_extern`'s image check, and
-   CI regenerates the assembly byte-identically. Its proof breaks when
+   here. `asm_extern`'s image check needs GNU `as` and `ld` and LLVM
+   15's `llvm-objdump` and `llvm-readobj`, so CI installs them. Exit: it
+   builds, is bound, passes `asm_extern`'s image check, which CI runs on
+   the checked link, not just the Lean proof, and CI regenerates the
+   assembly byte-identically. Its proof breaks when
    `lean-cc`'s code generation changes, which is expected.
 1. **The attribute and the C backend, scalars** (phase 1).
    - `core`: the attribute, registry, checks, manifest, command form,
@@ -432,18 +466,27 @@ them this repository establishes and which remain assumptions.
    `precompileModules`. Needs: `lean-verified-c-compiler` milestone 6's
    PIC and milestone 14's shared objects. Lake also loads per-module
    dynamic libraries for imports within the same library
-   (`Module.fetchImportLibs`), and links them against other module
-   libraries. So the check covers every module library Lake builds for
-   the package, with its dependency images, not just the library as a
-   whole. On Linux, Lake does not link a module library against the
-   ones it imports (`linkDeps` is off): it loads them in import order,
-   and symbols resolve across the loaded set. So the check models that
+   (`Module.fetchImportLibs`). On Linux, the supported platform, these
+   are load-order dependencies, not link inputs: Lake does not link a
+   module library against the ones it imports (`linkDeps` is off), and
+   loads them in import order, and symbols resolve across the loaded
+   set. So the check covers every module library Lake builds for the
+   package, with its load dependencies, not just the library as a
+   whole. Cross-library calls to verified symbols are C-only in this
+   milestone, since `asm_extern`'s checks reject a reserved symbol
+   resolved in another component. A C entry called from another
+   module's library must be dynamically visible: it is marked
+   `visibility("default")`, or compiled with `-DLEAN_EXPORTING`, since
+   `LEAN_EXPORT` is empty without it, and the check verifies it. So the check models that
    load order and resolution, and every call to a verified symbol must
    resolve to a checked image. Lean loads plugins with `RTLD_GLOBAL`, so
    a library loaded elsewhere in the process could affect resolution.
-   That no other loaded library defines a verified symbol is therefore a
-   premise of the shared-image guarantee, and the gate checks it over
-   the libraries Lake builds and loads for the package. Libraries are
+   The whole loader scope, the host executable included (an embedding
+   executable can export symbols into the global scope), must resolve
+   verified symbols and their references as intended. That is a premise
+   of the shared-image guarantee. The gate checks it over the
+   executables and libraries Lake builds and loads for the package; an
+   embedding process outside Lake must guarantee it itself. Libraries are
    gated before Lake loads them, since `Module.fetchImportLibs` loads an
    imported module's library while building the importer, before any
    separate check could run. Both library link paths go through the
@@ -457,7 +500,8 @@ them this repository establishes and which remain assumptions.
    is an explicit dependency of this milestone: a Lake change, drafted
    for the human, as for any upstream proposal. Exit: a `precompileModules` package with a C extern,
    image-checked as a shared library, a test in which a same-library
-   import loads the checked module library, and mismatch tests, on a
+   import loads the checked module library and calls its C entry, and
+   mismatch tests, on a
    fresh link and on a cache hit, that fail before the importer loads
    the library.
 7. **Threads, closures and thunks** (phase 5). Signatures with closures
