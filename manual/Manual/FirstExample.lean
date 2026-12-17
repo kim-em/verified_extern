@@ -73,20 +73,33 @@ This manual tracks a draft of the C backend.
 # The consumer's lakefile
 
 The `verified_extern.o` facet compiles each module's C unit with clang.
-A package that binds C requires `verified_extern_c`, and adds the facet to the native facets of
-each library whose modules bind C:
+A package that binds C requires `verified_extern_c`, adds the facet to the native facets of each
+library whose modules bind C, and makes the library's C files (those `include_c` reads, and every
+header a unit includes) inputs of its modules:
 
 ```fileListing "lakefile.lean"
 open Lake DSL System
 
 module_data verified_extern.o : FilePath
 
+target my_c_sources pkg : Array FilePath := cSources pkg "MyLib"  -- the C files' directory
+
 lean_lib MyLib where
+  needs := #[my_c_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
 ```
 
-This manual's own lakefile does the same for the library of its chapters.
+Without the `needs` target, editing only a C file would not re-elaborate the module that reads it,
+and the facet would refuse the C unit's recorded bytes as stale.
+`cSources` is defined in `c/lakefile.lean`; a consumer copies it, or declares an `input_file` for
+each C file.
+The library's and the packages' `moreLeancArgs` may hold only the flags the facet allows, and
+their `weakLeancArgs` must be empty.
+
+This manual's lakefile wires in the facet the same way.
+Its only C unit is written inline, so it has no C files to list.
+
 # The `clang` and `lvcc` levels
 
 The attribute takes a compiler, which sets the level of the binding.
