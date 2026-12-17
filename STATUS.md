@@ -6,13 +6,26 @@
 
 ## Milestones complete
 
-None.
+- Milestone 0 (#2, merged 2026-12-17): it builds, passes `asm_extern`'s image check and replay,
+  and CI regenerates the assembly byte-identically.
+
+## Done ahead of milestone 1
+
+The backend-independent part of milestone 1's `core` (#3, merged 2026-12-17): the attribute,
+the backend registry, IR-signature classification, the manifest, `#extern_info` and the reader,
+exercised through a test backend, with must-fail fixtures for the attribute and the reader. The C
+backend, the facet and the merged image check wait on the producers below. The compiler selector
+(#10) and the scalar difftest (this PR: every scalar binding of the tests is called against its
+compiled prototype on edge values, their combinations and random inputs, and a wrong one is caught)
+are done. The difftest's object arguments, the RC check, and the checks that need a symbol's raw ABI
+values (non-canonical NaN inputs, an assembly binding's canonical NaN result, a `Bool` result of
+exactly `0` or `1`) wait on the C backend's call shims.
+`docs/TRUST.md` (#4) is a first draft covering milestone 0 and the core.
 
 ## Milestone 0: lean-cc into asm_extern
 
-Done locally, under PLAN.md's milestone-0 text (the fixture is the normalised assembly); waiting
-for CI and review (PR #2). Under the original text the result is negative: `include_asm`
-rejects `lean-cc`'s unedited output.
+Complete, under PLAN.md's milestone-0 text (the fixture is the normalised assembly). Under the
+original text the result is negative: `include_asm` rejects `lean-cc`'s unedited output.
 
 - `phase0/Phase0/mix.c`: one scalar function, `vx_mix(a, b) = (a + b) ^ (b << 3)`.
 - `phase0/Phase0/mix.s`: `lean-cc -O2 -S` at `lean-verified-c-compiler` `780d593`
@@ -44,16 +57,18 @@ two-instruction sequences into their direct forms. `mix` has no conditional bran
 ## Waiting on
 
 Milestone 1 and later need producer interfaces that are not published yet (2026-12-17). PLAN.md
-lists them; each stays here until its interface is published.
+lists them; each stays here until its interface is published. Since decision 6d (#8), milestones
+1–7 are at the `clang` level and the image-level needs belong to milestone 8.
 
 | Needs | For | State |
 |---|---|---|
-| `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs, `LeanCImplements.link` and `.transport` | milestone 1 | planning only, no code |
+| `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs | milestone 1 | planning only; session started 2026-12-17 (kim-em/lean-ffi-proofs#2 for the two levels) |
 | `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
 | `lean-verified-c-compiler` milestone 14's first exit: `C.CImplements`, `CallInTotal`, `c_exec`, in the invariant-aware and trace-aware forms (kim-em/lean-verified-c-compiler#239, #241, #261) | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
 | `lean-verified-c-compiler` milestone 14's later exits: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 | proposed, kim-em/lean-verified-c-compiler#236 |
 | A checked `StartupOK` proof for the exact linked C unit list (PLAN.md, *The trust story*; source-level, also for the `clang` audit) | milestones 1, 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
-| `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestone 8 | in progress (the image check reads PIEs) |
+| `lean-ffi-proofs`' `LeanCImplements.link` and `.transport` | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
+| `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
 | `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started |
 | `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
 | `lean-c-frontend` milestone 16, the #200 follow-up: the persisted sidecar locator, the public resolver and revalidation, the checked AST-to-C operation, the role-tagged occurrence list | milestone 1 | proposed, kim-em/lean-c-frontend#200 |

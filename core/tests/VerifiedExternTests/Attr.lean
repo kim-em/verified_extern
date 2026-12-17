@@ -24,6 +24,7 @@ info: VerifiedExternTests.Accept.add
   spec: VerifiedExternTests.Accept.add.spec
   prototype: VerifiedExternTests.Accept.add.prototype
   module: VerifiedExternTests.Attr
+  compiler: clang
   test: "yes"
 -/
 #guard_msgs in #extern_info add
@@ -52,6 +53,7 @@ info: VerifiedExternTests.Accept.mixed
   spec: VerifiedExternTests.Accept.mixed.spec
   prototype: VerifiedExternTests.Accept.mixed.prototype
   module: VerifiedExternTests.Attr
+  compiler: clang
   test: "yes"
 -/
 #guard_msgs in #extern_info mixed
@@ -71,6 +73,7 @@ info: VerifiedExternTests.Accept.push
   spec: VerifiedExternTests.Accept.push.spec
   prototype: VerifiedExternTests.Accept.push.prototype
   module: VerifiedExternTests.Attr
+  compiler: clang
   test: "yes"
 -/
 #guard_msgs in #extern_info push
@@ -113,6 +116,49 @@ abbrev scalarClass : String := "scalar"
 def abbr.prototype (a : UInt64) : UInt64 := a * 5
 theorem abbr.spec : TestImpl "vx_abbr" "scalar" scalarClass abbr.prototype := trivial
 @[verified_extern abbr.spec] def abbr := abbr.prototype
+
+-- The compiler: a declaration's choice, and the package default (the option).
+def lv.prototype (a : UInt64) : UInt64 := a * 7
+theorem lv.spec : TestImpl "vx_lv" "scalar" "scalar" lv.prototype := trivial
+@[verified_extern (compiler := lvcc) lv.spec] def lv := lv.prototype
+
+/--
+info: VerifiedExternTests.Accept.lv
+  symbol: vx_lv
+  backend: VerifiedExternTests.test
+  signature: (UInt64, owned) → UInt64
+  ownership: [scalar] → scalar
+  C prototype: uint64_t vx_lv(uint64_t);
+  spec: VerifiedExternTests.Accept.lv.spec
+  prototype: VerifiedExternTests.Accept.lv.prototype
+  module: VerifiedExternTests.Attr
+  compiler: lvcc
+  test: "yes"
+-/
+#guard_msgs in #extern_info lv
+
+def lvo.prototype (a : UInt64) : UInt64 := a * 9
+theorem lvo.spec : TestImpl "vx_lvo" "scalar" "scalar" lvo.prototype := trivial
+set_option verified_extern.compiler "lvcc" in
+@[verified_extern lvo.spec] def lvo := lvo.prototype
+
+-- The package default does not reach a backend with no choice of compiler.
+def fx.prototype (a : UInt64) : UInt64 := a * 11
+theorem fx.spec : TestFixed "vx_fx" fx.prototype := trivial
+set_option verified_extern.compiler "lvcc" in
+@[verified_extern fx.spec] def fx := fx.prototype
+
+-- A selector written by a macro is a label: its macro scopes are not part of it.
+macro "lvcc_binding" : command =>
+  `(def mp (a : UInt64) : UInt64 := a * 13
+    theorem ms : TestImpl "vx_macro_lvcc" "scalar" "scalar" mp := trivial
+    @[verified_extern (compiler := lvcc) ms] def md := mp)
+lvcc_binding
+
+/-- info: some `lvcc -/
+#guard_msgs in #eval do
+  let some t := (manifestExt.getState (← Lean.getEnv)).find? ``lvo | return none
+  return (Manifest.parse t).toOption.bind (·.compiler)
 
 end VerifiedExternTests.Accept
 

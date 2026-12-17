@@ -10,8 +10,12 @@ set -eu
 cd "$(dirname "$0")/../core"
 read() { lake env .lake/build/bin/verified_extern_read_test "$@"; }
 fails=0
-out=$(read VerifiedExternTests.Attr VerifiedExternTests.ModUse)
-for d in add mixed push sub width width2 abbr; do
+# Every test module but the must-fail one, so that every module in which the semantic audit allows
+# `vx_` externs is read (scripts/semantic-audit.sh, `--prefix vx_`).
+# (Nested modules included, as Lake's `VerifiedExternTests.+` glob and the audit include them.)
+mods=$(cd tests && find VerifiedExternTests -name '*.lean' | grep -vx 'VerifiedExternTests/Reject.lean' | sort | sed 's/\.lean$//; s#/#.#g')
+out=$(read $mods)
+for d in add mixed push sub width width2 abbr lv lvo fx; do
   printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.Attr: VerifiedExternTests.Accept.$d as vx_$d: ok" ||
     { echo "reader-fixtures: VerifiedExternTests.Accept.$d was not checked" >&2; fails=$((fails + 1)); }
 done
@@ -19,8 +23,8 @@ printf '%s\n' "$out" | grep -qE "^verified_extern_read: VerifiedExternTests.Attr
   { echo "reader-fixtures: the hygienic binding was not checked" >&2; fails=$((fails + 1)); }
 printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.ModDef: VerifiedExternTests.ModDef.dbl as vx_dbl: ok" ||
   { echo "reader-fixtures: the imported VerifiedExternTests.ModDef.dbl was not checked" >&2; fails=$((fails + 1)); }
-printf '%s\n' "$out" | grep -qxF "verified_extern_read: 9 externs checked" ||
-  { echo "reader-fixtures: expected 9 externs checked" >&2; fails=$((fails + 1)); }
+printf '%s\n' "$out" | grep -qxF "verified_extern_read: 13 externs checked" ||
+  { echo "reader-fixtures: expected 13 externs checked" >&2; fails=$((fails + 1)); }
 if ! out=$(read ReaderFixtures.MidPrefix 2>&1); then
   echo "reader-fixtures: ReaderFixtures.MidPrefix was rejected:" >&2; printf '%s\n' "$out" >&2
   fails=$((fails + 1))
@@ -62,5 +66,12 @@ expect "\`ReaderFixtures.InlinePaste.pasted\` has an inline extern pattern with 
 expect "\`ReaderFixtures.LocalCSimp.add_eq_fast\` states \`@VerifiedExternTests.Accept.add = @ReaderFixtures.LocalCSimp.fast\`" $F.LocalCSimp
 expect "\`ReaderFixtures.LocalCSimpDef.add_eq_fast\` states \`@VerifiedExternTests.Accept.add = @ReaderFixtures.LocalCSimpDef.fast\`" $F.LocalCSimpDef
 expect "\`Lake.VerifiedExternFixture.unverified\` has the extern entry \`vx_unverified_lake\`, in a verified prefix" Lake.VerifiedExternFixture
+expect "was built with the compiler \`clang\`, below the required level \`lvcc\`" --min-level lvcc VerifiedExternTests.Attr
+# The level is a minimum: `lvcc` bindings (Accept.lv, the macro's md) meet `clang`, and the fixed
+# backend's binding (Accept.fx) has no level.
+if ! out=$(read --min-level clang VerifiedExternTests.Attr 2>&1); then
+  echo "reader-fixtures: --min-level clang rejected VerifiedExternTests.Attr:" >&2
+  printf '%s\n' "$out" >&2; fails=$((fails + 1))
+fi
 [ "$fails" -eq 0 ] || { echo "reader-fixtures: $fails failures" >&2; exit 1; }
 echo "reader-fixtures: ok"

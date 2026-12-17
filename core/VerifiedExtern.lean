@@ -11,3 +11,5 @@ public import VerifiedExtern.Backend
 public import VerifiedExtern.Manifest
 public import VerifiedExtern.Attr
 public import VerifiedExtern.Info
+public import VerifiedExtern.Difftest
+public import VerifiedExtern.DifftestGen

@@ -45,23 +45,48 @@ jobs:
       - name: C prototypes against EmitC
         run: scripts/check-emitc-prototypes.sh
 
-      # Every declaration's axioms, overrides and extern entries; the must-fail fixtures fail it.
-      - name: Semantic audit
+      # Each scalar binding agrees with its prototype, and a wrong one is caught.
+      - name: Scalar difftest
         run: |
-          scripts/semantic-audit.sh core --prefix vx_ VerifiedExtern VerifiedExternTools VerifiedExternTests | tee audit.log
-          # The tests (Lake srcDir `tests`) are among the audited modules.
-          grep -qE '^semantic-audit: .* VerifiedExternTests\.Attr( |$)' audit.log
-          set +e
-          (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
-          rc=${PIPESTATUS[0]}
-          set -e
-          [ "$rc" -eq 1 ] && grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
+          (cd core && lake build verified_extern_difftest_test verified_extern_difftest_wrong verified_extern_read_test)
+          scripts/difftest.sh
 
       # The reader accepts the tests' externs and rejects each of its fixtures.
       - name: Reader and its fixtures
         run: |
           (cd core && lake build verified_extern_read verified_extern_read_test ReaderFixtures LakeRootFixture)
           scripts/reader-fixtures.sh
+
+      # Every declaration's axioms, overrides and extern entries; the must-fail fixtures fail it.
+      - name: Semantic audit
+        run: |
+          set -o pipefail
+          # The library, the tools and the test reader: no extern at all. The two executables'
+          # roots both define `main`, so they are imported separately.
+          scripts/semantic-audit.sh core VerifiedExtern VerifiedExternTools
+          scripts/semantic-audit.sh core --src tests VerifiedExternTestReader | tee audit.log
+          grep -qE '^semantic-audit: .* VerifiedExternTestReader( |$)' audit.log
+          # The tests: `vx_` externs, which the test reader checks on these same modules
+          # (scripts/reader-fixtures.sh).
+          scripts/semantic-audit.sh core --src tests --prefix vx_ VerifiedExternTests | tee audit-tests.log
+          grep -qE '^semantic-audit: .* VerifiedExternTests\.Attr( |$)' audit-tests.log
+          # The difftest's fixtures and mains; each main defines `main`, so they are audited apart.
+          scripts/semantic-audit.sh core --src tests --prefix vx_ DifftestFixtures DifftestMain | tee audit-dt.log
+          grep -qE '^semantic-audit: .* DifftestFixtures\.Wrong( |$)' audit-dt.log
+          scripts/semantic-audit.sh core --src tests --prefix vx_ DifftestWrongMain
+          set +e
+          (cd core && lake env lean --run ../scripts/AxiomAudit.lean ReaderFixtures -- ReaderFixtures.FakeCtorIdx) 2>&1 | tee fake.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1
+          grep -qF 'Two.ctorIdx` has `@[implemented_by' fake.log
+          grep -qF 'Three.ctorIdx` has `@[implemented_by' fake.log
+          set +e
+          (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1
+          grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
 
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:
@@ -106,7 +131,8 @@ jobs:
           (cd phase0 && lake env lean --run ../scripts/AxiomAudit.lean Phase0 -- Phase0.Rejected) 2>&1 | tee reject.log
           rc=${PIPESTATUS[0]}
           set -e
-          [ "$rc" -eq 1 ] && grep -qF '`mixRaw` depends on [sorryAx]' reject.log
+          test "$rc" -eq 1
+          grep -qF '`mixRaw` depends on [sorryAx]' reject.log
 
       # The bound extern: run, image-checked, replay-checked, and the checked image run.
       - name: Image check and replay

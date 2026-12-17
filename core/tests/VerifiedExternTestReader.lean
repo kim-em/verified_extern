@@ -41,4 +41,21 @@ def testValidator : Validator where
     let ok ← (runMeta env (withTransparency .all <| isDefEq args[4]! (mkConst m.decl)) : IO _)
     unless ok do throw s!"the spec `{m.spec}` is not about `{m.decl}`"
 
-def main (args : List String) : IO UInt32 := VerifiedExtern.Reader.main [testValidator] args
+/-- The fixed backend's (`TestFixed sym f`): the symbol and the declaration. -/
+def fixedValidator : Validator where
+  id := `VerifiedExternTests.fixed
+  symbolPrefix := "vx_"
+  check env m stmt _ := do
+    unless stmt.isAppOfArity `VerifiedExternTests.TestFixed 3 do
+      throw s!"the spec `{m.spec}` of `{m.decl}` does not state `TestFixed`"
+    let args := stmt.getAppArgs
+    match ← (runMeta env (whnf args[1]!) : IO _) with
+    | .lit (.strVal s) =>
+      unless s == m.symbol do throw s!"the spec `{m.spec}` states the symbol `{s}`"
+    | _ => throw s!"the spec `{m.spec}` of `{m.decl}` has an argument that is not a string"
+    unless m.compiler.isNone do throw s!"`{m.decl}` records a compiler for a fixed backend"
+    let ok ← (runMeta env (withTransparency .all <| isDefEq args[2]! (mkConst m.decl)) : IO _)
+    unless ok do throw s!"the spec `{m.spec}` is not about `{m.decl}`"
+
+def main (args : List String) : IO UInt32 :=
+  VerifiedExtern.Reader.main [testValidator, fixedValidator] args
