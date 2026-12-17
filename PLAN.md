@@ -282,6 +282,10 @@ directories show, as `#asm_extern_info` does.
   freeze `lean.h`, the fixture builds take the pinned transitive header
   tree (`<math.h>` and what it reaches, from a pinned package fetched by
   hash) as the compiler's fixtures do, a prerequisite of milestone 2,
+  with the fixture manifest selecting the frontend's pragma-free `math.h`
+  overlay (kim-em/lean-c-frontend#200, which owns the profile; the same
+  manifest as `lean-ffi-proofs`' fixtures), since disabling the builtins
+  alone does not select it,
   and so is the built-in preprocessor accepting the toolchain's bundled
   Clang header root that `lean-ffi-proofs`' profile pins for
   `<stdatomic.h>` (kim-em/lean-c-frontend#213), or a compatible
@@ -643,7 +647,10 @@ on generated inputs. Extended here:
   is an object reachable from the result or a surviving root, or is
   backing storage owned by such an object (a separately allocated
   backing buffer), the same
-  rule as `lean-ffi-proofs`' `AllocView` postcondition (a sticky count
+  rule as `lean-ffi-proofs`' `AllocView` postcondition, which every
+  lifetime-certified binding meets with that postcondition's rule on
+  retained private blocks (kim-em/lean-ffi-proofs#9, which owns it),
+  whether or not it claims `reuses` (a sticky count
   explains why the runtime does not free an object, but does not
   exempt it from that rule), and every
   object freed was unreachable and at its logical final drop, as
@@ -849,31 +856,16 @@ them this repository establishes and which remain assumptions.
     floating-point status flags compiled code leaves behind (a callee
     branching on `fetestexcept`), the floats design's second premise
     (`lean-ffi-proofs` lists the same premises);
-  - native stack headroom, at both levels: an ABI-valid caller can
-    enter just above the stack guard. At the `clang` level, applying the
-    source result to a running image needs the premise that the
-    invocation has enough native stack (the audit checks the source
-    certificate and the link, not headroom, and a correct clang does not
-    supply it), stated to users. At the `lvcc` level, stack exhaustion
-    stays a possible witnessed fault that `toImage` allows, unless a
-    stack-bound certificate is proved and the caller enters with the
-    headroom it requires (the entry headroom premise, stated to users);
+  - native stack headroom, at both levels, as `lean-ffi-proofs`' trust
+    story states it (kim-em/lean-ffi-proofs#9, which owns the premise):
+    at `clang`, enough native stack at each call; at `lvcc`, the
+    witnessed stack fault `toImage` allows unless a stack-bound
+    certificate and the entry headroom premise rule it out; stated to
+    users;
   - at entry, at both levels and for sequential certificates too, the
-    MT count premise of `lean-ffi-proofs`' trust table: a live MT
-    object's logical count, the drop-only band from
-    `LEAN_RC_STICKY_DROP` included (a drop in flight can move a count back
-    out of it) but a fully frozen `LEAN_RC_STICKY` count exempt (Lean can
-    set that sentinel, from `lean_mark_mt` on an overflowed
-    single-threaded count, with no skipped update to record), equals its outstanding references corrected by the
-    producer's complete milestone 4 entry ledger (in-flight transfers
-    and deletions, and the net of completed skipped count updates, each
-    weighted by the count delta it omitted: minus skipped increments, a
-    previously admitted drop can commit after an increment was skipped
-    at `LEAN_RC_STICKY`, and plus skipped drops), and,
-    separately,
-    a fully frozen count's (`LEAN_RC_STICKY`) pending adjustments stay
-    within the sticky headroom bound (a sequential call can start while another
-    thread is paused mid-transfer);
+    MT count premise of `lean-ffi-proofs`' trust table
+    (kim-em/lean-ffi-proofs#9, which owns its statement: the drop-only
+    band, frozen counts, the entry ledger and skipped updates);
   - no other thread acts during a call. The proofs are sequential. An
     argument tagged multi-threaded is covered, but concurrent
     interference during the call is not. This stays the premise of every
@@ -886,19 +878,10 @@ them this repository establishes and which remain assumptions.
     milestone 5, registered as its own head next to
     `LeanCImplementsAll`, which wraps the sequential theorem; the reader
     and image check tie it to the same binding, the same `FrozenUnits`,
-    symbol and spec, before granting the concurrent guarantee) gets, from milestone 7, the narrower premise of
-    `lean-ffi-proofs` milestone 5 instead: on the objects
-    reachable from the call's references, other threads change only RC
-    fields of MT objects (a single-threaded increment is a load then a
-    store, so overlapping updates can lose a count), by the modelled
-    primitives, preserve the global count
-    invariant and free none of them, and the extern touches RC fields
-    only through those primitives; and every object the call reads is
-    safely published to it: a happens-before edge orders the object's
-    initialisation and each ownership handoff before the call, as
-    `lean-ffi-proofs` milestone 5 requires (a `ByteArray` handed over
-    through a relaxed store races with its initialisation even if no
-    thread touches it during the call). The concurrent compiler corollary
+    symbol and spec, before granting the concurrent guarantee) gets, from
+    milestone 7, the narrower interference and safe-publication premises
+    of `lean-ffi-proofs` milestone 5 instead (kim-em/lean-ffi-proofs#9,
+    trust table and milestone 5, which own them). The concurrent compiler corollary
     does not extend the guarantee to arbitrary concurrent heap changes.
     A certificate for one entry does not give the compiler's
     data-race-free premise for the whole linked program either: two
@@ -923,17 +906,17 @@ them this repository establishes and which remain assumptions.
     sequential-only entry is covered only through a checked lift of that
     entry's sequential proof to the concurrent semantics, which keeps
     its functional guarantee, or through concurrent safety evidence for
-    it (`lean-ffi-proofs` milestone 5) together with a proof that it
-    preserves the common `Inv` the other entries assume and the shared
-    entry invariants other certificates rely on (`RCSound`, `AllocView`,
-    ownership, the count ledger), without its functional postcondition,
-    at both levels; safety evidence
+    it with the preservation evidence `lean-ffi-proofs` milestone 5
+    states for safety-only composition (kim-em/lean-ffi-proofs#9, which
+    owns that rule), at both levels; safety evidence
     does not transfer the postcondition, so such an entry is marked
     safety-only in the image inventory and the binding's documentation,
     with no functional guarantee in that image, and milestone 8's image
-    check rejects a mixed-certificate image with neither; the image inventory names that exact lift or safety evidence
-    (directly or through the merged certificate) as a replay root, so
-    such an image is replay-checked only with it independently checked. The
+    check rejects a mixed-certificate image with neither; the image
+    inventory names that exact lift, or the safety evidence together
+    with every preservation proof it is admitted with, as replay roots
+    (directly or through the merged certificate), so such an image is
+    replay-checked only with all of them independently checked. The
     safe-publication premise above applies whenever an entry reads
     state handed off from another thread, in an image with only
     sequential certificates as well as in a concurrent one (a `ByteArray` handed over through a relaxed
@@ -943,35 +926,11 @@ them this repository establishes and which remain assumptions.
     thread (its allocation failing) is an environment outcome, not one
     of the bound call's `ends`, and the concurrent image theorem must
     distinguish the two (`lean-ffi-proofs` milestone 5's request);
-  - the runtime's own effects in `lean_apply_*` before dispatch
-    (freeing the input closure or incrementing its captures) and a
-    partial application's allocation of a new closure, with its
-    out-of-memory end, are `lean-ffi-proofs` milestone 5's `lean_apply_*`
-    contracts, not premises on the supplied closure; the binding either
-    proves that every application case reachable from its closures is
-    modelled (the oversaturated path included) or states the
-    restriction to modelled cases as an explicit premise;
-  - closures passed to an extern compute the Lean functions they
-    represent (once applied, `lean_apply_*` dispatches to the stored code, and a
-    closure calling an ordinary `@[extern]` could return a wrong value
-    while meeting every other premise), meet the runtime effect contract
-    a call would (RC balance, frame, allocation lifetime and permitted
-    ends: a closure returning the right value can still leak a counted
-    reference to a capture through an ordinary `@[extern]`), have an
-    entry heap of supported reachable objects in valid runtime storage
-    (a caller-side premise; decoding in the compiler model, `DecodesC`
-    with its pointer provenance, stays a proof obligation of coverage
-    and of the compiler #24 bridge, not an assumption), and stay within
-    the modelled
-    operations when applied: they do not re-enter a verified symbol,
-    reach no promise or `external` object, which the heap model
-    excludes, force no unforced thunk and wait on no task:
-    `lean-ffi-proofs`' conditional closure binding
-    (milestone 7). Its coverage is relative to these premises, which
-    `docs/TRUST.md` states. Each stays explicit until a producer result
-    discharges it: covering re-entry and those objects does not by
-    itself discharge the value and effect premises of a closure that
-    calls an ordinary `@[extern]`;
+  - for closure-argument bindings, the closure premises and the
+    `lean_apply_*` coverage rule of `lean-ffi-proofs`' trust table
+    (kim-em/lean-ffi-proofs#9, which owns them): `lean-ffi-proofs`'
+    conditional closure binding (milestone 7), with coverage relative to
+    those premises, which `docs/TRUST.md` states to users;
   - no callback from inline assembly: a pending inline-assembly block
     that may touch memory (the compiler's `asmMemory` predicate: a
     `memory` clobber, or nonempty basic `asm`) admits callbacks through its `AsmContract`
@@ -1050,7 +1009,7 @@ design):
 
   | Consumer milestone | Needs |
   |---|---|
-  | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising mixed-role header intake, wait on `lean-c-frontend` 16 |
+  | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); obtaining occurrence roles from real preprocessing, and origin-aware pruning, wait on `lean-c-frontend` 16 (kim-em/lean-verified-c-compiler#236 owns this row) |
   | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
   | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; and, for the frozen-AST exit's parity test, the compiler driver's pinned built-in preprocessing mode (kim-em/lean-verified-c-compiler#215), a transitive milestone 8 blocker, not a dependency of the `clang` exit |
 
@@ -1116,21 +1075,15 @@ level for all of them.
      kim-em/lean-verified-c-compiler#236 and kim-em/lean-c-frontend#188
      (merged) with its follow-up kim-em/lean-c-frontend#200.
      `STATUS.md` lists each under `Waiting on` until its interface is
-     published, and this milestone waits for them. Frontend `main` has
-     moved to Lean v4.38.0-rc1 while the compiler and `asm_extern` stay
-     on v4.37.0, and the frontend and the compiler pin different
-     revisions of `hardwarefloat`, which `asm_extern_replay` also checks
-     against its manifest, so the compiler's move to v4.38.0-rc1
-     (kim-em/lean-verified-c-compiler#253, which moves the compiler's
-     `hardwarefloat` pin to frontend `main`'s) is also an explicit
-     milestone 1 dependency, with the lvcc CFrontend repin PR (to be
-     opened), which moves the compiler's `CFrontend` pin to the
-     milestone 16 frontend API, its acceptance including the same
-     resolved `hardwarefloat` revision as the frontend revision it
-     consumes (#253 keeps it at `82abe900`, and Lake
-     loads one revision of a package). `asm_extern`'s move
-     (kim-em/asm_extern#121) is a dependency of the builds that load
-     `asm_extern`, from milestone 5; milestone 1 links only C units. So is
+     published, and this milestone waits for them. The compiler's move
+     to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253) has merged;
+     the lvcc CFrontend repin PR (to be opened) is an explicit milestone
+     1 dependency, scoped in kim-em/lean-verified-c-compiler#236
+     (milestone 14, *Prerequisites*, which owns that rule).
+     `asm_extern`'s move (kim-em/asm_extern#121) and the adoption rule
+     for workspaces that load it (kim-em/lean-c-frontend#200, milestone
+     16) apply to builds that load `asm_extern`, from milestone 5;
+     milestone 1 links only C units. So is
      `lean-ffi-proofs`' `FrozenUnits` witness taking the role-tagged
      occurrence list in its kernel-checked intake equality, not only a
      driver check.
@@ -1198,10 +1151,7 @@ level for all of them.
    temporaries, blocks kept in a private cache) and calls to allocators
    defined in a linked unit, a path claimed allocation-free also needs
    every reachable contract to report such allocations or rule them
-   out; retained private blocks stay excluded from the lifetime rule's
-   coverage until checked allocation identity and ownership evidence
-   exists (a report can rule out `reuses` but cannot show a surviving
-   object owns the block, as `lean-ffi-proofs` states), and its allocators to be outside the linked units (or separate
+   out, and its allocators to be outside the linked units (or separate
    evidence for them), at both levels. At the `lvcc` level (milestone 8), the image-checked
    no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
@@ -1298,8 +1248,9 @@ level for all of them.
    changes, both drafted for the human. First, interception of both
    built-in link jobs (`Module.dynlib` and `LeanLib.shared`) so they
    link through the checking wrapper and supply its verification inputs
-   on a cache restore; the compiler's own fallback (an executable-only
-   exit, milestone 14) does not give this. Second, the importer-side
+   on a cache restore; the compiler's own fallback (milestone 14, which
+   checks executables and a standalone shared-library fixture) does not
+   give Lake's `precompileModules` link and load integration. Second, the importer-side
    gate below. Checking a library when it is linked or
    restored does not settle how a particular importer resolves it: Lake
    builds each importer's load list from import libraries, external

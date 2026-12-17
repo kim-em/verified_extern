@@ -71,10 +71,10 @@ lists them; each stays here until its interface is published. Since decision 6d 
 | `lean-ffi-proofs`' `LeanCImplements.link` and `.transport` (published in its scalar exit, kim-em/lean-ffi-proofs#9) | milestones 1 (the `clang` audit's composition of separately certified units), 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
 | `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started |
-| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | in part on frontend `main` (#225: `include_c "f.c" using "M.json"`, pinned environments, typedef names); provenance with header hashes (#194) and the #200 follow-up still to come |
 | `lean-c-frontend` milestone 16, the #200 follow-up: the persisted sidecar locator, the public resolver and revalidation, the checked AST-to-C operation, the role-tagged occurrence list | milestone 1 | proposed, kim-em/lean-c-frontend#200 |
 | `lean-verified-c-compiler` milestone 14's first exit: occurrence-aware slice intake | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
-| The shared toolchain v4.38.0-rc1 (frontend `main` is on it): the compiler's move, kim-em/lean-verified-c-compiler#253 (which also aligns `hardwarefloat` and the other shared Lake packages) | milestone 1 | open PR |
+| The shared toolchain v4.38.0-rc1 (frontend `main` is on it): the compiler's move, kim-em/lean-verified-c-compiler#253 | milestone 1 | merged |
 | The lvcc CFrontend repin PR (to be opened): the compiler's `CFrontend` pin moved to the milestone 16 frontend API (#253 keeps it at `82abe900`) | milestone 1 | queued after #253 and frontend milestone 16 |
 | `asm_extern`'s move to v4.38.0-rc1, kim-em/asm_extern#121 | milestone 5 | open PR |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
