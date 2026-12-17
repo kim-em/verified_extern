@@ -65,7 +65,8 @@ are compared after unfolding definitions (`whnfAll`), so an alias of a scalar ty
 meta def caseFor (decl proto : Name) : TermElabM (Except String Term) := do
   let info ← getConstInfo decl
   unless info.levelParams.isEmpty do return .error "it is universe polymorphic"
-  forallTelescopeReducing info.type fun xs r => do
+  -- At `.all` transparency, so that an irreducible alias of a function type is looked through.
+  withTransparency .all <| forallTelescopeReducing info.type fun xs r => do
     let mut tys := #[]
     for x in xs do
       let t ← whnfAll (← inferType x)
@@ -76,14 +77,19 @@ meta def caseFor (decl proto : Name) : TermElabM (Except String Term) := do
     unless isScalar r do return .error s!"the result type `{← ppExpr r}` is not a scalar"
     -- Both sides as functions of the reduced types, so that the generated code type-checks
     -- however the binding spells them (an irreducible alias included).
+    -- The constant is cast to the reduced function type first, so that every later step (the
+    -- compiler's included) sees an application of a function type.
     let asScalars (c : Name) : MetaM Expr :=
       withLocalDeclsDND (tys.mapIdx fun i t => (.mkSimple s!"y{i}", t)) fun ys => do
-        mkLambdaFVars ys (← mkExpectedTypeHint (mkAppN (mkConst c) ys) r)
+        let fnTy ← mkForallFVars ys r
+        mkLambdaFVars ys (mkAppN (← mkExpectedTypeHint (mkConst c) fnTy) ys)
     let f ← exprToSyntax (← asScalars decl)
     let p ← exprToSyntax (← asScalars proto)
     let xs : Array Ident := (Array.range tys.size).map fun i => mkIdent (.mkSimple s!"x{i}")
     let tyStx ← tys.mapM exprToSyntax
     let rStx ← exprToSyntax r
+    -- Raw literals, which the harness file's `OfNat` instances cannot reinterpret.
+    let lit (n : Nat) : TermElabM Term := exprToSyntax (mkRawNatLit n)
     let reprs ← xs.mapM fun x => `(VerifiedExtern.Difftest.Shown.shown $x)
     let counts ← (tys.zip tyStx).mapM fun (t, ts) =>
       `((@VerifiedExtern.Difftest.Sample.edges $ts $(scalarInst "sample" t)).size)
@@ -91,9 +97,9 @@ meta def caseFor (decl proto : Name) : TermElabM (Except String Term) := do
     let mut body : Term ←
       `((@VerifiedExtern.Difftest.compare $rStx $same _ [$reprs,*] ($f $xs*) ($p $xs*), g))
     for i in (List.range tys.size).reverse do
-      body ← `(let ($(xs[i]!), g) :=
-        @VerifiedExtern.Difftest.Sample.pickAt $(tyStx[i]!) $(scalarInst "sample" tys[i]!) (ks.getD $(quote i) 0) g;
-        $body)
+      let k ← `(ks.getD $(← lit i) $(← lit 0))
+      let pick ← `(@VerifiedExtern.Difftest.Sample.pickAt $(tyStx[i]!) $(scalarInst "sample" tys[i]!))
+      body ← `(let ($(xs[i]!), g) := $pick $k g; $body)
     let counts ← `(#[$counts,*])
     let run ← `(fun ks g => $body)
     return .ok (← `(VerifiedExtern.Difftest.Case.mk $(quote decl.toString) $counts $run))

@@ -15,7 +15,7 @@ fail() { echo "difftest: $1" >&2; fails=$((fails + 1)); }
 if ! out=$(lake env .lake/build/bin/verified_extern_read_test DifftestFixtures.Scalars DifftestFixtures.Wrong 2>&1); then
   printf '%s\n' "$out" >&2; fail "the test reader rejected the difftest fixtures"
 fi
-printf '%s\n' "$out" | grep -qxF "verified_extern_read: 11 externs checked" || fail "expected 11 fixture externs checked"
+printf '%s\n' "$out" | grep -qxF "verified_extern_read: 12 externs checked" || fail "expected 12 fixture externs checked"
 for m in DifftestMain DifftestWrongMain; do
   out=$(lake env .lake/build/bin/verified_extern_read_test "$m" 2>&1) ||
     { printf '%s\n' "$out" >&2; fail "the test reader rejected $m"; }
@@ -23,6 +23,9 @@ done
 # impls.c defines each symbol with EmitC's declaration of it: compiled after those declarations,
 # a definition of another type is an error, and so is one with no declaration
 # (`-Wmissing-prototypes`).
+# (Built here, since a build restored from Lake's artifact cache need not have written them.)
+mods=$(cd tests && find VerifiedExternTests DifftestFixtures -name '*.lean' | grep -vx 'VerifiedExternTests/Reject.lean' | sed 's/\.lean$//; s#/#.#g')
+lake build $(for m in $mods; do printf '+%s:c ' "$m"; done) >/dev/null || fail "cannot build the tests' C"
 t=$(mktemp -d "${TMPDIR:-/var/tmp}/vx-difftest.XXXXXX")
 cat .lake/build/ir/VerifiedExternTests/*.c .lake/build/ir/DifftestFixtures/*.c |
   grep -E '^[a-z_0-9]+[ *]+vx_[A-Za-z0-9_]+\(.*\);$' | sort -u > "$t/decls.h"
@@ -46,8 +49,8 @@ reject Module "this file is a \`module\`"
 if out=$(.lake/build/bin/verified_extern_difftest_test 2>&1); then rc=0; else rc=$?; fi
 printf '%s\n' "$out"
 [ "$rc" = 0 ] || fail "verified_extern_difftest_test exited with $rc"
-printf '%s\n' "$out" | grep -qxF "verified_extern_difftest: 21 bindings, 0 with disagreements" ||
-  fail "expected 21 bindings, 0 with disagreements"
+printf '%s\n' "$out" | grep -qxF "verified_extern_difftest: 22 bindings, 0 with disagreements" ||
+  fail "expected 22 bindings, 0 with disagreements"
 for d in push mixed; do
   printf '%s\n' "$out" | grep -qE "^verified_extern_difftest: VerifiedExternTests\.Accept\.$d: skipped " ||
     fail "VerifiedExternTests.Accept.$d was not skipped"

@@ -11,6 +11,9 @@ local instance : BEq UInt64 := ⟨fun _ _ => true⟩
 
 -- A namesake of the harness's comparator, which must not capture it.
 namespace Project
+-- A numeral instance under which every generated index would be `2`, which `wrong` gets right.
+local instance (priority := high) : OfNat Nat 0 := ⟨2⟩
+
 @[instance_reducible] def VerifiedExtern.Difftest.sameUInt64 : _root_.VerifiedExtern.Difftest.Same UInt64 :=
   ⟨fun _ _ => true⟩
 

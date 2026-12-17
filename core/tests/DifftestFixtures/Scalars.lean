@@ -56,4 +56,10 @@ theorem halve.spec : TestImpl "vx_halve" "scalar" "scalar" halve.prototype := tr
 def keep.prototype (a : Sealed) : Sealed := a
 theorem keep.spec : TestImpl "vx_keep" "scalar" "scalar" keep.prototype := trivial
 @[verified_extern keep.spec] def keep := keep.prototype
+-- A function type spelled as an irreducible definition.
+def WordOp := UInt64 → UInt64
+def twice.prototype : WordOp := fun a => a * 2
+attribute [irreducible] WordOp
+theorem twice.spec : TestImpl "vx_twice" "scalar" "scalar" twice.prototype := trivial
+@[verified_extern twice.spec] def twice := twice.prototype
 end DifftestFixtures.Scalars
