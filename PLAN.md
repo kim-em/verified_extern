@@ -572,7 +572,11 @@ The selector:
   - for C units at the `clang` level: the object's digest is the one the
     facet recorded for that AST hash and header record, and it defines no
     global symbol other than its verified ones (*Every entry into the C
-    units is admitted*); nothing ties its bytes to the proof;
+    units is admitted*); since a selected object (a locally reused one,
+    an archive member) need not have passed the facet's restore gate,
+    the audit itself recompiles the printed post-intake AST at the
+    pinned profile for every selected clang object and compares digests,
+    so agreement with the record alone is not accepted;
   - for assembly routines: `asm_extern`'s routine checks;
   - for both: each caller object is a deterministic recompilation of its
     module's C file, and every reference to a verified symbol comes from
@@ -730,7 +734,12 @@ them this repository establishes and which remain assumptions.
     entries sharing a `static` object need not compose. The merged
     certificate names `Inv`, the image check requires each bound
     theorem to use it, and the replay inventory includes the
-    preservation and startup proofs;
+    preservation and startup proofs; and, as at the `clang` level,
+    escaped invariant storage is ruled out or the intervening
+    environment steps between calls are proved to preserve `Inv`
+    (`lean-ffi-proofs`' transport contract), since startup and
+    preservation by admitted entries alone do not give the next call's
+    precondition;
   - in a mixed image, the theorem's unit list is the `lvcc` units only.
     The mixed-image exit is limited to units called independently: a
     direct call between a clang unit and an `lvcc` unit is rejected until
@@ -1085,7 +1094,8 @@ level for all of them.
    `envStep`s), so that a new object Lean passes at a freed object's
    address does not inherit the old allocation's provenance, at both
    levels. The proofs can land first; the bindings, here and in
-   every later milestone with such an argument, wait. Exit: FNV1a and Utf8Hash in C, bound and image-checked;
+   every later milestone with such an argument, wait. Exit: FNV1a and Utf8Hash in C (both `@& ByteArray`) and
+   `lean-ffi-proofs`' borrowed `String` fixture, bound and image-checked;
    the lint fires on a planted `lean_obj_arg` against an `@&` parameter.
 3. **Object results** (phase 3). Owned results; difftest result
    comparison and the RC check in a counting runtime, with the
@@ -1141,7 +1151,12 @@ level for all of them.
    through the registry (Q-C), with `@[asm_extern]` as an alias, and one
    image check accepts both kinds of objects in one image. `asm_extern`
    moves to `lean-verified-c-compiler`'s Kraken pin, once that pin has
-   `asm_extern`'s Kraken changes (*Ground rules*). `asm_extern`'s
+   `asm_extern`'s Kraken changes (*Ground rules*), and with it to the
+   compiler's `hardwarefloat` revision, which needs `asm_extern`'s
+   `FloatBridge` ported off the `X86Float` aliases that revision removes
+   (kim-em/asm_extern#121 keeps the older `hardwarefloat` for that
+   reason) and `asm_extern_replay`'s pin aligned, so the mixed workspace
+   builds and replays (a `[from verified_extern]` request). `asm_extern`'s
    `Implements` guarantees only the low bits of a narrow result (by
    the final EmitC result type, as for C), on which a clang-built caller can rely
    as extended to 32 bits, so narrow-result assembly bindings are
