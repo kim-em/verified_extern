@@ -6,7 +6,11 @@ backend-independent part of `core`. The C backend's entries are added with it.
 ## Not trusted
 
 - **Specs and their proofs.** Lean's kernel checks them. The attribute requires the standard three
-  axioms and that kernel checking is on, and the reader checks the axioms again.
+  axioms and that kernel checking is on, and the reader checks the axioms again. Neither can tell
+  whether an imported `.olean` was produced with kernel checking off (`debug.skipKernelTC` in an
+  earlier module). That is the replay's job: it re-runs the kernel on each certificate's closure
+  in a fresh process. Until the replay driver exists, an object-built extern trusts the
+  `.olean` files it was built from.
 - **`lean-cc` and `normalise.sh`, in milestone 0.** The proof (`phase0/Phase0/Mix.lean`) is about
   the normalised assembly itself, read by `include_asm`. Whatever produced that file, the image
   check compares the linked bytes with the proved program. A wrong export step gives a failed proof
@@ -27,18 +31,26 @@ These could wrongly accept.
 - **The backend registry** (`core/VerifiedExtern/Backend.lean`). A backend is trusted code: the
   attribute believes its `Response` (the symbol, the stated ownership list, the manifest fields).
   Any module can register a backend for a head constant that has none. The defence is in the
-  reader and the image check: the manifest records `Backend.id`, the reader accepts only the ids
-  it is given, and only the known backends' facets produce objects for verified symbols.
+  reader and the image check. The manifest records `Backend.id`, and a reader accepts a manifest
+  only if it has that backend's validator, which re-derives the binding from the spec's statement.
+  Only the known backends' facets produce objects for verified symbols.
 - **IR-signature classification** (`core/VerifiedExtern/Signature.lean`):
   - the map from impure-phase types to `Own`;
   - `Sig.cPrototype`, which mirrors EmitC's `emitFnDeclAux` at `leanprover/lean4:v4.37.0`. CI
     checks the tests' prototypes against EmitC's output (`scripts/check-emitc-prototypes.sh`),
     but that is a test, not a proof.
-- **The reader** (`core/VerifiedExternTools/Read.lean`). It imports the compiled modules and
-  re-checks each manifest against the final environment: the extern entry, overrides (including
-  `@[csimp]`, read from the modules' stored entries), the spec, the final IR signature and C
-  prototype, and symbol clashes with any `extern` or `export`. It runs no initializer of the
-  modules it reads.
+- **The reader** (`core/VerifiedExternTools/Reader.lean`) and each backend's validator. The reader
+  imports the compiled modules and re-checks every manifest of the imported closure against the
+  final environment:
+  - the extern entry;
+  - overrides, including `@[csimp]` read from the modules' stored entries, and `@[macro_inline]`;
+  - the spec, through the validator;
+  - the final IR signature and C prototype;
+  - symbol clashes with any `standard` or `inline` extern or `export`.
+
+  It runs no initializer of the modules it reads. A `@[local csimp]` lemma leaves no entry, so the
+  reader cannot see it. It is a proved equation, and the image check's recompilation of callers
+  covers the code it produces.
 - **Extern-name hygiene** (`core/VerifiedExtern/Hygiene.lean`): the list of C keywords and of the
   names that Lean, its runtime and `asm_extern` generate.
 
