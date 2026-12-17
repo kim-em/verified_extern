@@ -358,11 +358,12 @@ on generated inputs. Extended here:
   pre-existing count right while leaking a fresh temporary, and a freed
   object has no count after the call. So the counting runtime also
   tracks allocations and frees, and the check computes reachability
-  from the surviving roots: every object allocated during the call is
-  freed, reachable from the result or a surviving root, or left
-  unfreed under the model's sticky-count exception (a fresh object that
-  reached a sticky count and lost its last reference is not freed, and
-  is not a leak), and every
+  from the surviving roots: every block allocated during the call
+  (raw `mi_malloc` blocks included, not only Lean objects) is freed or
+  is an object reachable from the result or a surviving root, the same
+  rule as `lean-ffi-proofs`' `AllocView` postcondition (a sticky count
+  explains why the runtime does not free an object, but does not
+  exempt it from that rule), and every
   object freed was unreachable and at its logical final drop, as
   `RCBalanced` requires. Each free records the count path that led to it,
   including Lean's path that frees from a single-threaded count of one
@@ -511,7 +512,18 @@ them this repository establishes and which remain assumptions.
     fields, by the modelled primitives, preserve the global count
     invariant and free none of them, and the extern touches RC fields
     only through those primitives. The concurrent compiler corollary
-    does not extend the guarantee to arbitrary concurrent heap changes;
+    does not extend the guarantee to arbitrary concurrent heap changes.
+    A certificate for one entry does not give the compiler's
+    data-race-free premise for the whole linked program either: two
+    calls of another, sequential-only extern can race on its own
+    `static`. So the concurrent guarantee holds for an image only if
+    every C binding that can run concurrently has a concurrent
+    certificate covering its state; a sequential-only binding must not
+    be called concurrently with any other call into the C units, which
+    is a premise stated to users. A process end initiated by another
+    thread (its allocation failing) is an environment outcome, not one
+    of the bound call's `ends`, and the concurrent image theorem must
+    distinguish the two (`lean-ffi-proofs` milestone 5's request);
   - closures passed to an extern stay within the modelled operations
     when applied: they do not re-enter a verified symbol, reach no
     promise or `external` object, which the heap model excludes, force
@@ -587,10 +599,9 @@ them this repository establishes and which remain assumptions.
      and `.transport`, which lean-ffi-proofs#1 adds to that plan; the
      trace-aware source interface (`ends` as a predicate on the
      invocation's trace, and a `CallInTotal` that carries it), since
-     `LeanFnSpec.of` uses it from milestone 1 (until it lands, a checked
-     bridge for scalar externs shows their `ends` unsatisfiable, no
-     allocator call being reachable, and the binder rejects every
-     process end); and the
+     `LeanFnSpec.of` uses it from milestone 1 and `lean-ffi-proofs`
+     needs it to publish its proofs (a hard dependency, with no
+     fallback); and the
      invariant-aware compiler theorem those build on
      (`C.CImplementsFrom`, `StartupEstablishes`, and a `toImage` that
      consumes them, requested by `lean-ffi-proofs` from compiler
@@ -625,7 +636,12 @@ them this repository establishes and which remain assumptions.
    every later milestone with such an argument, wait. Exit: FNV1a and Utf8Hash in C, bound and image-checked;
    the lint fires on a planted `lean_obj_arg` against an `@&` parameter.
 3. **Object results** (phase 3). Owned results; difftest result
-   comparison and the RC check in a counting runtime. Needs:
+   comparison and the RC check in a counting runtime, with the
+   effect-level instrumentation of the frozen units' inlined `lean.h`
+   code (*Difftest*, milestone 7) from here, for quiescent runs: a hook
+   at the runtime's free sees the object and its count, not which inline
+   path (`lean_dec_ref_known`'s exclusive drop, say) released it.
+   Milestone 7 adds only concurrent attribution. Needs:
    `lean-ffi-proofs` milestone 3, which itself waits for the compiler's
    atomics, and the trace-aware process-end outcome of
    `CImplements.toImage` (the image-level outcome carries the
@@ -709,7 +725,11 @@ them this repository establishes and which remain assumptions.
    (below). Needs:
    `lean-ffi-proofs` milestone 5 (the closure and thunk contracts, the
    relaxed-atomic RC change in a Lean release,
-   `lean-verified-c-compiler` milestone 10's concurrency theorem).
+   `lean-verified-c-compiler` milestone 10's concurrency theorem), and,
+   for the closure binding, the compiler bridge for pointer-containing
+   foreign storage (compiler #24) with the entry-coverage proof built on
+   it: a captured heap-backed `ByteArray` is a pointer stored inside
+   foreign memory, which an announcement does not give provenance.
    Milestone 10 promises a concurrency refinement theorem, not a
    concurrent `CImplements.toImage`. So the concurrent per-call corollary,
    covering Lean's relaxed RC operations, is a separate producer
