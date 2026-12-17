@@ -10,19 +10,22 @@ None.
 
 ## Milestone 0: lean-cc into asm_extern
 
-The experiment has been run (`phase0/`). Its result is negative: `include_asm` rejects
-`lean-cc`'s unedited output, so the exit criterion (built, image-checked) is not met. The proof
-tools are not the gap.
+Done locally, under the milestone-0 text of PLAN PR #1 (the fixture is the normalised assembly);
+waiting for CI and for that PR. Under the original text the result is negative: `include_asm`
+rejects `lean-cc`'s unedited output.
 
 - `phase0/Phase0/mix.c`: one scalar function, `vx_mix(a, b) = (a + b) ^ (b << 3)`.
 - `phase0/Phase0/mix.s`: `lean-cc -O2 -S` at `lean-verified-c-compiler` `780d593`
-  (`phase0/lean-cc-rev`), unedited. `regenerate.sh` reproduces it byte-identically. CI checks
-  this. `lean-cc`'s unit record holds the source's canonical path, so the script compiles a copy
-  at a fixed absolute path.
-- `phase0/Phase0/Rejected.lean` pins the first rejection.
-- `phase0/Phase0/mix.normalised.s` (`normalise.sh`) is the output with the rewrites below. It is
-  admitted by the profile (stack budget 56), and `asm_exec` proves it against the prototype with
-  no proof steps of its own (`phase0/Phase0/Mix.lean`, standard axioms). Nothing is bound to it.
+  (`phase0/lean-cc-rev`), unedited. `regenerate.sh` reproduces it byte-identically, which CI
+  checks; `lean-cc`'s unit record and its label tag depend on the source's canonical path, so the
+  script compiles a copy at a fixed absolute path.
+- `phase0/Phase0/Rejected.lean` pins `include_asm`'s first rejection of `mix.s`.
+- `phase0/Phase0/mix.normalised.s` is the fixture: the export step `normalise.sh` applied to
+  `mix.s`, with the rewrites below; CI regenerates it too. It is admitted by the profile (stack
+  budget 56), and `asm_exec` proves it against the prototype with no proof steps of its own
+  (`phase0/Phase0/Mix.lean`, standard axioms). `Phase0.mix` is bound to it with `@[asm_extern]`;
+  `phase0_demo` calls it, passes `asm_extern`'s image check and replay, and the checked image
+  runs.
 
 What stands between `lean-cc`'s output and `asm_extern` d071f4c:
 
@@ -34,8 +37,9 @@ What stands between `lean-cc`'s output and `asm_extern` d071f4c:
 | `lea L(%rip), %r11; jmp *%r11` for every local jump, and `cmov` between two such labels before the jump for every conditional branch | `include_asm` does not parse `jmp *%reg`, and the profile has no indirect jumps | deliberate: no instruction's size depends on layout (`VerifiedCC/Backend/X64/Seq.lean`, *Sizes do not depend on the layout*) |
 | stores through `lea d(%rsp), %rcx; movq %rax, (%rcx)` | the profile admits stack stores only as `d(%rsp)` | `lean-cc`'s addressing of spill slots |
 
-`mix` has no conditional branch, so its rewrite only covers unconditional jumps. A function with
-a branch also needs the `cmov`-selected target.
+`normalise.sh` makes the first three rewrites and, for the last two, rewrites the exact
+two-instruction sequences into their direct forms. `mix` has no conditional branch, so the
+`cmov`-selected jump does not occur; a function with a branch would need a further rewrite.
 
 ## Blocked
 

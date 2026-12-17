@@ -19,3 +19,7 @@ lean_lib Phase0 where
   globs := #[.submodules `Phase0]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
+
+/-- Calls the bound `vx_mix`; `lake run asm_extern_imagecheck phase0_demo` checks its image. -/
+@[default_target] lean_exe phase0_demo where
+  root := `Main

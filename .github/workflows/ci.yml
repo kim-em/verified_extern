@@ -39,15 +39,33 @@ jobs:
           path: phase0/.lake/packages
           key: phase0-packages-${{ runner.os }}-${{ hashFiles('phase0/lean-toolchain', 'phase0/lake-manifest.json') }}
 
+      # asm_extern's object check reads LLVM 15's disassembly and refuses other versions.
+      - name: Install LLVM 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-15
+          echo "/usr/lib/llvm-15/bin" >> "$GITHUB_PATH"
+
       # Our modules build with `warningAsError`; any warning outside the dependencies' sources fails.
       - name: Build
         working-directory: phase0
         run: |
-          lake build Phase0 2>&1 | tee build.log
+          lake build 2>&1 | tee build.log
           if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the build"
             exit 1
           fi
+
+      # The bound extern: run, image-checked, replay-checked, and the checked image run.
+      - name: Image check and replay
+        working-directory: phase0
+        run: |
+          .lake/build/bin/phase0_demo
+          lake run asm_extern_imagecheck phase0_demo
+          lake run asm_extern_replay --image phase0_demo
+          d=.lake/build/asm_extern/image/exe/verified_extern_phase0/phase0_demo
+          grep -F '"status": "replay-checked"' "$d/replay.json"
+          "$d/elf/phase0_demo"
 
       # lean-cc at the commit in phase0/lean-cc-rev, built from source.
       - name: Cache lean-cc
