@@ -1,0 +1,57 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import VerifiedExtern
+public meta import VerifiedExtern
+public meta import Lean.Meta.Basic
+
+/-!
+# A backend for testing the shared checks
+
+`TestImpl sym own res f` has no content (it is `True`). Its backend reads the symbol, the stated
+ownership list (comma-separated) and result class from string literals, and checks that `f` is the
+declaration. It exists only in the tests, to exercise the attribute's own checks; no library
+module registers it.
+-/
+
+open Lean Meta VerifiedExtern
+
+public section
+
+namespace VerifiedExternTests
+
+/-- A statement with no content, for tests. -/
+@[expose] def TestImpl {α : Sort _} (_sym _own _res : String) (_f : α) : Prop := True
+
+meta def strLit (e : Expr) : MetaM String := do
+  match (← whnf e) with
+  | .lit (.strVal s) => return s
+  | e => throwError "test backend: expected a string literal, got{indentExpr e}"
+
+meta def testBackend : Backend where
+  id := `VerifiedExternTests.test
+  name := "test"
+  head := ``TestImpl
+  module := `VerifiedExternTests.TestBackend
+  token := ""
+  symbolPrefix := "vx_"
+  check req := do
+    let args := req.stmt.getAppArgs
+    let sym ← strLit args[1]!
+    let own ← strLit args[2]!
+    let res ← strLit args[3]!
+    unless ← withTransparency .all <| isDefEq args[4]! (mkConst req.decl) do
+      throwError "test backend: the statement is not about `{req.decl}`"
+    let own? := if own == "-" then none else some <|
+      ((own.splitOn ",").filterMap Own.ofString?).toArray
+    return { symbol := sym, own?, resultOwn? := Own.ofString? res,
+             fields := [("test", Json.str "yes")] }
+
+verified_extern_backend VerifiedExternTests.test for VerifiedExternTests.TestImpl
+
+meta initialize registerBackend { testBackend with token := VerifiedExternTests.test.registrationToken }
+
+end VerifiedExternTests

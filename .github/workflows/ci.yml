@@ -21,6 +21,48 @@ jobs:
       - name: Forbidden-construct audit
         run: scripts/audit.sh && scripts/audit-selftest.sh
 
+  # The `core` package: the library alone, then the tests (which register a test-only backend).
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build the library
+        working-directory: core
+        run: lake build VerifiedExtern VerifiedExternTools 2>&1 | tee build.log && ! grep -E '^warning:' build.log
+
+      - name: Build the tests
+        working-directory: core
+        run: lake build VerifiedExternTests 2>&1 | tee test.log && ! grep -E '^warning:' test.log
+
+      # Each `C prototype:` the tests expect is EmitC's declaration in the emitted C, verbatim.
+      - name: C prototypes against EmitC
+        run: scripts/check-emitc-prototypes.sh
+
+      # Every declaration's axioms, overrides and extern entries; the must-fail fixtures fail it.
+      - name: Semantic audit
+        run: |
+          scripts/semantic-audit.sh core --prefix vx_ VerifiedExtern VerifiedExternTools VerifiedExternTests | tee audit.log
+          # The tests (Lake srcDir `tests`) are among the audited modules.
+          grep -qE '^semantic-audit: .* VerifiedExternTests\.Attr( |$)' audit.log
+          set +e
+          (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 1 ] && grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
+
+      # The reader accepts the tests' externs and rejects each of its fixtures.
+      - name: Reader and its fixtures
+        run: |
+          (cd core && lake build verified_extern_read verified_extern_read_test ReaderFixtures LakeRootFixture)
+          scripts/reader-fixtures.sh
+
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:
     runs-on: ubuntu-24.04
