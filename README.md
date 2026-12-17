@@ -11,6 +11,9 @@ command relinks, checks the linked image and writes the copy to ship. There are 
 area-quantified form of its `LeanCImplements`) and compiled by
 `lean-cc`, and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
 
+Bindings with closure arguments are conditional: their guarantee holds under stated premises
+on the closure (see PLAN.md, *The trust story*).
+
 **Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
 
 Sibling repositories:

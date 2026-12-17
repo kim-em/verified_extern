@@ -17,9 +17,10 @@ copy to ship; an ordinary `lake build` executable is only object-built
 
 ```lean
 def fnv1a.prototype (b : @& ByteArray) (h : UInt64) : UInt64 := b.data.foldl fnvStep h
-def fnv1a.unit : CUnit := include_c "fnv1a.c"
+def fnv1a.src := include_c "fnv1a.c"        -- the frozen AST and its systemFiles
+def fnv1a.units : FrozenUnits := .ofFrozen [fnv1a.src]   -- intake, checked by the kernel
 theorem fnv1a.spec :
-    LeanCImplementsAll [fnv1a.unit] cfg Inv "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) [] [] := by
+    LeanCImplementsAll fnv1a.units cfg Inv "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) [] [] := by
   c_exec using loop "for" (...)
 @[verified_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype
 ```
@@ -125,7 +126,13 @@ canonical `LeanRepr` instances of `lean-ffi-proofs` (built in, or
 derived from `ctorLayoutExt`), or an instance proved to agree with them,
 as `asm_extern` requires for its calling-convention instance. A
 nonstandard instance could be total and still read the caller's bytes
-differently. The spec must also permit no process end other than those
+differently. Coverage is unconditional except for a conditional
+binding (closure arguments, milestone 7): there it is relative to
+explicit premises on both the entry heap (the closure reaches no
+promise or `external` object, which the heap model cannot decode even
+if the application never reads it) and the callback's behaviour (*The
+trust story*), the attribute and reader check coverage relative to
+exactly those premises, and the binding is marked conditional. The spec must also permit no process end other than those
 `LeanFnSpec.of` permits (the out-of-memory panic after a failed
 allocation, a predicate on the call's trace). The attribute and the
 reader both check all of this. The assembly backend keeps `asm_extern`'s own check, which
@@ -190,11 +197,16 @@ directories show, as `#asm_extern_info` does.
 
 ## Freeze, manifest and build
 
-- **The freeze.** The spec's `units` are constants defined by
-  `include_c` literals. The attribute checks that each is a closed
-  literal (the kernel confirms the value) and records its AST hash and
-  its header record. The AST proved is the AST compiled; nothing is
-  re-elaborated. The expected header record is the checked-in one that
+- **The freeze.** The frozen artifact and the theorem's units are kept
+  apart: the theorem names a `FrozenUnits` (lean-ffi-proofs, *The
+  statement*) whose frozen inputs are constants defined by `include_c`
+  literals (the AST and its `systemFiles` set), and whose units are
+  their checked intake result. The attribute checks that each frozen
+  input is a closed literal (the kernel confirms the value), that the
+  theorem's units are the `FrozenUnits`' checked intake result, and
+  records the AST hash, the `systemFiles` set, the post-intake digest
+  and the header record. The AST proved is, after intake, the unit
+  compiled; nothing is re-elaborated. The expected header record is the checked-in one that
   `include_c` compares with the record of its elaboration against the
   disk (`lean-c-frontend` milestone 16, *The expected record*). The
   frontend's documented lakefile pattern revalidates the lookups and
@@ -246,7 +258,10 @@ directories show, as `#asm_extern_info` does.
   for every frozen unit it revalidates the unit's header record itself
   against the pinned environment, as the frontend's revalidation does,
   and refuses a unit whose record no longer matches, so a consumer that
-  omitted the hook gets a refusal, not a stale AST. It also checks that
+  omitted the hook gets a refusal, not a stale AST. It also resolves the
+  current checked-in manifest and compares it with the frozen record
+  (a pinned macro changed without regenerating the record is manifest
+  drift, which a fresh `include_c` rejects), and checks that
   the checked-in expected record exists and equals the one frozen in the
   module, since a reused module could otherwise pass after the expected
   record was deleted or replaced, which a fresh `include_c` would
@@ -344,7 +359,10 @@ on generated inputs. Extended here:
   object has no count after the call. So the counting runtime also
   tracks allocations and frees, and the check computes reachability
   from the surviving roots: every object allocated during the call is
-  freed or reachable from the result or a surviving root, and every
+  freed, reachable from the result or a surviving root, or left
+  unfreed under the model's sticky-count exception (a fresh object that
+  reached a sticky count and lost its last reference is not freed, and
+  is not a leak), and every
   object freed was unreachable and at its logical final drop, as
   `RCBalanced` requires. Each free records the count path that led to it,
   including Lean's path that frees from a single-threaded count of one
@@ -373,7 +391,8 @@ replay and a difftest.
 
 **Decided: the attribute and its backend registry live here.**
 `asm_extern` requires `verified_extern/core` and registers `Implements`
-as one backend, next to the C backend (`LeanCImplements`);
+as one backend, next to the C backend, whose registered head is
+`LeanCImplementsAll`;
 `@[asm_extern]` becomes an alias. Its facets and checks stay in
 `asm_extern`, called through the registry. C users never require
 `asm_extern`, its Kraken pin, GNU `as` or LLVM 15. `asm_extern` keeps
@@ -457,7 +476,13 @@ them this repository establishes and which remain assumptions.
     toolchain's own C compiler, not `lean-cc`, so nothing here proves
     that relation; it rests on that compiler following the SysV ABI for
     the checked prototype, a trusted premise that `docs/TRUST.md`
-    states;
+    states. That covers registers and addresses, not the shared memory
+    behind them: an object whose reachable heap stores pointers (a
+    closure's captured values, an `Array` of objects) needs those child
+    pointers to have provenance at entry, which pointer-containing
+    foreign storage cannot give today (compiler #24, separate from
+    read-only storage). Bindings with such arguments wait for a compiler
+    bridge that establishes their entry coverage;
   - the actual startup matches the source startup that `StartupOK` is
     about;
   - Lean's callers satisfy the top-level contract: valid objects and
@@ -545,9 +570,16 @@ them this repository establishes and which remain assumptions.
    - `c`: the freeze check, the facet, the merged image check (C units
      only), replay.
    - Difftest for scalar signatures.
-   - Needs: `lean-ffi-proofs` milestone 1; `lean-verified-c-compiler`
+   - Needs: `lean-ffi-proofs` milestone 1's published scalar
+     `LeanCImplementsAll` proofs, with `link` and `transport` keeping
+     the area quantifier (binding them is this milestone's integration
+     exit, downstream of that one); `lean-verified-c-compiler`
      milestone 6 (PIE; Lake links PIE) and milestone 14's compile-AST API,
-     its AST-only image check and `CImplements.toImage`; the PIE
+     its AST-only image check and `CImplements.toImage`, and its checked
+     Lake PIE profile, which needs the modelled RELRO pages (the default
+     Lake link puts the runtime's vtables in `PT_GNU_RELRO`, which the
+     checker rejects today even in foreign code), not just the generic
+     APIs; the PIE
      reader's support for foreign TLS (compiler milestone 9), because
      Lake's default executable link contains the Lean runtime's
      `PT_TLS`, even for a scalar extern; `lean-ffi-proofs` milestone 1's
@@ -572,7 +604,8 @@ them this repository establishes and which remain assumptions.
      and the typedef-name field that milestone 2 reads). This milestone
      also requires a checked `StartupOK` proof for the linked unit list. Compiler
      milestone 14 and frontend milestone 16 are proposed in
-     kim-em/lean-verified-c-compiler#236 and kim-em/lean-c-frontend#188.
+     kim-em/lean-verified-c-compiler#236 and kim-em/lean-c-frontend#188
+     (merged) with its follow-up kim-em/lean-c-frontend#200.
      `STATUS.md` lists each under `Waiting on` until its interface is
      published, and this milestone waits for them.
    - Exit: SipHash-1-3 and FNV-1a on a word, in C, bound to Lean
@@ -695,7 +728,12 @@ them this repository establishes and which remain assumptions.
    (a sticky count) and each free in the inlined `lean.h` code is
    redirected to an instrumented operation that records the effect
    (object, old and new logical count, the path taken, the invocation)
-   and then does the same operation, and nothing else changes. Nested
+   and does the same operation, and nothing else changes. On a shared
+   object the old count is the one the committed atomic operation
+   returns: the instrumented operation performs the same atomic
+   read-modify-write, with the same memory order, and logs the
+   transition it actually made, so two calls that both observed 10 log
+   10→11 and 11→12, not 10→11 twice. Nested
    helpers log nothing at entry, so each transfer is recorded once, at
    its effect. The harness recomputes the transform from the proved AST
    and checks that the instrumented unit is exactly its image, so the
