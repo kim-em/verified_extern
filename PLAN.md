@@ -4,7 +4,10 @@
 
 Provide `@[verified_extern spec]`: an attribute that binds a Lean
 declaration to a foreign implementation that is proved to compute it. A
-Lake build compiles exactly the proved implementation. A separate
+native Lake build with the `verified_extern.o` facet wired in compiles
+exactly the proved implementation; a library-only build, or one with the
+facet missing, is no evidence of that (*The `verified_extern.o` facet*).
+A separate
 image-check command then relinks, checks the linked image and writes the
 copy to ship; an ordinary `lake build` executable is only object-built
 (*Build levels*).
@@ -123,10 +126,14 @@ pattern may neither contain that prefix nor use the hazardous syntax
 reader rejects.
 
 **Every entry into the C units is admitted.** A frozen unit may define
-no externally visible symbol other than its verified ones. Helpers are
-`static` or hidden, and an ordinary `@[extern]` cannot call into a unit
+no externally visible symbol other than its verified ones. Helpers have
+internal linkage (`static`); hidden visibility is not enough, since
+another object in the same link can still resolve a reference to a
+hidden global. So an ordinary `@[extern]` cannot call into a unit
 and change its state before a verified call. The image check rejects
-a unit that exports anything else. The reader audits every module, as `asm_extern`'s
+a unit with any other global definition, hidden or not, and audits the
+actual link inputs: no reference from outside a frozen unit resolves to
+one of its non-admitted symbols. The reader audits every module, as `asm_extern`'s
 reader does for its namespace. A downstream module that declares the
 symbol with another signature fails the build.
 
@@ -181,10 +188,15 @@ directories show, as `#asm_extern_info` does.
   host whose headers differ, rebuilding the module that uses `include_c`
   fails with an error naming the file. The pinned profile includes
   `-DNDEBUG` at elaboration, since a flag given only when generating the
-  object cannot change a frozen AST.
+  object cannot change a frozen AST. For the same reason a unit whose
+  entries use `LEAN_EXPORT` gets `-DLEAN_EXPORTING` in its pinned
+  elaboration manifest, or marks the entries with an explicit
+  `visibility("default")` attribute in source (milestone 6).
 - **The manifest** per declaration: symbol, backend, ownership list, C
-  prototype, unit constants, AST hashes, header records, and the spec's
-  name.
+  prototype, unit constants, AST hashes, header records, the
+  source-model settings the proof assumes (effective default visibility
+  and the other options `lean-verified-c-compiler` milestone 14 makes
+  inputs of `srcOf` and source startup), and the spec's name.
 - **The supported configuration**, checked once per library as
   `asm_extern` checks it: the C backend of Lean, an x86-64 Linux target,
   no compiler-affecting environment variables, and C and link flags in an
@@ -200,7 +212,13 @@ directories show, as `#asm_extern_info` does.
   calls `lean-cc`'s compile-a-frozen-AST API
   (`lean-verified-c-compiler` milestone 14), which returns the object,
   its unit record and the AST hash. The hash must match the manifest.
-  The objects join the library's native facets. Nothing is cached across
+  The objects join the library's native facets. Lake's `nativeFacets`
+  gives one file per registered facet, so milestone 1 allows one frozen
+  C unit per module, and the facet's file is that unit's object. More
+  units per module come later, with a packaging (for example a
+  relocatable aggregate, as `asm_extern` uses) that keeps each unit's
+  object and record identifiable for replay; the image check and replay
+  driver must then reconcile the aggregate with its members. Nothing is cached across
   builds as evidence. A dependency cannot add a facet to its consumer, so
   the consumer's lakefile wires it in, as `asm_extern`'s does
   (`module_data` and an explicit `nativeFacets` override); the setup is
@@ -243,7 +261,10 @@ directories show, as `#asm_extern_info` does.
     selected archive members included, are reconciled with the facet's
     inventory. For each C unit the driver recomputes the digest of the
     AST it replays and compares it with the AST the binding's proof
-    names, even when object and record agree with each other;
+    names, even when object and record agree with each other, and
+    compares the source-model settings in the manifest with the
+    effective ones in the unit record, since two compilations of one
+    AST can differ in symbol reachability;
   - for C units: `lean-cc`'s standalone image check against their unit
     records;
   - for assembly routines: `asm_extern`'s routine checks;
@@ -288,8 +309,14 @@ on generated inputs. Extended here:
   with its parent may lose a count, and a borrowed object's child may
   gain one for an owned result. Nothing leaks. Threaded difftests
   (milestone 7) cannot use before-and-after counts, since other threads
-  change them legitimately. They use `lean-ffi-proofs`' per-call
-  ownership accounting instead.
+  change them legitimately, and `lean-ffi-proofs`' per-call ownership
+  relation is a proof-level object, not a runtime observation. So the
+  threaded ownership check needs a harness that attributes each
+  reference-count transfer to its invocation (an instrumented runtime
+  build, a dependency of milestone 7, drafted here as a
+  `[from verified_extern]` request if a producer must supply it). Until
+  it exists, threaded difftests check results and the absence of leaks
+  and double frees after all threads join, not per-call ownership.
 
 The same harness runs for both backends.
 
@@ -353,8 +380,18 @@ them this repository establishes and which remain assumptions.
     and termination results;
   - `StartupOK` for the exact linked C unit list's static initialisers.
     The image check requires this proof for the unit list it links, and
-    the replay inventory includes it.
+    the replay inventory includes it. It proves the initialisers safe,
+    not that the actual startup matches;
+  - footprint coverage: the binder constructs `E.imageArea` from the
+    image check's loaded layout (the relocated segments of the C units
+    and the runtime stack region) and proves that the loaded footprint
+    lies in it, as `lean-verified-c-compiler` milestone 14 requires
+    separately from `LinkedFrom`.
 - **Assumptions:**
+  - `Open.LinkLoaded`: the loader maps and relocates the image as the
+    linked file describes;
+  - the actual startup matches the source startup that `StartupOK` is
+    about;
   - Lean's callers satisfy the top-level contract: valid objects and
     sound counts;
   - the environment (Lean's runtime and the host) makes progress on its
@@ -364,7 +401,11 @@ them this repository establishes and which remain assumptions.
   - until milestone 7, no other thread acts during a call. The proofs
     are sequential. An argument tagged multi-threaded is covered, but
     concurrent interference during the call is not, until the
-    concurrent corollary is published.
+    concurrent corollary is published;
+  - closures and thunks passed to an extern do not re-enter a verified
+    symbol when applied or forced, as `lean-ffi-proofs`' first closure
+    contracts require (milestone 7), until a producer result covers
+    re-entry.
 
 ## Coordination
 
@@ -476,8 +517,10 @@ them this repository establishes and which remain assumptions.
    milestone, since `asm_extern`'s checks reject a reserved symbol
    resolved in another component. A C entry called from another
    module's library must be dynamically visible: it is marked
-   `visibility("default")`, or compiled with `-DLEAN_EXPORTING`, since
-   `LEAN_EXPORT` is empty without it, and the check verifies it. So the check models that
+   `visibility("default")` in source, or elaborated with
+   `-DLEAN_EXPORTING` in its pinned manifest, since `LEAN_EXPORT` is
+   empty without it and a flag given only to the object compile cannot
+   change the frozen AST; the check verifies it. So the check models that
    load order and resolution, and every call to a verified symbol must
    resolve to a checked image. Lean loads plugins with `RTLD_GLOBAL`, so
    a library loaded elsewhere in the process could affect resolution.
@@ -496,9 +539,16 @@ them this repository establishes and which remain assumptions.
    is loaded. On the pinned Lake, the built-in module and library shared
    facets both link through `buildLeanSharedLibSync`, which calls
    `getLeanCc`, not a per-target wrapper, and a separate custom target
-   would not intercept imports. So a supported Lake hook for both paths
-   is an explicit dependency of this milestone: a Lake change, drafted
-   for the human, as for any upstream proposal. Exit: a `precompileModules` package with a C extern,
+   would not intercept imports. Checking a library when it is linked or
+   restored does not settle how a particular importer resolves it: Lake
+   builds each importer's load list from import libraries, external
+   libraries, configured dynlibs and plugins, and one unchanged library
+   can appear in several such scopes. So the gate runs at the importer:
+   a supported Lake hook that receives the complete ordered load scope,
+   the Lean host included, and validates it before each load, on both
+   shared-link paths and on every load. That hook is an explicit
+   dependency of this milestone: a Lake change, drafted for the human,
+   as for any upstream proposal. Exit: a `precompileModules` package with a C extern,
    image-checked as a shared library, a test in which a same-library
    import loads the checked module library and calls its C entry, and
    mismatch tests, on a
@@ -513,10 +563,16 @@ them this repository establishes and which remain assumptions.
    concurrent `CImplements.toImage`. So the concurrent per-call corollary,
    covering Lean's relaxed RC operations, is a separate producer
    deliverable (a `[from verified_extern]` request), and threaded
-   examples are not marked image-checked until it is published. Exit: an extern that
+   examples are not marked image-checked until it is published. The
+   first closure contracts exclude callbacks that re-enter a verified
+   symbol, so bindings with closure or thunk arguments carry that
+   premise (*The trust story*) until a producer result covers re-entry.
+   Threaded ownership checks need the per-invocation harness
+   (*Difftest*). Exit: an extern that
    applies a closure argument, an extern that forces a thunk, and an
    extern called from several threads on shared objects, each bound,
-   image-checked and difftested.
+   image-checked and difftested, the threaded one with per-call
+   ownership only once the per-invocation harness exists.
 
 ## Definition of done
 
