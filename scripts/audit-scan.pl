@@ -16,9 +16,9 @@ close $h or exit 2;
 my $n = length $s; my $i = 0;
 my $blank = sub { my $t = shift; $t =~ s/[^\n]/ /g; $t };
 # What precedes an interpolated string: `s!`, `m!`, `f!` (any `x!`), or a term that takes one
-# (`throwError`, `logInfo`, … and their `…At ref` forms, `trace[cls]`, `dbg_trace`). A string
+# (`throwError`, `logInfo`, … and their `…At ref` forms, whatever the term `ref` is, `trace[cls]`, `dbg_trace`). A string
 # elsewhere is plain, and a brace in it is text.
-my $interpolating = qr/(?:!|\b(?:throwError|logInfo|logWarning|logError|dbg_trace)|\b(?:throwErrorAt|logInfoAt|logWarningAt|logErrorAt)\s+\S+|\btrace\[[^\]]*\])\s*\z/;
+my $interpolating = qr/(?:!|\b(?:throwError|logInfo|logWarning|logError|dbg_trace)|\b(?:throwErrorAt|logInfoAt|logWarningAt|logErrorAt)\b[^"\n]*|\btrace\[[^\]]*\])\s*\z/;
 # Lex code from $i. With $stop, stop before the `}` that closes an interpolation `{…}`.
 sub lex {
   my ($stop) = @_; my $out = ""; my $braces = 0;

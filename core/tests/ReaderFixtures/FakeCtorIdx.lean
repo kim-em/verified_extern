@@ -16,4 +16,13 @@ unsafe def Two.ctorIdx._impl (_ : Two) : Nat := 7
 @[implemented_by Two.ctorIdx._impl] def Two.ctorIdx : Two → Nat
   | .a => 1
   | .b => 0
+
+-- The generated shape, but matching on a fixed constructor, not on the argument.
+set_option genCtorIdx false in
+inductive Three | a | b | c
+
+unsafe def Three.ctorIdx._impl (x : Three) : Nat := getObjTagNat x
+
+@[implemented_by Three.ctorIdx._impl] def Three.ctorIdx : Three → Nat :=
+  fun _ => Three.casesOn (motive := fun _ => Nat) Three.b 0 1 2
 end ReaderFixtures.FakeCtorIdx

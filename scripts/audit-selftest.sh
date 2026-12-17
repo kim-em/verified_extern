@@ -39,7 +39,8 @@ cases=('theorem x : True := sorry' 'theorem x : True := by admit' 'axiom y : Fal
   $'def r := r#"a " /- b"#\ntheorem x : True := sorry' 'def m := s!"{sorry}"' 'theorem x : True := «sorry»'
   'example : 1 = 1 := by decide (config := { native := true })' 'example : 1 = 1 := by decide -native'
   $'def m := s!"{1 /- -/}"\ntheorem x : True := sorry' $'def jsonOpen := "{"\ntheorem x : True := sorry'
-  'def e : MetaM Unit := throwError "bad {sorry}"')
+  'def e : MetaM Unit := throwError "bad {sorry}"'
+  'def e : MetaM Unit := throwErrorAt (← getRef) "bad {sorry}"')
 for t in "${cases[@]}"; do
   printf '%s\n' "$t" > "$f"
   rc=$(run); if [ "$rc" -ne 1 ]; then echo "audit-selftest: status $rc, not 1, for: $t" >&2; fails=1; fi

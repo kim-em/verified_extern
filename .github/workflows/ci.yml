@@ -68,12 +68,15 @@ jobs:
           (cd core && lake env lean --run ../scripts/AxiomAudit.lean ReaderFixtures -- ReaderFixtures.FakeCtorIdx) 2>&1 | tee fake.log
           rc=${PIPESTATUS[0]}
           set -e
-          [ "$rc" -eq 1 ] && grep -qF 'Two.ctorIdx` has `@[implemented_by' fake.log
+          test "$rc" -eq 1
+          grep -qF 'Two.ctorIdx` has `@[implemented_by' fake.log
+          grep -qF 'Three.ctorIdx` has `@[implemented_by' fake.log
           set +e
           (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
           rc=${PIPESTATUS[0]}
           set -e
-          [ "$rc" -eq 1 ] && grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
+          test "$rc" -eq 1
+          grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
 
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:
@@ -118,7 +121,8 @@ jobs:
           (cd phase0 && lake env lean --run ../scripts/AxiomAudit.lean Phase0 -- Phase0.Rejected) 2>&1 | tee reject.log
           rc=${PIPESTATUS[0]}
           set -e
-          [ "$rc" -eq 1 ] && grep -qF '`mixRaw` depends on [sorryAx]' reject.log
+          test "$rc" -eq 1
+          grep -qF '`mixRaw` depends on [sorryAx]' reject.log
 
       # The bound extern: run, image-checked, replay-checked, and the checked image run.
       - name: Image check and replay

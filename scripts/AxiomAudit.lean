@@ -43,10 +43,27 @@ def isGeneratedCtorIdx (env : Environment) (t c q : Name) : Bool := Id.run do
   let some (.inductInfo info) := env.find? t | return false
   let some (.defnInfo cd) := env.find? c | return false
   let some (.defnInfo qd) := env.find? q | return false
+  -- `fun params indices x => t.casesOn params motive indices x alts`, with each parameter,
+  -- index and the major premise `x` the binder it is, and `x` the last.
+  let n := info.numParams + info.numIndices + 1
+  let binders := Id.run do
+    let mut k := 0
+    let mut e := cd.value
+    while e matches .lam .. do k := k + 1; e := e.bindingBody!
+    return k
+  unless binders == n do return false
   let body := lambdaBody cd.value
   unless body.getAppFn.isConstOf (mkCasesOnName t) do return false
-  let alts := body.getAppArgs.extract (body.getAppNumArgs - info.numCtors) body.getAppNumArgs
-  unless alts.size == info.numCtors && info.numCtors > 1 do return false
+  let args := body.getAppArgs
+  unless args.size == info.numParams + 1 + info.numIndices + 1 + info.numCtors do return false
+  for i in [0:info.numParams] do
+    unless args[i]! == .bvar (n - 1 - i) do return false
+  for j in [0:info.numIndices] do
+    unless args[info.numParams + 1 + j]! == .bvar (n - 1 - info.numParams - j) do return false
+  unless args[info.numParams + 1 + info.numIndices]! == .bvar 0 do return false
+  -- One constructor: Lean generates `0`, with `macro_inline`, not `implemented_by`.
+  unless info.numCtors != 1 do return false
+  let alts := args.extract (args.size - info.numCtors) args.size
   for h : i in [0:alts.size] do
     unless lambdaBody alts[i] == mkRawNatLit i do return false
   let impl := lambdaBody qd.value

@@ -12,7 +12,8 @@ read() { lake env .lake/build/bin/verified_extern_read_test "$@"; }
 fails=0
 # Every test module but the must-fail one, so that every module in which the semantic audit allows
 # `vx_` externs is read (scripts/semantic-audit.sh, `--prefix vx_`).
-mods=$(cd tests && ls VerifiedExternTests/*.lean | grep -vx 'VerifiedExternTests/Reject.lean' | sed 's/\.lean$//; s#/#.#g')
+# (Nested modules included, as Lake's `VerifiedExternTests.+` glob and the audit include them.)
+mods=$(cd tests && find VerifiedExternTests -name '*.lean' | grep -vx 'VerifiedExternTests/Reject.lean' | sort | sed 's/\.lean$//; s#/#.#g')
 out=$(read $mods)
 for d in add mixed push sub width width2 abbr; do
   printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.Attr: VerifiedExternTests.Accept.$d as vx_$d: ok" ||
