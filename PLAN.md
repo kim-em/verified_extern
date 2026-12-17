@@ -462,7 +462,10 @@ source intake accepts (`lean-ffi-proofs`).
   the cross-partition reference check stays image-wide):
   `StartupEstablishes` for the image's clang C units (the
   units' startup establishes `Inv`) and every admitted entry's
-  preservation of the one common `Inv`, replayed with the proofs; a
+  preservation of the one common `Inv`, with the same escaped-storage
+  condition as the `clang` audit (no escape, or preservation across
+  every environment transition, `callIn` and callback operations
+  included), replayed with the proofs; a
   theorem with `Inv := fun _ => False` binds nothing. `StartupEstablishes`
   alone can be vacuous (an undefined static initialiser sends source
   startup straight to `wrong`, with no waiting state), so the clang
@@ -481,8 +484,12 @@ source intake accepts (`lean-ffi-proofs`).
   loader. The audit also requires the source-level composition evidence
   `lean-ffi-proofs` specifies for the binder: the proofs lifted to the
   linked units and transported to one common environment, with escaped
-  invariant storage ruled out or the intervening environment steps
-  proved to preserve `Inv`, since startup and preservation by admitted
+  invariant storage ruled out or every environment transition between
+  entries proved to preserve `Inv` (the standalone environment steps,
+  and the memory operations each `callIn` and admitted callback entry
+  carries, which can write escaped storage before the entry proof
+  applies, as compiler milestone 14's invariant-relative `toImage`
+  requires; the `lvcc` gate checks the same), since startup and preservation by admitted
   entries alone do not give `Inv` at every call once the environment
   can write storage whose address escaped. These are C-level
   statements and need no `toImage`. It needs `C.CImplements`,
@@ -841,7 +848,9 @@ them this repository establishes and which remain assumptions.
     branching on `fetestexcept`), the floats design's second premise
     (`lean-ffi-proofs` lists the same premises);
   - stack exhaustion stays a possible witnessed fault, unless a
-    stack-bound certificate is proved;
+    stack-bound certificate is proved and the caller enters with the
+    headroom it requires (the entry headroom premise, stated to users:
+    a caller can meet the ABI and still enter just above the guard);
   - at entry, at both levels and for sequential certificates too, the
     MT count premise of `lean-ffi-proofs`' trust table: a live MT
     object's logical count, the drop-only band from
@@ -868,7 +877,9 @@ them this repository establishes and which remain assumptions.
     symbol and spec, before granting the concurrent guarantee) gets, from milestone 7, the narrower premise of
     `lean-ffi-proofs` milestone 5 instead: on the objects
     reachable from the call's references, other threads change only RC
-    fields, by the modelled primitives, preserve the global count
+    fields of MT objects (a single-threaded increment is a load then a
+    store, so overlapping updates can lose a count), by the modelled
+    primitives, preserve the global count
     invariant and free none of them, and the extern touches RC fields
     only through those primitives; and every object the call reads is
     safely published to it: a happens-before edge orders the object's
@@ -1291,8 +1302,11 @@ level for all of them.
    relaxed-atomic RC change in a Lean release, and this repository's
    move to a release containing it, since v4.38.0-rc1's non-TSan
    `lean_internal_get_rc` still reads `m_rc` non-atomically: the frozen
-   headers, callers and linked runtime all move, and the certificates
-   and header records the move affects are refreshed,
+   headers, callers and linked runtime all move, the certificates
+   and header records the move affects are refreshed, and the producers
+   loaded in the same Lake workspace (`lean-ffi-proofs`, the frontend,
+   the compiler, and `asm_extern` for mixed-backend builds) have
+   compatible revisions on that release, part of this gate,
    `lean-verified-c-compiler` milestone 10's concurrency theorem; a
    `[from verified_extern]` request that milestone 5 publish these
    before its image-level part), including the source-side atomic
