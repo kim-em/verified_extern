@@ -18,7 +18,8 @@ copy to ship; an ordinary `lake build` executable is only object-built
 ```lean
 def fnv1a.prototype (b : @& ByteArray) (h : UInt64) : UInt64 := b.data.foldl fnvStep h
 def fnv1a.unit : CUnit := include_c "fnv1a.c"
-theorem fnv1a.spec : LeanCImplementsAll [fnv1a.unit] cfg Inv "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) := by
+theorem fnv1a.spec :
+    LeanCImplementsAll [fnv1a.unit] cfg Inv "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) [] [] := by
   c_exec using loop "for" (...)
 @[verified_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype
 ```
@@ -28,8 +29,9 @@ On success the declaration is `@[extern "vx_fnv1a"]`. The kernel sees
 made from the proved AST.
 
 There are two backends, chosen by the spec's head:
-- **C:** `LeanFFI.LeanCImplements` (from `lean-ffi-proofs`), compiled by
-  `lean-cc`;
+- **C:** `LeanFFI.LeanCImplementsAll` (from `lean-ffi-proofs`: the
+  area-quantified form of its `LeanCImplements` predicate, the only form
+  the attribute accepts), compiled by `lean-cc`;
 - **assembly:** `AsmExtern.Implements` (from `asm_extern`), assembled and
   checked as `asm_extern` does today.
 
@@ -244,7 +246,11 @@ directories show, as `#asm_extern_info` does.
   for every frozen unit it revalidates the unit's header record itself
   against the pinned environment, as the frontend's revalidation does,
   and refuses a unit whose record no longer matches, so a consumer that
-  omitted the hook gets a refusal, not a stale AST. When the facet is missing, the facet itself never runs, so
+  omitted the hook gets a refusal, not a stale AST. It also checks that
+  the checked-in expected record exists and equals the one frozen in the
+  module, since a reused module could otherwise pass after the expected
+  record was deleted or replaced, which a fresh `include_c` would
+  refuse. When the facet is missing, the facet itself never runs, so
   the diagnosis comes from an independent check, as `asm_extern`'s
   `facetcheck` does. It runs from this package on every executable the
   image check links, and names the missing setup. A library-only build
@@ -284,7 +290,11 @@ directories show, as `#asm_extern_info` does.
     selected archive members included, are reconciled with the facet's
     inventory. For each C unit the driver recomputes the digest of the
     AST it replays and compares it with the AST the binding's proof
-    names, even when object and record agree with each other. The
+    names, even when object and record agree with each other. Intake
+    also takes the frozen `systemFiles` set, which changes what is
+    pruned without changing the AST, and `LinkedFrom` names the
+    post-intake unit, so the driver compares the `systemFiles` set and
+    the post-intake digest with the proof's unit identity too. The
     reader extracts the source-model settings from the bound theorem
     (`LeanCImplements`' configuration argument) and the driver compares
     them with the manifest and with the effective ones in the unit
@@ -335,7 +345,11 @@ on generated inputs. Extended here:
   tracks allocations and frees, and the check computes reachability
   from the surviving roots: every object allocated during the call is
   freed or reachable from the result or a surviving root, and every
-  object freed was unreachable, as `RCBalanced` requires. So an owned
+  object freed was unreachable and at its logical final drop, as
+  `RCBalanced` requires. Each free records the count path that led to it,
+  including Lean's path that frees from a single-threaded count of one
+  without writing zero, so a temporary freed with references
+  outstanding is caught even though it has no count after the call. So an owned
   argument may be released or transferred to the result, a child freed
   with its parent may lose a count, and a borrowed object's child may
   gain one for an owned result. Nothing leaks. Threaded difftests
@@ -399,6 +413,10 @@ them this repository establishes and which remain assumptions.
   - every reference to a verified symbol comes from a checked caller
     (the reader and the audit);
   - each call's ownership and C prototype match the proof;
+  - `AreaAdmissible` for the linked units and the area the binder
+    constructs: the image check discharges it before instantiating each
+    `LeanCImplementsAll`, so a theorem that passed attribute checking
+    is usable for this relink or the check fails;
   - source safety from a matching start: Lean calls in only to admitted
     symbols, each with a proof. `lean-ffi-proofs` lifts every proof to
     the image's complete C unit list (`LeanCImplements.link`) and
@@ -433,6 +451,13 @@ them this repository establishes and which remain assumptions.
 - **Assumptions:**
   - `Open.LinkLoaded`: the loader maps and relocates the image as the
     linked file describes;
+  - the boundary relation (AbiMatch) for live calls: `ImageGuarantee`
+    covers calls whose machine entry state AbiMatch relates to the
+    source entry state. The callers are Lean's emitted C compiled by the
+    toolchain's own C compiler, not `lean-cc`, so nothing here proves
+    that relation; it rests on that compiler following the SysV ABI for
+    the checked prototype, a trusted premise that `docs/TRUST.md`
+    states;
   - the actual startup matches the source startup that `StartupOK` is
     about;
   - Lean's callers satisfy the top-level contract: valid objects and
@@ -447,11 +472,16 @@ them this repository establishes and which remain assumptions.
     own work and keeps its contracts;
   - stack exhaustion stays a possible witnessed fault, unless a
     stack-bound certificate is proved;
-  - until milestone 7, no other thread acts during a call. The proofs
-    are sequential. An argument tagged multi-threaded is covered, but
-    concurrent interference during the call is not, until the
-    concurrent corollary is published. From milestone 7 the narrower
-    premise of `lean-ffi-proofs` milestone 5 replaces it: on the objects
+  - no other thread acts during a call. The proofs are sequential. An
+    argument tagged multi-threaded is covered, but concurrent
+    interference during the call is not. This stays the premise of every
+    binding without a concurrent certificate, after milestone 7 too: an
+    entry that mutates private `static` state, proved with a sequential
+    `Inv`, can race with itself even with no Lean object argument, and
+    the compiler's data-race-free theorem does not apply. Only a binding
+    whose concurrent certificate covers its private state as well as
+    the Lean heap gets, from milestone 7, the narrower premise of
+    `lean-ffi-proofs` milestone 5 instead: on the objects
     reachable from the call's references, other threads change only RC
     fields, by the modelled primitives, preserve the global count
     invariant and free none of them, and the extern touches RC fields
@@ -521,7 +551,13 @@ them this repository establishes and which remain assumptions.
      Lake's default executable link contains the Lean runtime's
      `PT_TLS`, even for a scalar extern; `lean-ffi-proofs` milestone 1's
      `LeanFnSpec.of` with its coverage proofs, `LeanCImplements.link`
-     and `.transport`, which lean-ffi-proofs#1 adds to that plan; and the
+     and `.transport`, which lean-ffi-proofs#1 adds to that plan; the
+     trace-aware source interface (`ends` as a predicate on the
+     invocation's trace, and a `CallInTotal` that carries it), since
+     `LeanFnSpec.of` uses it from milestone 1 (until it lands, a checked
+     bridge for scalar externs shows their `ends` unsatisfiable, no
+     allocator call being reachable, and the binder rejects every
+     process end); and the
      invariant-aware compiler theorem those build on
      (`C.CImplementsFrom`, `StartupEstablishes`, and a `toImage` that
      consumes them, requested by `lean-ffi-proofs` from compiler
@@ -653,10 +689,14 @@ them this repository establishes and which remain assumptions.
    Most RC operations are inlined from `lean.h` into the frozen C units,
    so instrumenting only the separately built runtime cannot observe
    them. The harness instruments them by one documented transform of
-   the frozen AST, applied after freezing: each call of a `lean.h` RC
-   primitive is redirected to an instrumented wrapper that records the
-   invocation and then does the same operation, and nothing else
-   changes. The harness recomputes the transform from the proved AST
+   the frozen AST, applied after freezing, at the level of effects, not
+   of helper entries: each RC field write, each decision not to write
+   (a sticky count) and each free in the inlined `lean.h` code is
+   redirected to an instrumented operation that records the effect
+   (object, old and new logical count, the path taken, the invocation)
+   and then does the same operation, and nothing else changes. Nested
+   helpers log nothing at entry, so each transfer is recorded once, at
+   its effect. The harness recomputes the transform from the proved AST
    and checks that the instrumented unit is exactly its image, so the
    AST and record of the proved unit cannot match an instrumentation
    that did something else. The instrumented objects are built in a
