@@ -11,14 +11,16 @@ cd "$(dirname "$0")/../core"
 read() { lake env .lake/build/bin/verified_extern_read_test "$@"; }
 fails=0
 out=$(read VerifiedExternTests.Attr VerifiedExternTests.ModUse)
-for d in add mixed push sub width; do
+for d in add mixed push sub width width2; do
   printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.Attr: VerifiedExternTests.Accept.$d as vx_$d: ok" ||
     { echo "reader-fixtures: VerifiedExternTests.Accept.$d was not checked" >&2; fails=$((fails + 1)); }
 done
+printf '%s\n' "$out" | grep -qE "^verified_extern_read: VerifiedExternTests.Attr: VerifiedExternTests.Accept.hd._@.* as vx_hygienic: ok$" ||
+  { echo "reader-fixtures: the hygienic binding was not checked" >&2; fails=$((fails + 1)); }
 printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.ModDef: VerifiedExternTests.ModDef.dbl as vx_dbl: ok" ||
   { echo "reader-fixtures: the imported VerifiedExternTests.ModDef.dbl was not checked" >&2; fails=$((fails + 1)); }
-printf '%s\n' "$out" | grep -qxF "verified_extern_read: 6 externs checked" ||
-  { echo "reader-fixtures: expected 6 externs checked" >&2; fails=$((fails + 1)); }
+printf '%s\n' "$out" | grep -qxF "verified_extern_read: 8 externs checked" ||
+  { echo "reader-fixtures: expected 8 externs checked" >&2; fails=$((fails + 1)); }
 expectWith() {
   exe=$1; want=$2; shift 2
   if out=$(lake env "$exe" "$@" 2>&1); then
@@ -43,8 +45,12 @@ expect "is not defined as its recorded prototype \`ReaderFixtures.FaultPrototype
 expect "the spec \`trivial\` of \`ReaderFixtures.FaultSpec.f\` does not state \`TestImpl\`" $F.FaultSpec
 expect "records the backend \`Other.backend\`, which this reader does not know" $F.FaultBackend
 expect "is replaced by the \`@[csimp]\` lemma \`ReaderFixtures.LaterCSimp.add_eq_fast\`" $F.LaterCSimp
-expect "\`ReaderFixtures.ExportClash.clash\` also refers to the verified symbol \`vx_add\`" $F.ExportClash
-expect "\`ReaderFixtures.InlineClash.viaInline\` also refers to the verified symbol \`vx_add\`" $F.InlineClash
+expect "\`ReaderFixtures.ExportClash.clash\` is exported as \`vx_add\`, in the verified prefix \`vx_\`" $F.ExportClash
+expect "\`ReaderFixtures.InlineClash.viaInline\` has an inline extern pattern that contains the verified prefix \`vx_\`" $F.InlineClash
+expect "\`ReaderFixtures.InlineHazard.pasted\` has an inline extern pattern with \`#\` other than an argument placeholder" $F.InlineHazard
+expect "has the extern entry \`\" vx_add\"\`, which is not a single canonical C identifier" $F.BadExternName
+expect "\`ReaderFixtures.PrefixExtern.unverified\` has the extern entry \`vx_unverified\`, in a verified prefix, but is not a checked verified binding" $F.PrefixExtern
+expect "the spec \`ReaderFixtures.SpecOther.other.spec\` states the symbol \`vx_spec_other_elsewhere\`, but the manifest of \`ReaderFixtures.SpecOther.f\` records \`vx_spec_other\`" $F.SpecOther
 expect "the symbol \`vx_dup\` is bound to both" $F.DupA $F.DupB
 [ "$fails" -eq 0 ] || { echo "reader-fixtures: $fails failures" >&2; exit 1; }
 echo "reader-fixtures: ok"

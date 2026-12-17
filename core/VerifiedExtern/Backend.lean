@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 module
 
 public import VerifiedExtern.Signature
+public meta import Lean.Environment
 
 /-!
 # The backend registry
@@ -77,32 +78,37 @@ structure Backend where
   /-- The module that registers it. The attribute uses it only where the environment imports this
   module: the registry is per process, and a process can elaborate several environments. -/
   module : Name
-  /-- A reserved symbol prefix that this backend owns and may use (`asm_extern_` for
-  `asm_extern`); no other backend may. -/
-  ownedPrefix : Option String := none
+  /-- The verified prefix this backend owns (`Hygiene.verifiedPrefixes`: `vx_` for C,
+  `asm_extern_` for assembly). Its symbols must begin with it. -/
+  symbolPrefix : String
   /-- The backend's checks. They may add declarations (certificates) to the environment; on any
   error the attribute discards everything added. -/
   check : Request → MetaM Response
 
 instance : Inhabited Backend :=
-  ⟨{ id := .anonymous, name := "", head := .anonymous, module := .anonymous, check := fun _ => throwError "no backend" }⟩
+  ⟨{ id := .anonymous, name := "", head := .anonymous, module := .anonymous, symbolPrefix := "", check := fun _ => throwError "no backend" }⟩
 
-/-- The registry: head constant to backend. -/
-meta initialize backendsRef : IO.Ref (NameMap Backend) ← IO.mkRef {}
+/-- The registry: head constant to the backends registered for it in this process. -/
+meta initialize backendsRef : IO.Ref (NameMap (List Backend)) ← IO.mkRef {}
 
-/-- Register a backend. Two backends for one head constant are an error. -/
-meta def registerBackend (b : Backend) : IO Unit := do
-  if let some old := (← backendsRef.get).find? b.head then
-    throw <| IO.userError s!"verified_extern: backends `{old.id}` and `{b.id}` are both \
-      registered for `{b.head}`"
-  backendsRef.modify (·.insert b.head b)
+/-- Register a backend. -/
+meta def registerBackend (b : Backend) : IO Unit :=
+  backendsRef.modify fun m => m.insert b.head (b :: (m.find? b.head).getD [])
 
-/-- The backend for statements with head `head`, if one is registered. -/
-meta def backendFor? (head : Name) : IO (Option Backend) :=
-  return (← backendsRef.get).find? head
+/-- The backends for statements with head `head` that `env` can see: those whose registering
+module it imports. Two of them is an error; the process may hold others, from environments that
+imported other modules. -/
+meta def backendFor? (env : Environment) (head : Name) : IO (Except String (Option Backend)) := do
+  let visible := (((← backendsRef.get).find? head).getD []).filter
+    (env.getModuleIdx? ·.module |>.isSome)
+  return match visible with
+    | [] => .ok none
+    | [b] => .ok (some b)
+    | bs => .error s!"backends {bs.map (·.id)} are all registered for `{head}`"
 
-/-- The registered head constants. -/
-meta def registeredHeads : IO (List Name) :=
-  return (← backendsRef.get).toList.map (·.1)
+/-- The head constants with a backend that `env` can see. -/
+meta def visibleHeads (env : Environment) : IO (List Name) := do
+  return (← backendsRef.get).toList.filterMap fun (h, bs) =>
+    if bs.any (env.getModuleIdx? ·.module |>.isSome) then some h else none
 
 end VerifiedExtern

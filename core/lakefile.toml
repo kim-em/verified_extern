@@ -16,6 +16,7 @@ globs = ["VerifiedExternTests.+"]
 
 [[lean_lib]]
 name = "VerifiedExternTools"
+globs = ["VerifiedExternTools.+"]
 
 [[lean_exe]]
 name = "verified_extern_read"

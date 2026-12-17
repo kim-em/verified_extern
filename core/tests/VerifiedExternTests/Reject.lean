@@ -109,7 +109,7 @@ error: verified_extern: the symbol `_vx_bad` is not allowed: it begins with an u
 
 theorem leanSym.spec : TestImpl "lean_inc" "scalar" "scalar" f.prototype := trivial
 /--
-error: verified_extern: the symbol `lean_inc` is not allowed: names beginning with `lean_` are Lean's or asm_extern's
+error: verified_extern: the symbol `lean_inc` is not allowed: names beginning with `lean_` are Lean's
 -/
 #guard_msgs in
 @[verified_extern leanSym.spec] def leanSym := f.prototype
@@ -163,7 +163,7 @@ error: verified_extern: `VerifiedExternTests.Reject.onlyProof` has an unsupporte
 theorem premised.spec : System.Platform.numBits = 64 →
     TestImpl "vx_premised" "scalar" "scalar" f.prototype := fun _ => trivial
 /--
-error: verified_extern: `VerifiedExternTests.Reject.premised.spec` is stated under `System.Platform.numBits = 64`, but the IR signature of `VerifiedExternTests.Reject.premised` has no `USize` (`(UInt64, owned) → UInt64`); state it without the premise
+error: verified_extern: `VerifiedExternTests.Reject.premised.spec` is stated under `System.Platform.numBits = 64`, but the IR signature has no `USize` (`VerifiedExternTests.Reject.premised` : `(UInt64, owned) → UInt64`); state it without the premise
 -/
 #guard_msgs in
 @[verified_extern premised.spec] def premised := f.prototype
@@ -193,9 +193,34 @@ error: verified_extern: `VerifiedExternTests.Reject.boxed._boxed` must not be na
 #guard_msgs in
 @[verified_extern boxed.spec] def boxed._boxed := f.prototype
 
+-- A symbol outside the backend's verified prefix.
+theorem noPrefix.spec : TestImpl "fnv1a" "scalar" "scalar" f.prototype := trivial
+/--
+error: verified_extern: the symbol `fnv1a` is not allowed: the backend's symbols must begin with `vx_` and continue after it
+-/
+#guard_msgs in
+@[verified_extern noPrefix.spec] def noPrefix := f.prototype
+
+-- The attribute applied after the definition was compiled.
+theorem late.spec : TestImpl "vx_late" "scalar" "scalar" f.prototype := trivial
+def late := f.prototype
+/--
+error: verified_extern: `VerifiedExternTests.Reject.late` has already been compiled; put `@[verified_extern VerifiedExternTests.Reject.late.spec]` on its definition
+-/
+#guard_msgs in
+attribute [verified_extern late.spec] late
+
+-- A noncomputable definition.
+theorem nc.spec : TestImpl "vx_nc" "scalar" "scalar" f.prototype := trivial
+/--
+error: verified_extern: `VerifiedExternTests.Reject.nc` is noncomputable, so it is never compiled
+-/
+#guard_msgs in
+@[verified_extern nc.spec] noncomputable def nc := f.prototype
+
 -- A rejected declaration leaves nothing behind.
 run_meta do
-  for n in [``sorried, ``axiomatic, ``size, ``second] do
+  for n in [``sorried, ``axiomatic, ``size, ``second, ``late, ``nc] do
     if (← getEnv).contains (manifestName n) then throwError "{n} left a manifest"
     if isExtern (← getEnv) n then throwError "{n} was registered as an extern"
 

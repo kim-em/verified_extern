@@ -23,6 +23,11 @@ acceptable (PLAN.md, *The attribute*):
 - not a macro of the standard headers that EmitC's output includes (`bool`, `NULL`, `assert`, …),
   and not ending in `_t` (reserved by POSIX for types, as `uint64_t` is).
 
+Verified symbols live in reserved prefixes (`verifiedPrefixes`): `vx_` for C and `asm_extern_`
+for assembly. Each backend owns one (`Backend.symbolPrefix`), and its symbols must begin with it;
+no other symbol may (PLAN.md, *Verified symbols are reserved*). Since no standard header defines
+a `vx_` name, this also keeps verified symbols out of the headers' namespace (`UINT64_MAX`).
+
 Uniqueness in the package is checked by the attribute against the symbols it has recorded.
 -/
 
@@ -40,8 +45,16 @@ def cKeywords : List String :=
 /-- Prefixes of names that Lean's compiler generates, its runtime defines, or `asm_extern`
 generates. -/
 def reservedPrefixes : List String :=
-  ["lean_", "LEAN_", "l_", "lp_", "initialize_", "runtime_initialize_", "meta_initialize_",
-   "asm_extern_"]
+  ["lean_", "LEAN_", "l_", "lp_", "initialize_", "runtime_initialize_", "meta_initialize_"]
+
+/-- The prefixes reserved for verified symbols. -/
+def verifiedPrefixes : List String := ["vx_", "asm_extern_"]
+
+/-- Whether `s` is a C identifier. -/
+def isCIdent (s : String) : Bool :=
+  match s.toList with
+  | c :: cs => (c.isAlpha || c == '_') && cs.all (fun c => c.isAlphanum || c == '_')
+  | [] => false
 
 /-- Names that Lean's compiler generates in full, and macros of the standard headers that the C
 it emits includes (`<stdbool.h>`, `<stddef.h>`, `<stdint.h>`, `<assert.h>`, `<stdalign.h>`,
@@ -55,9 +68,9 @@ def reservedNames : List String :=
 def isIdStart (c : Char) : Bool := c.isAlpha || c == '_'
 def isIdRest (c : Char) : Bool := c.isAlphanum || c == '_'
 
-/-- Why `s` is not an acceptable extern symbol, or `none`. `owned` is a reserved prefix that the
-asking backend owns (`Backend.ownedPrefix`), which it may use. -/
-def symbolProblem? (s : String) (owned : Option String := none) : Option String :=
+/-- Why `s` is not an acceptable symbol for a backend that owns the verified prefix `owned`, or
+`none`. -/
+def symbolProblem? (s : String) (owned : String) : Option String :=
   match s.toList with
   | [] => some "it is empty"
   | c :: cs =>
@@ -71,8 +84,13 @@ def symbolProblem? (s : String) (owned : Option String := none) : Option String 
       some "Lean's compiler generates it, or a standard header defines it"
     else if s.endsWith "_t" then
       some "names ending in `_t` are reserved by POSIX"
-    else match reservedPrefixes.find? (fun p => s.startsWith p && owned != some p) with
-      | some p => some s!"names beginning with `{p}` are Lean's or asm_extern's"
-      | none => none
+    else match reservedPrefixes.find? (s.startsWith ·) with
+      | some p => some s!"names beginning with `{p}` are Lean's"
+      | none =>
+        if !verifiedPrefixes.contains owned then
+          some s!"the backend's prefix `{owned}` is not a verified prefix ({verifiedPrefixes})"
+        else if !s.startsWith owned || s.length == owned.length then
+          some s!"the backend's symbols must begin with `{owned}` and continue after it"
+        else none
 
 end VerifiedExtern.Hygiene

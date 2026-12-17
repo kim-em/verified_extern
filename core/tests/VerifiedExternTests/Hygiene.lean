@@ -6,35 +6,28 @@ import VerifiedExtern.Hygiene
 
 open VerifiedExtern.Hygiene
 
-#guard symbolProblem? "vx_fnv1a" == none
-#guard symbolProblem? "fnv1a" == none
-#guard symbolProblem? "a1_B2" == none
-#guard (symbolProblem? "").isSome
-#guard (symbolProblem? "1abc").isSome
-#guard (symbolProblem? "a-b").isSome
-#guard (symbolProblem? "a b").isSome
-#guard (symbolProblem? "café").isSome
-#guard (symbolProblem? "_foo").isSome
-#guard (symbolProblem? "__foo").isSome
-#guard (symbolProblem? "_Foo").isSome
-#guard (symbolProblem? "int").isSome
-#guard (symbolProblem? "typeof").isSome
-#guard (symbolProblem? "main").isSome
-#guard (symbolProblem? "lean_inc").isSome
-#guard (symbolProblem? "l_Foo_bar").isSome
-#guard (symbolProblem? "lp_pkg_Foo").isSome
-#guard (symbolProblem? "initialize_Foo").isSome
-#guard (symbolProblem? "asm_extern_foo").isSome
--- Prefixes match exactly: these are user names.
-#guard symbolProblem? "leaner" == none
-#guard symbolProblem? "lfoo" == none
-#guard (symbolProblem? "run_main").isSome
-#guard (symbolProblem? "runtime_initialize_Foo").isSome
-#guard (symbolProblem? "meta_initialize_Foo").isSome
-#guard (symbolProblem? "LEAN_EXPORT").isSome
-#guard (symbolProblem? "bool").isSome
-#guard (symbolProblem? "NULL").isSome
-#guard (symbolProblem? "my_t").isSome
--- A backend may use the reserved prefix it owns, and only that one.
-#guard symbolProblem? "asm_extern_foo" (owned := some "asm_extern_") == none
-#guard (symbolProblem? "lean_foo" (owned := some "asm_extern_")).isSome
+/-- With the C backend's prefix. -/
+def p (s : String) : Option String := symbolProblem? s "vx_"
+
+#guard p "vx_fnv1a" == none
+#guard p "vx_a1_B2" == none
+-- The backend's own prefix, and something after it.
+#guard (p "fnv1a").isSome
+#guard (p "vx_").isSome
+#guard (p "asm_extern_foo").isSome
+#guard symbolProblem? "asm_extern_foo" "asm_extern_" == none
+#guard (symbolProblem? "vx_foo" "asm_extern_").isSome
+#guard (symbolProblem? "my_foo" "my_").isSome
+-- C identifiers.
+#guard (p "").isSome
+#guard (p "vx_a-b").isSome
+#guard (p "vx_a b").isSome
+#guard (p "vx_café").isSome
+#guard (p " vx_a").isSome
+-- Reserved by C17, POSIX, the headers and Lean.
+#guard (p "_vx_foo").isSome
+#guard (p "vx_size_t").isSome
+#guard (p "main").isSome
+#guard (p "lean_inc").isSome
+#guard (p "UINT64_MAX").isSome
+#guard isCIdent "vx_a1" && !isCIdent "1a" && !isCIdent "a b" && !isCIdent ""

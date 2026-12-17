@@ -23,7 +23,24 @@ public section
 namespace VerifiedExtern
 
 /-- The format tag of the manifest. -/
-def manifestFormat : String := "verified_extern-manifest-1"
+def manifestFormat : String := "verified_extern-manifest-2"
+
+/-- A `Name` as the JSON array of its components (strings and numbers), which round-trips exactly,
+hygienic names included (`Name.toString` is a display format). -/
+def nameToJson (n : Name) : Json :=
+  Json.arr <| n.components.toArray.map fun
+    | .str _ s => Json.str s
+    | .num _ k => Json.num (k : Int)
+    | .anonymous => Json.null
+
+def nameFromJson? (j : Json) : Except String Name := do
+  let .arr cs := j | throw "a name must be an array of components"
+  cs.foldlM (init := Name.anonymous) fun n c => match c with
+    | .str s => pure (n.str s)
+    | .num k =>
+      if k.exponent == 0 && k.mantissa ≥ 0 then pure (n.num k.mantissa.toNat)
+      else throw "a numeric name component must be a natural number"
+    | _ => throw "a name component must be a string or a number"
 
 /-- The suffix of the manifest's name: `f._vx_manifest`. -/
 def manifestSuffix : String := "_vx_manifest"
@@ -49,11 +66,11 @@ namespace Manifest
 def toJson (m : Manifest) : Json :=
   Json.mkObj [
     ("format", manifestFormat),
-    ("module", m.module.toString),
-    ("decl", m.decl.toString),
-    ("prototype", m.prototype.toString),
-    ("spec", m.spec.toString),
-    ("backend", m.backend.toString),
+    ("module", nameToJson m.module),
+    ("decl", nameToJson m.decl),
+    ("prototype", nameToJson m.prototype),
+    ("spec", nameToJson m.spec),
+    ("backend", nameToJson m.backend),
     ("symbol", m.symbol),
     ("signature", m.signature.toJson),
     ("ownership", Json.arr (m.signature.own.map (Json.str ·.toString))),
@@ -69,8 +86,7 @@ def parse (s : String) : Except String Manifest := do
   let j ← Json.parse s
   let fmt ← j.getObjValAs? String "format"
   unless fmt == manifestFormat do throw s!"unknown manifest format `{fmt}`"
-  let name (k : String) : Except String Name := do
-    return (← j.getObjValAs? String k).toName
+  let name (k : String) : Except String Name := do nameFromJson? (← j.getObjVal? k)
   let signature ← Sig.fromJson? (← j.getObjVal? "signature")
   let own ← j.getObjValAs? (Array String) "ownership"
   unless own == signature.own.map (·.toString) do

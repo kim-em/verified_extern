@@ -36,6 +36,7 @@ meta def testBackend : Backend where
   name := "test"
   head := ``TestImpl
   module := `VerifiedExternTests.TestBackend
+  symbolPrefix := "vx_"
   check req := do
     let args := req.stmt.getAppArgs
     let sym ← strLit args[1]!

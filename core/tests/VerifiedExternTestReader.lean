@@ -16,6 +16,7 @@ open Lean Meta VerifiedExtern VerifiedExtern.Reader
 
 def testValidator : Validator where
   id := `VerifiedExternTests.test
+  symbolPrefix := "vx_"
   check env m stmt _ := do
     unless stmt.isAppOfArity `VerifiedExternTests.TestImpl 5 do
       throw s!"the spec `{m.spec}` of `{m.decl}` does not state `TestImpl`"
@@ -31,6 +32,10 @@ def testValidator : Validator where
     unless own == "-" || own == ",".intercalate (m.signature.own.toList.map (·.toString)) do
       throw s!"the spec `{m.spec}` states the ownership list `{own}`, but the manifest of \
         `{m.decl}` records {m.signature.own.toList.map (·.toString)}"
+    let res ← str args[3]!
+    unless res == "-" || res == m.signature.resultOwn.toString do
+      throw s!"the spec `{m.spec}` states a `{res}` result, but the manifest of `{m.decl}` records \
+        `{m.signature.resultOwn}`"
     let ok ← (runMeta env (withTransparency .all <| isDefEq args[4]! (mkConst m.decl)) : IO _)
     unless ok do throw s!"the spec `{m.spec}` is not about `{m.decl}`"
 

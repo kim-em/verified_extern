@@ -97,3 +97,27 @@ run_meta do
   unless getExternNameFor (← getEnv) `c ``width == some "vx_width" do throwError "not an extern"
 
 end VerifiedExternTests.Accept
+
+namespace VerifiedExternTests.Accept
+
+/-- The platform premise is recognised up to definitional equality, by the attribute and the
+reader alike. -/
+abbrev Is64 : Prop := System.Platform.numBits = 64
+def width2.prototype (a : USize) : USize := a * 2
+theorem width2.spec : Is64 → TestImpl "vx_width2" "scalar" "scalar" width2.prototype :=
+  fun _ => trivial
+@[verified_extern width2.spec] def width2 := width2.prototype
+
+end VerifiedExternTests.Accept
+
+namespace VerifiedExternTests.Accept
+
+/-- A binding emitted by a command macro, whose names carry macro scopes: the manifest records
+them losslessly, and the reader decodes them (`scripts/reader-fixtures.sh`). -/
+macro "hygienic_binding" : command =>
+  `(def hp (a : UInt64) : UInt64 := a + 3
+    theorem hs : TestImpl "vx_hygienic" "scalar" "scalar" hp := trivial
+    @[verified_extern hs] def hd := hp)
+hygienic_binding
+
+end VerifiedExternTests.Accept

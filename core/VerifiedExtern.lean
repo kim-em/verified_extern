@@ -6,6 +6,7 @@ module
 
 public import VerifiedExtern.Hygiene
 public import VerifiedExtern.Signature
+public import VerifiedExtern.Premise
 public import VerifiedExtern.Backend
 public import VerifiedExtern.Manifest
 public import VerifiedExtern.Attr

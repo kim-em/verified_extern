@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExtern.Manifest
 import VerifiedExtern.Hygiene
+import VerifiedExtern.Premise
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.CSimpAttr
@@ -41,8 +42,14 @@ after the attribute ran, in the same module or a later one:
    (`Validator.check`);
 5. `X`'s final IR signature (`getImpureSignature?`) classifies to the manifest's signature, and
    EmitC's prototype for it is the manifest's;
-6. every verified symbol is bound once: no two manifests share one, no other declaration is a
-   `standard` extern or an export with that name, and no `inline` extern pattern mentions it.
+6. every verified symbol is bound once: no two manifests share one; and in every module outside
+   the toolchain (`Init`, `Std`, `Lean`, `Lake`), as `asm_extern`'s reader requires for its
+   namespace (PLAN.md, *Verified symbols are reserved*):
+   - every `standard` extern name and every export name is a single canonical C identifier, and
+     begins with a verified prefix (`Hygiene.verifiedPrefixes`) only if it is a checked verified
+     binding;
+   - no `inline` extern pattern contains a verified prefix, or the hazardous syntax that could
+     name a symbol without spelling it (`inlineHazard?`).
 
 `@[local csimp]` lemmas leave no entry in the modules, so the reader cannot see them; they are
 proved equations, and the image check's recompilation of each caller covers the code they produce.
@@ -69,8 +76,8 @@ final environment and compares it with the manifest. -/
 structure Validator where
   /-- `Backend.id`. -/
   id : Name
-  /-- `Backend.ownedPrefix`. -/
-  ownedPrefix : Option String := none
+  /-- `Backend.symbolPrefix`. -/
+  symbolPrefix : String
   /-- `stmt` is the statement of the manifest's spec, already known to be a theorem with the
   standard axioms, without the platform premise (`premised` says whether it was there). -/
   check : Environment → Manifest → (stmt : Expr) → (premised : Bool) → ExceptT String IO Unit
@@ -110,7 +117,7 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
   unless (match d.value.eta with | .const p _ => p == m.prototype | _ => false) do
     throw s!"`{x}` is not defined as its recorded prototype `{m.prototype}`"
   if x matches .str _ "_boxed" then throw s!"`{x}` is named like a boxed variant"
-  if let some why := Hygiene.symbolProblem? m.symbol v.ownedPrefix then
+  if let some why := Hygiene.symbolProblem? m.symbol v.symbolPrefix then
     throw s!"the symbol `{m.symbol}` of `{x}` is not allowed: {why}"
   match getExternAttrData? env x with
   | some { entries := [.standard `all s] } =>
@@ -138,16 +145,10 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
   let bad := axioms.filter (!standardAxioms.contains ·)
   unless bad.isEmpty do throw s!"the spec `{m.spec}` of `{x}` depends on {bad.toList}"
   -- The platform premise, stripped as the attribute strips it.
-  let stmt := s.type.consumeMData
-  let premise := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits)
-    (mkNatLit 64)
-  let (premised, stmt) := match stmt with
-    | .forallE _ a b _ =>
-      if !b.hasLooseBVars && a.consumeMData == premise then (true, b.consumeMData) else (false, stmt)
-    | _ => (false, stmt)
-  if premised && !m.signature.hasUSize then
-    throw s!"the spec `{m.spec}` of `{x}` is stated under `System.Platform.numBits = 64`, but the \
-      signature has no `USize`"
+  let (premised, stmt) ← (runMeta env (stripPlatformPremise s.type) : IO _)
+  if premised then
+    if let some why := platformPremiseProblem? m.signature.hasUSize then
+      throw s!"the spec `{m.spec}` of `{x}` is stated under `System.Platform.numBits = 64`, but {why}"
   v.check env m stmt premised
   -- 5. The final IR signature.
   let some fs ← (runCore env (Compiler.LCNF.getImpureSignature? x) : IO _)
@@ -163,14 +164,41 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
       `{sig.cPrototype m.symbol}`"
   return { decl := x, symbol := m.symbol }
 
-/-- Whether `pat` (an `inline` extern pattern, C text) mentions the identifier `sym`. -/
-def mentionsIdent (pat sym : String) : Bool :=
-  let isId (c : Char) := c.isAlphanum || c == '_'
-  let parts := pat.splitOn sym
-  (List.range (parts.length - 1)).any fun i =>
-    let before := parts[i]!
-    let after := parts[i + 1]!
-    !(before.back?.map isId |>.getD false) && !(after.front?.map isId |>.getD false)
+/-- Substrings that an `inline` extern pattern outside the toolchain may not contain, as in
+`asm_extern`'s reader: preprocessor tokens and digraphs, line continuations, string and character
+literals (which can paste a name in pieces), statements and blocks, and declarations of aliases. -/
+def inlineForbidden : Array (String × String) :=
+  #[("%:", "`%:`"), ("??=", "`??=`"), ("\\", "a backslash"), ("\n", "a newline"),
+    ("\r", "a carriage return"), ("_Pragma", "`_Pragma`"), ("__pragma", "`__pragma`"),
+    ("asm", "`asm`"), ("{", "`{`"), ("}", "`}`"), (";", "`;`"), ("\"", "a string literal"),
+    ("'", "a character literal"), ("__attribute__", "`__attribute__`"),
+    ("__declspec", "`__declspec`"), ("__extension__", "`__extension__`"),
+    ("typeof", "`typeof`")]
+
+/-- Why the inline pattern `p` is not allowed, if it is not: a `#` that is not an argument
+placeholder `#N`, a forbidden substring, or unbalanced parentheses. -/
+def inlineHazard? (p : String) : Option String := Id.run do
+  let cs := p.toList.toArray
+  for i in [0:cs.size] do
+    if cs[i]! == '#' && !(cs[i+1]?.any Char.isDigit) then
+      return some "`#` other than an argument placeholder `#N`"
+  for (t, shown) in inlineForbidden do
+    if (p.splitOn t).length > 1 then return some shown
+  let mut depth : Int := 0
+  for c in cs do
+    if c == '(' then depth := depth + 1
+    if c == ')' then
+      depth := depth - 1
+      if depth < 0 then return some "unbalanced parentheses"
+  if depth != 0 then return some "unbalanced parentheses"
+  return none
+
+/-- The toolchain's modules, whose extern entries are Lean's own. -/
+def isToolchainModule (m : Name) : Bool :=
+  [`Init, `Std, `Lean, `Lake].contains m.getRoot
+
+def containsVerifiedPrefix (s : String) : Option String :=
+  Hygiene.verifiedPrefixes.find? fun p => (s.splitOn p).length > 1
 
 def usage : String := "usage: <reader> <module>..."
 
@@ -199,23 +227,35 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
       IO.eprintln s!"verified_extern_read: the symbol `{c.symbol}` is bound to both `{d}` and `{c.decl}`"
       return 1
     bound := bound.insert c.symbol c.decl
-  for (n, _) in env.constants.toList do
-    let mut uses : List String := []
-    if let some { entries := es } := getExternAttrData? env n then
-      for e in es do
-        match e with
-        | .standard _ s => if bound.contains s then uses := s :: uses
-        | .inline _ pat =>
-          for (s, _) in bound.toList do
-            if mentionsIdent pat s then uses := s :: uses
-        | _ => pure ()
-    if let some e := getExportNameFor? env n then
-      if bound.contains e.toString then uses := e.toString :: uses
-    for s in uses do
-      if bound.get? s != some n then
-        IO.eprintln s!"verified_extern_read: `{n}` also refers to the verified symbol `{s}` (of \
-          `{bound.get! s}`)"
-        return 1
+  let fail (msg : String) : IO UInt32 := do
+    IO.eprintln s!"verified_extern_read: {msg}"; return 1
+  for h : idx in [0:env.header.moduleNames.size] do
+    let mod := env.header.moduleNames[idx]
+    if isToolchainModule mod then continue
+    for n in env.header.moduleData[idx]!.constNames do
+      if let some { entries := es } := getExternAttrData? env n then
+        for e in es do
+          match e with
+          | .standard _ sym =>
+            unless Hygiene.isCIdent sym do
+              return ← fail s!"{mod}: `{n}` has the extern entry `\"{sym}\"`, which is not a \
+                single canonical C identifier"
+            if (containsVerifiedPrefix sym).isSome && bound.get? sym != some n then
+              return ← fail s!"{mod}: `{n}` has the extern entry `{sym}`, in a verified prefix, \
+                but is not a checked verified binding"
+          | .inline _ pat =>
+            if let some p := containsVerifiedPrefix pat then
+              return ← fail s!"{mod}: `{n}` has an inline extern pattern that contains the \
+                verified prefix `{p}`"
+            if let some why := inlineHazard? pat then
+              return ← fail s!"{mod}: `{n}` has an inline extern pattern with {why}"
+          | _ => pure ()
+      if let some ex := getExportNameFor? env n then
+        unless (match ex with | .str .anonymous s => Hygiene.isCIdent s | _ => false) do
+          return ← fail s!"{mod}: `{n}` has the export name `{ex}`, which is not a single canonical \
+            C identifier"
+        if let some p := containsVerifiedPrefix ex.toString then
+          return ← fail s!"{mod}: `{n}` is exported as `{ex}`, in the verified prefix `{p}`"
   IO.println s!"verified_extern_read: {checked.size} externs checked"
   return 0
 

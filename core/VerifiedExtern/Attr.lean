@@ -6,6 +6,7 @@ module
 
 public import VerifiedExtern.Backend
 public import VerifiedExtern.Manifest
+public meta import VerifiedExtern.Premise
 public meta import VerifiedExtern.Backend
 public meta import VerifiedExtern.Manifest
 public meta import VerifiedExtern.Hygiene
@@ -101,12 +102,9 @@ meta def Manifest.withFault (m : Manifest) : String → Manifest
   | "prototype" => { m with prototype := m.prototype ++ `other }
   | "spec" => { m with spec := ``trivial }
   | "backend" => { m with backend := `Other.backend }
-  | _ => m
-
-/-- `System.Platform.numBits = 64`. -/
-meta def platformPremiseType : Expr :=
-  mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits)
-    (mkNatLit 64)
+  | f =>
+    -- `spec:N`: record the theorem `N` as the spec.
+    if f.startsWith "spec:" then { m with spec := (f.drop 5).toString.toName } else m
 
 /-- The three axioms a spec may use. -/
 meta def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
@@ -171,44 +169,45 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
   -- 2. The spec.
   let stmt ← checkSpec spec
   -- The platform premise `System.Platform.numBits = 64 → …` (as `asm_extern` accepts it).
-  let (platformPremise, stmt) ← match stmt with
-    | .forallE _ a b _ =>
-      if !b.hasLooseBVars && (← isDefEq a platformPremiseType) then pure (true, b.consumeMData)
-      else pure (false, stmt)
-    | _ => pure (false, stmt)
+  let (platformPremise, stmt) ← stripPlatformPremise stmt
   -- 3. The backend.
   let some head := stmt.getAppFn.constName?
     | fail m!"the statement of `{spec}` is not an application of a constant:{indentExpr stmt}"
-  let some backend ← backendFor? head
-    | let heads ← registeredHeads
+  let backend? ← match ← backendFor? env head with
+    | .ok b => pure b
+    | .error e => fail m!"{e}"
+  let some backend := backend?
+    | let heads ← visibleHeads env
       fail m!"no backend is registered for `{head}`, the head of the statement of `{spec}`; \
         the registered heads are {heads}"
-  unless env.getModuleIdx? backend.module |>.isSome do
-    fail m!"the backend `{backend.id}` for `{head}` is registered by `{backend.module}`, which \
-      this environment does not import"
   -- 4. Overrides. `@[macro_inline]` would make callers run the prototype instead of the symbol.
   for (n, what) in [(proto, m!"the prototype `{proto}`"), (decl, m!"`{decl}`")] do
     if let some o := overrideOf? env n then
       fail m!"{what} has a compiler override ({o})"
   if Compiler.hasMacroInlineAttribute env decl then
     fail m!"`{decl}` has `@[macro_inline]`, which inlines it into its callers"
+  -- The binding must be made before `decl` is compiled (`@[verified_extern]` on the
+  -- definition): a standalone `attribute [verified_extern …]` after compilation would leave the
+  -- compiled code calling the prototype.
+  if (← Compiler.LCNF.getImpureSignature? decl).isSome then
+    fail m!"`{decl}` has already been compiled; put `@[verified_extern {spec}]` on its definition"
+  if isNoncomputable env decl then
+    fail m!"`{decl}` is noncomputable, so it is never compiled"
   -- 5. The IR signature.
   let some impure ← irSignatureAsExtern decl "vx_signature"
     | fail m!"the compiler gives `{decl}` no IR signature"
   let sig ← match Sig.ofImpure impure with
     | .ok s => pure s
     | .error e => fail m!"`{decl}` has an unsupported IR signature: {e}"
-  if platformPremise && System.Platform.numBits != 64 then
-    fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but this Lean reports \
-      `System.Platform.numBits = {System.Platform.numBits}`"
-  if platformPremise && !sig.hasUSize then
-    fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but the IR signature of \
-      `{decl}` has no `USize` (`{sig.text}`); state it without the premise"
+  if platformPremise then
+    if let some why := platformPremiseProblem? sig.hasUSize then
+      fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but {why} \
+        (`{decl}` : `{sig.text}`); state it without the premise"
   -- 6. The backend's checks.
   let resp ← backend.check { decl, spec, prototype := proto, stmt, platformPremise, sig }
   -- 7. The symbol.
   let sym := resp.symbol
-  if let some why := Hygiene.symbolProblem? sym backend.ownedPrefix then
+  if let some why := Hygiene.symbolProblem? sym backend.symbolPrefix then
     fail m!"the symbol `{sym}` is not allowed: {why}"
   if let some other := (symbolExt.getState (← getEnv)).get? sym then
     fail m!"the symbol `{sym}` is already bound to `{other}`"
