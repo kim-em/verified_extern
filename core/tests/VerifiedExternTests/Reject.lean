@@ -56,15 +56,24 @@ error: verified_extern: `VerifiedExternTests.Reject.notThm.spec` must be a theor
 -- An unknown compiler.
 theorem badCompiler.spec : TestImpl "vx_badCompiler" "scalar" "scalar" f.prototype := trivial
 /--
-error: test backend: unknown compiler `gcc`
+error: verified_extern: the test backend cannot build with the compiler `gcc` (it offers [clang, lvcc])
 -/
 #guard_msgs in
 @[verified_extern (compiler := gcc) badCompiler.spec] def badCompiler := f.prototype
 
+-- A compiler asked of a backend with no choice.
+theorem fixedAsked.spec : TestFixed "vx_fixedAsked" f.prototype := trivial
+/--
+error: verified_extern: the fixed backend cannot build with the compiler `lvcc` (it offers [])
+-/
+#guard_msgs in
+@[verified_extern (compiler := lvcc) fixedAsked.spec] def fixedAsked := f.prototype
+
 -- A statement with no registered backend.
 theorem noBackend.spec : True := trivial
 /--
-error: verified_extern: no backend is registered for `True`, the head of the statement of `VerifiedExternTests.Reject.noBackend.spec`; the registered heads are [VerifiedExternTests.TestImpl]
+error: verified_extern: no backend is registered for `True`, the head of the statement of `VerifiedExternTests.Reject.noBackend.spec`; the registered heads are [VerifiedExternTests.TestImpl,
+ VerifiedExternTests.TestFixed]
 -/
 #guard_msgs in
 @[verified_extern noBackend.spec] def noBackend := f.prototype
@@ -73,7 +82,8 @@ error: verified_extern: no backend is registered for `True`, the head of the sta
 -- record the registration.
 theorem unrecorded.spec : UnrecordedImpl f.prototype := trivial
 /--
-error: verified_extern: no backend is registered for `VerifiedExternTests.UnrecordedImpl`, the head of the statement of `VerifiedExternTests.Reject.unrecorded.spec`; the registered heads are [VerifiedExternTests.TestImpl]
+error: verified_extern: no backend is registered for `VerifiedExternTests.UnrecordedImpl`, the head of the statement of `VerifiedExternTests.Reject.unrecorded.spec`; the registered heads are [VerifiedExternTests.TestImpl,
+ VerifiedExternTests.TestFixed]
 -/
 #guard_msgs in
 @[verified_extern unrecorded.spec] def unrecorded := f.prototype
@@ -81,7 +91,8 @@ error: verified_extern: no backend is registered for `VerifiedExternTests.Unreco
 -- A recorded registration, but a callback with another token (from another build of the module).
 theorem stale.spec : StaleImpl f.prototype := trivial
 /--
-error: verified_extern: no backend is registered for `VerifiedExternTests.StaleImpl`, the head of the statement of `VerifiedExternTests.Reject.stale.spec`; the registered heads are [VerifiedExternTests.TestImpl]
+error: verified_extern: no backend is registered for `VerifiedExternTests.StaleImpl`, the head of the statement of `VerifiedExternTests.Reject.stale.spec`; the registered heads are [VerifiedExternTests.TestImpl,
+ VerifiedExternTests.TestFixed]
 -/
 #guard_msgs in
 @[verified_extern stale.spec] def stale := f.prototype

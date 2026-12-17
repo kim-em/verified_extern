@@ -247,15 +247,23 @@ declaration. -/
 def inlineArity? (env : Environment) (n : Name) : Option Nat :=
   (IR.findEnvDecl env n).map (·.params.size)
 
-def usage : String := "usage: <reader> [--require-compiler C] <module>..."
+/-- The guarantee levels in order (PLAN.md, *Compilers and guarantee levels*). -/
+def compilerRank? : Name → Option Nat
+  | `clang => some 1
+  | `lvcc => some 2
+  | _ => none
+
+def usage : String := "usage: <reader> [--min-level clang|lvcc] <module>..."
 
 /-- The reader, with the given validators. -/
 def main (validators : List Validator) (args : List String) : IO UInt32 := do
-  -- `--require-compiler C`: every binding the reader checks must have been built with `C` (PLAN.md,
-  -- *Compilers and guarantee levels*: for example `lvcc` for a release executable).
+  -- `--min-level L`: every binding the reader checks must have been built at level `L` or higher
+  -- (PLAN.md, *Compilers and guarantee levels*: for example `lvcc` for a release executable).
   let (required?, args) := match args with
-    | "--require-compiler" :: c :: rest => (some c.toName, rest)
+    | "--min-level" :: c :: rest => (some c.toName, rest)
     | _ => (none, args)
+  if let some r := required? then
+    if (compilerRank? r).isNone then IO.eprintln usage; return 2
   if args.isEmpty || args.any (·.startsWith "-") then IO.eprintln usage; return 2
   let mods := args.map String.toName
   let sysroot ← findSysroot
@@ -271,11 +279,13 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
       if (match n with | .str _ s => s == manifestSuffix | _ => false) then
         match ← (checkOne env csimp validators mod n).run with
         | .ok c =>
-          if let some r := required? then
-            unless c.compiler == some r do
+          -- A binding of a backend with no choice of compiler (assembly) has its own guarantee,
+          -- and the level does not apply to it.
+          if let (some r, some bc) := (required?, c.compiler) then
+            unless (compilerRank? bc).getD 0 ≥ (compilerRank? r).getD 0 do
               IO.eprintln s!"verified_extern_read: {mod}: `{c.decl}` was built with \
-                {c.compiler.map (s!"the compiler `{·}`") |>.getD "no choice of compiler"}, but \
-                `{r}` is required"
+                the compiler `{bc}`, below \
+                the required level `{r}`"
               return 1
           IO.println s!"verified_extern_read: {mod}: {c.decl} as {c.symbol}: ok"
           checked := checked.push c

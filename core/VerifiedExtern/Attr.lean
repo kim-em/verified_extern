@@ -212,8 +212,15 @@ meta def addVerifiedExtern (decl spec : Name) (compiler? : Option Name := none) 
       fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but {why} \
         (`{decl}` : `{sig.text}`); state it without the premise"
   -- 6. The backend's checks.
-  let compiler? := compiler? <|> (match verified_extern.compiler.get (← getOptions) with
-    | "" => none | c => some c.toName)
+  -- An explicit choice must be one the backend offers; the package default applies only to a
+  -- backend that offers a choice.
+  if let some c := compiler? then
+    unless backend.compilers.contains c do
+      fail m!"the {backend.name} backend cannot build with the compiler `{c}` (it offers \
+        {backend.compilers})"
+  let dflt := verified_extern.compiler.get (← getOptions)
+  let compiler? := compiler? <|>
+    (if backend.compilers.isEmpty || dflt.isEmpty then none else some dflt.toName)
   let resp ← backend.check { decl, spec, prototype := proto, stmt, platformPremise, sig, compiler? }
   if let some c := compiler? then
     unless resp.compiler? == some c do
@@ -258,7 +265,8 @@ meta initialize registerBuiltinAttribute {
   add := fun decl stx kind => do
     unless kind == .global do throwError "verified_extern: the attribute must be global"
     let spec ← Elab.realizeGlobalConstNoOverloadWithInfo stx[2]
-    let compiler? := if stx[1].isNone then none else some stx[1][3].getId
+    -- A compiler is a label, not a reference: a macro's selector is read without its scopes.
+    let compiler? := if stx[1].isNone then none else some stx[1][3].getId.eraseMacroScopes
     let env ← getEnv
     try withoutExporting (addVerifiedExtern decl spec compiler?).run'
     catch e => setEnv env; throw e

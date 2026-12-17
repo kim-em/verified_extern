@@ -142,6 +142,19 @@ theorem lvo.spec : TestImpl "vx_lvo" "scalar" "scalar" lvo.prototype := trivial
 set_option verified_extern.compiler "lvcc" in
 @[verified_extern lvo.spec] def lvo := lvo.prototype
 
+-- The package default does not reach a backend with no choice of compiler.
+def fx.prototype (a : UInt64) : UInt64 := a * 11
+theorem fx.spec : TestFixed "vx_fx" fx.prototype := trivial
+set_option verified_extern.compiler "lvcc" in
+@[verified_extern fx.spec] def fx := fx.prototype
+
+-- A selector written by a macro is a label: its macro scopes are not part of it.
+macro "lvcc_binding" : command =>
+  `(def mp (a : UInt64) : UInt64 := a * 13
+    theorem ms : TestImpl "vx_macro_lvcc" "scalar" "scalar" mp := trivial
+    @[verified_extern (compiler := lvcc) ms] def md := mp)
+lvcc_binding
+
 /-- info: some `lvcc -/
 #guard_msgs in #eval do
   let some t := (manifestExt.getState (← Lean.getEnv)).find? ``lvo | return none

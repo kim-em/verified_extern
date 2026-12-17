@@ -101,6 +101,10 @@ structure Backend where
   /-- The verified prefix this backend owns (`Hygiene.verifiedPrefixes`: `vx_` for C,
   `asm_extern_` for assembly). Its symbols must begin with it. -/
   symbolPrefix : String
+  /-- The compilers it can build an object with, the default first (`[clang, lvcc]` for C); empty
+  for a backend with no choice, which then refuses a `(compiler := c)` and ignores the package
+  default `verified_extern.compiler`. -/
+  compilers : List Name := []
   /-- The backend's checks. They may add declarations (certificates) to the environment; on any
   error the attribute discards everything added. -/
   check : Request → MetaM Response
