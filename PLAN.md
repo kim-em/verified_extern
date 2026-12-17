@@ -974,7 +974,9 @@ them this repository establishes and which remain assumptions.
     with no functional guarantee in that image, and milestone 8's image
     check rejects a mixed-certificate image with neither; the image
     inventory names that exact lift, or the safety evidence together
-    with every preservation proof it is admitted with, as replay roots
+    with every preservation proof it is admitted with, and the separate
+    evidence for any totality or `reuses` claim the image reports for a
+    safety-only entry (kim-em/lean-ffi-proofs#9), as replay roots
     (directly or through the merged certificate), so such an image is
     replay-checked only with all of them independently checked. The
     safe-publication premise above applies whenever an entry reads
@@ -1434,7 +1436,13 @@ level for all of them.
    1–7, with no change to their proofs. Needs:
    `lean-verified-c-compiler` milestone 6 (PIE; Lake links PIE, then PIC
    for milestone 6's shared objects) and milestone 14's compile-AST API,
-   its AST-only image check and `CImplements.toImage`; the PIE reader's
+   its AST-only image check and `CImplements.toImage`
+   (kim-em/lean-verified-c-compiler#293), with the origin-aware frozen
+   compile and replay interface (#293's `origins` intake kind, after the
+   later repin to the frontend commit that completes milestone 16),
+   since milestone 1 binds occurrence-bearing artifacts and #293's
+   interim classifier can keep different definitions; this needs the
+   origins, not #236's source-parity exit; the PIE reader's
    support for foreign TLS (compiler milestone 9), because Lake's
    default executable link contains the Lean runtime's `PT_TLS`, even for
    a scalar extern; the checked Lake PIE profile, which needs the
@@ -1454,7 +1462,10 @@ level for all of them.
    obligation); the image-side
    trace outcome, for the externs of milestone 3 on, whose specs
    permit a process end (the scalar specs permit none), and its
-   successful-return form carrying allocator events, without which
+   successful-return form carrying allocator events, both part of
+   #293's `ImageGuarantee` and so required; the separate evidence that
+   every reachable foreign contract reports or rules out otherwise
+   unobserved allocations is what the fallback concerns: without it
    the exit ships `xorInto` with correctness but not its proved
    no-allocation guarantee (milestone 4's interim binding); for threaded
    externs, the concurrent per-call corollary and the concurrent
