@@ -16,8 +16,10 @@ linked bytes), and x86-64 assembly proved with [asm_extern](https://github.com/k
 At both levels, a sequential entry in a concurrent image that has only safety evidence is
 marked safety-only and has no functional guarantee in that image.
 
-Bindings with closure arguments are conditional: their guarantee holds under stated premises
-on the closure (see PLAN.md, *The trust story*).
+The guarantee of a shipped image holds under the trust conditions of PLAN.md, *The trust story*
+(for example, that the running process resolves a clang-introduced `memset` call to the audited
+provider). Bindings with closure arguments are conditional too: their guarantee holds under stated
+premises on the closure.
 
 **Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
 

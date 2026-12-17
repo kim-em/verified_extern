@@ -75,7 +75,7 @@ lists them; each stays here until its interface is published. Since decision 6d 
 | `lean-c-frontend` milestone 16, the #200 follow-up: the persisted sidecar locator, the public resolver and revalidation, the checked AST-to-C operation, the role-tagged occurrence list | milestone 1 | proposed, kim-em/lean-c-frontend#200 |
 | `lean-verified-c-compiler` milestone 14's first exit: occurrence-aware slice intake | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
 | The shared toolchain v4.38.0-rc1 (frontend `main` is on it): the compiler's move, kim-em/lean-verified-c-compiler#253 | milestone 1 | merged |
-| The lvcc CFrontend repin PR (to be opened): the compiler's `CFrontend` pin moved to the milestone 16 frontend API (#253 keeps it at `82abe900`) | milestone 1 | queued after #253 and frontend milestone 16 |
+| The lvcc CFrontend repin PR (to be opened): the compiler's pin moved to published frontend `main` with the `LeanCFrontend` rename (#253 kept it at `82abe900`), then a later repin to the frontend commit that completes milestone 16 | milestone 1 | queued (the repin's scope is kim-em/lean-verified-c-compiler#236's) |
 | `asm_extern`'s move to v4.38.0-rc1, kim-em/asm_extern#121 | milestone 5 | open PR |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
 | `asm_extern`'s `FloatBridge` ported to the frontend-compatible `hardwarefloat`, with its replay pin aligned (#121 keeps the older `hardwarefloat`) | milestone 5 | not requested yet |

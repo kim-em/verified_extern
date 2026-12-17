@@ -341,12 +341,17 @@ directories show, as `#asm_extern_info` does.
   points do (the library printer does not type-check, and successful
   intake does not show the AST is valid C),
   with a facet
-  fixture that exercises a refusal, at the pinned frontend and with the pinned
-  clang flags, so clang's input is a function of the proved AST; the
+  fixture that exercises a refusal, at the pinned frontend, with the
+  frontend's Clang printer profile selected explicitly in the checked
+  AST-to-C operation (kim-em/lean-c-frontend#200, Testing 2, which owns
+  the profile and its refusals, the elementwise-builtin refusal
+  included) for both the initial build and the audit's recompilation,
+  never generic emission, and with the pinned clang flags, so clang's
+  input is a function of the proved AST; the
   printer's round trip (`lean-c-frontend`'s Testing 2 and 6, run with
   clang as well as GCC for this profile) is the evidence, and the
-  printer joins the trusted base of the `clang` level. A unit that
-  `--emit=c` refuses (its two refusals) is not compilable at this level.
+  printer joins the trusted base of the `clang` level. A unit that the
+  Clang profile refuses is not compilable at this level.
   The clang facet records the AST hash, the frozen occurrence-keyed
   `systemFiles` set, the complete role-tagged occurrence list its intake
   used (compared with the proof-derived list), the post-intake digest, the effective source-model
@@ -390,11 +395,11 @@ directories show, as `#asm_extern_info` does.
   current checked-in manifest and compares it with the frozen record
   (a pinned macro changed without regenerating the record is manifest
   drift, which a fresh `include_c` rejects), resolves the primary C file
-  again from `include_c`'s original module-relative operand under the
-  current source-root binding and checks its identity and bytes against
-  the frozen primary-source record (a root rebound to a byte-identical
-  tree can otherwise replay the recorded paths while the operand
-  resolves outside the root, which a fresh `include_c` rejects), and
+  again through the frontend's public revalidation, which owns the
+  mapping and containment rules for both operands
+  (kim-em/lean-c-frontend#200, *Rebuilds*), and checks its identity and
+  bytes against the frozen primary-source record (a root rebound to a
+  byte-identical tree can otherwise replay the recorded paths), and
   checks that
   the checked-in expected record exists and equals the one frozen in the
   module, since a reused module could otherwise pass after the expected
@@ -608,7 +613,10 @@ The selector:
   kernel on each certificate's closure, including the `VerifiedCCSpec`
   and `lean-ffi-proofs` definitions it mentions, and on the clang
   audit's source-gate proofs (`StartupOK`, `L.WF`, the valid source
-  startup and the composition proofs), on the `lvcc` image's layout
+  startup and the composition proofs), on the `lvcc` image's invariant
+  discharge (the evidence its image check used that every environment
+  transition preserves `Inv`, or that no invariant storage escapes,
+  as compiler #236's invariant-relative `toImage` requires), on the `lvcc` image's layout
   proofs (`AreaAdmissible` and footprint coverage for every allowed
   loader placement, which the per-entry certificates do not depend on),
   and on the coverage proof the
@@ -1081,8 +1089,9 @@ level for all of them.
      `STATUS.md` lists each under `Waiting on` until its interface is
      published, and this milestone waits for them. The compiler's move
      to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253) has merged;
-     the lvcc CFrontend repin PR (to be opened) is an explicit milestone
-     1 dependency, scoped in kim-em/lean-verified-c-compiler#236
+     the lvcc CFrontend repin PR (to be opened), then a later repin to
+     the frontend commit that completes milestone 16, are explicit
+     milestone 1 dependencies, scoped in kim-em/lean-verified-c-compiler#236
      (milestone 14, *Prerequisites*, which owns that rule).
      `asm_extern`'s move (kim-em/asm_extern#121) and the adoption rule
      for workspaces that load it (kim-em/lean-c-frontend#200, milestone
