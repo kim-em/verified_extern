@@ -13,3 +13,17 @@ name = "VerifiedExtern"
 name = "VerifiedExternTests"
 srcDir = "tests"
 globs = ["VerifiedExternTests.+"]
+
+[[lean_lib]]
+name = "VerifiedExternTools"
+
+[[lean_exe]]
+name = "verified_extern_read"
+root = "VerifiedExternTools.Read"
+supportInterpreter = true
+
+# Modules the reader must reject (scripts/reader-fixtures.sh). Not part of the tests.
+[[lean_lib]]
+name = "ReaderFixtures"
+srcDir = "tests"
+globs = ["ReaderFixtures.+"]

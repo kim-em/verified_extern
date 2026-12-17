@@ -76,6 +76,28 @@ meta initialize symbolExt : SimplePersistentEnvExtension (String × Name) (Std.H
     addImportedFn := fun as => as.foldl (fun m es => es.foldl (fun m (s, d) => m.insert s d) m) {}
   }
 
+/-- Records one wrong field in the manifest, so that a fixture can show that the reader catches
+it. It cannot make any check accept more. -/
+meta register_option verified_extern.testing.manifestFault : String := {
+  defValue := ""
+  descr := "(testing) record one wrong manifest field: `symbol`, `signature`, `cPrototype`, \
+    `module`, `decl`, `prototype`, `spec` or `backend`"
+}
+
+/-- The manifest with the field named by `verified_extern.testing.manifestFault` changed. -/
+meta def Manifest.withFault (m : Manifest) : String → Manifest
+  | "symbol" => { m with symbol := m.symbol ++ "_other" }
+  | "signature" =>
+    { m with signature := { m.signature with params := m.signature.params.map fun p =>
+        { p with borrow := !p.borrow } } }
+  | "cPrototype" => { m with cPrototype := "void " ++ m.cPrototype }
+  | "module" => { m with module := `Other.Module }
+  | "decl" => { m with decl := m.decl ++ `other }
+  | "prototype" => { m with prototype := m.prototype ++ `other }
+  | "spec" => { m with spec := ``trivial }
+  | "backend" => { m with backend := `Other.backend }
+  | _ => m
+
 /-- The three axioms a spec may use. -/
 meta def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -170,6 +192,7 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
     module := (← getEnv).mainModule, decl, prototype := proto, spec, backend := backend.id,
     symbol := sym, signature := sig, cPrototype := sig.cPrototype sym,
     backendFields := resp.fields }
+  let m := m.withFault (verified_extern.testing.manifestFault.get (← getOptions))
   let mname := manifestName decl
   addDecl (.defnDecl {
     name := mname, levelParams := [], type := mkConst ``String, value := mkStrLit m.render,

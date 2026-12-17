@@ -45,6 +45,12 @@ jobs:
       - name: C prototypes against EmitC
         run: scripts/check-emitc-prototypes.sh
 
+      # The reader accepts the tests' externs and rejects each of its fixtures.
+      - name: Reader and its fixtures
+        run: |
+          (cd core && lake build verified_extern_read ReaderFixtures)
+          scripts/reader-fixtures.sh
+
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:
     runs-on: ubuntu-24.04
