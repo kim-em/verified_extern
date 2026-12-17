@@ -519,8 +519,10 @@ The selector:
   `lvcc` checks to the `lvcc` units and the link audit to all of them.
   The facet compiles whole frozen units, so the level is per frozen
   unit: declarations bound to one unit that select different levels are
-  rejected, and an `lvcc` certificate whose `FrozenUnits` includes a
-  unit built at `clang` is rejected.
+  rejected, and a certificate whose `FrozenUnits` includes a unit
+  built at the other level is rejected, at either level (`link` adds
+  units but cannot remove one, and each level's audit composes only
+  its own partition), unless a checked bridge exists.
 
 ## Merged image check and replay
 
@@ -860,7 +862,9 @@ them this repository establishes and which remain assumptions.
     MT count premise of `lean-ffi-proofs`' trust table: a live MT
     object's logical count, the drop-only band from
     `LEAN_RC_STICKY_DROP` included (a drop in flight can move a count back
-    out of it), equals its outstanding references corrected by the
+    out of it) but a fully frozen `LEAN_RC_STICKY` count exempt (Lean can
+    set that sentinel, from `lean_mark_mt` on an overflowed
+    single-threaded count, with no skipped update to record), equals its outstanding references corrected by the
     producer's complete milestone 4 entry ledger (in-flight transfers
     and deletions, and the net of completed skipped count updates, each
     weighted by the count delta it omitted: minus skipped increments, a
@@ -1048,7 +1052,7 @@ design):
   |---|---|
   | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising mixed-role header intake, wait on `lean-c-frontend` 16 |
   | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
+  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; and, for the frozen-AST exit's parity test, the compiler driver's pinned built-in preprocessing mode (kim-em/lean-verified-c-compiler#215), a transitive milestone 8 blocker, not a dependency of the `clang` exit |
 
 ## Milestones
 
@@ -1194,7 +1198,10 @@ level for all of them.
    temporaries, blocks kept in a private cache) and calls to allocators
    defined in a linked unit, a path claimed allocation-free also needs
    every reachable contract to report such allocations or rule them
-   out, and its allocators to be outside the linked units (or separate
+   out; retained private blocks stay excluded from the lifetime rule's
+   coverage until checked allocation identity and ownership evidence
+   exists (a report can rule out `reuses` but cannot show a surviving
+   object owns the block, as `lean-ffi-proofs` states), and its allocators to be outside the linked units (or separate
    evidence for them), at both levels. At the `lvcc` level (milestone 8), the image-checked
    no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
