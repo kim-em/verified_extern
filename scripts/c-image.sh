@@ -254,14 +254,16 @@ elif kind == "unitsha":
     rec["lvcc"]["unitSha256"] = ("1" if d[0] != "1" else "2") + d[1:]
 elif kind == "rdynamic":
     req["exeOnlyLinkArgs"] = ["-rdynamic"]
-elif kind == "leancc" or kind == "leanccbytes":
+elif kind == "leancc":
+    # Only the digest the request claims: the pinned lean-cc itself, unchanged on disk.
+    d = req["leanCc"]["sha256"]
+    req["leanCc"]["sha256"] = ("1" if d[0] != "1" else "2") + d[1:]
+elif kind == "leanccbytes":
+    # Only the file on disk: a changed copy, under the digest the facet recorded.
     copy = f"{tmp}/lean-cc"
     shutil.copyfile(req["leanCc"]["path"], copy)
     open(copy, "ab").write(b"\0")
     req["leanCc"]["path"] = copy
-    # `leanccbytes`: the request still claims the digest the facet recorded, so only the digest of
-    # the file on disk differs.
-    if kind == "leancc": req["leanCc"]["sha256"] = sha(copy)
 recFile = f"{tmp}/unit-{kind}.json"
 json.dump(rec, open(recFile, "w"))
 u["record"] = recFile
@@ -271,7 +273,7 @@ PY
 for spec in "changed:the AST record $tmp/mix.vcc.json of \`Examples.Mix\` does not have the SHA-256 its facet recorded" \
     "tampered:lean-cc refuses the AST record $tmp/mix.vcc.json for the unit object" \
     "mismatch:lean-cc refuses the AST record" \
-    "leancc:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`" \
+    "leancc:is not the one that compiled the unit of \`Examples.Mix\` (its facet" \
     "leanccbytes:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`" \
     "unitsha:lean-cc's check of the AST record of \`Examples.Mix\` does not print the unit digest its facet recorded" \
     "downgrade:the manifest of \`Examples.Mix.mix\` selects the compiler \`lvcc\`, but the facet compiled the unit of \`Examples.Mix\` with \`clang\`" \
