@@ -843,8 +843,8 @@ them this repository establishes and which remain assumptions.
     argument, a stored function pointer or a registered callback)
     unless the gate establishes that every indirect target stays in its
     own partition or a checked bridge covers it. The same refusal applies
-    across the C–assembly boundary in an image that mixes C and
-    `asm_extern` routines at one C level: a runtime-supplied address
+    across the C–assembly boundary in every image that mixes C and
+    `asm_extern` routines, whatever C levels it has: a runtime-supplied address
     from C to an assembly extern, or back, is refused unless the gate
     establishes it stays in its own backend, since kim-em/lean-ffi-proofs#9
     excludes the ABI-and-memory bridge from these milestones. The same partition is used for `AreaAdmissible`, for
@@ -1486,7 +1486,10 @@ level for all of them.
    allocation failure told from another thread's process end), which
    the corollary and source-level composition do not supply; and, for
    the mixed-level shared-library fixture, the checking wrapper's
-   combined mode (both checks, with all restore inputs, #236), and, for
+   combined mode (both checks, with all restore inputs, #236) and the
+   PIC checker's support for foreign input objects, which #236 names as
+   a separate prerequisite of the mixed `.so` exit (#266's first PIC
+   slice refuses foreign inputs but the authenticated CRT), and, for
    any milestone 6 example carried into this milestone whose `lvcc`
    references need load-time providers, the handoff that makes the
    importer gate's resolution of the actual ordered load scope evidence
