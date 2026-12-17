@@ -53,11 +53,12 @@ meta def isScalar (t : Expr) : Bool :=
 /-- `whnf` unfolding every definition. -/
 meta def whnfAll (e : Expr) : MetaM Expr := withTransparency .all (whnf e)
 
-/-- The identifier `VerifiedExtern.Difftest.<pre><T>` for the scalar type `t`. -/
+/-- The constant `VerifiedExtern.Difftest.<pre><T>` for the scalar type `t`, as a pre-resolved
+identifier, so that a namesake in the harness file's namespaces cannot capture it. -/
 meta def scalarInst (pre : String) (t : Expr) : Ident :=
   match t.consumeMData with
-  | .const n _ => mkIdent (`VerifiedExtern.Difftest ++ .mkSimple (pre ++ n.toString))
-  | _ => mkIdent (`VerifiedExtern.Difftest ++ .mkSimple pre)
+  | .const n _ => mkCIdent (`VerifiedExtern.Difftest ++ .mkSimple (pre ++ n.toString))
+  | _ => mkCIdent (`VerifiedExtern.Difftest ++ .mkSimple pre)
 
 /-- The case for `decl` with prototype `proto`, or why it is skipped. Parameter and result types
 are compared after unfolding definitions (`whnfAll`), so an alias of a scalar type is a scalar. -/
