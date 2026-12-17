@@ -204,8 +204,12 @@ directories show, as `#asm_extern_info` does.
   their checked intake result. The attribute checks that each frozen
   input is a closed literal (the kernel confirms the value), that the
   theorem's units are the `FrozenUnits`' checked intake result, and
-  records the AST hash, the `systemFiles` set, the post-intake digest
-  and the header record. The AST proved is, after intake, the unit
+  records the AST hash, the `systemFiles` set, the post-intake digest,
+  the header record, and the sidecar locator: the owning module and
+  `include_c`'s original module-relative operand, from which the
+  frontend's own sidecar resolver finds the manifest and expected
+  record. The independent image check uses that resolver on the
+  locator, not a logical source identity. The AST proved is, after intake, the unit
   compiled; nothing is re-elaborated. The expected header record is the checked-in one that
   `include_c` compares with the record of its elaboration against the
   disk (`lean-c-frontend` milestone 16, *The expected record*). The
@@ -367,8 +371,10 @@ on generated inputs. Extended here:
   object freed was unreachable and at its logical final drop, as
   `RCBalanced` requires. Each free records the count path that led to it,
   including Lean's path that frees from a single-threaded count of one
-  without writing zero, so a temporary freed with references
-  outstanding is caught even though it has no count after the call. So an owned
+  without writing zero. These checks see count transitions and
+  reachability; they do not track every alias, so a premature free
+  whose remaining alias is dropped before return is not claimed to be
+  caught (*Open for the implementing PRs*). So an owned
   argument may be released or transferred to the result, a child freed
   with its parent may lose a count, and a borrowed object's child may
   gain one for an owned result. Nothing leaks. Threaded difftests
@@ -524,13 +530,33 @@ them this repository establishes and which remain assumptions.
     thread (its allocation failing) is an environment outcome, not one
     of the bound call's `ends`, and the concurrent image theorem must
     distinguish the two (`lean-ffi-proofs` milestone 5's request);
-  - closures passed to an extern stay within the modelled operations
-    when applied: they do not re-enter a verified symbol, reach no
-    promise or `external` object, which the heap model excludes, force
-    no unforced thunk and wait on no task: `lean-ffi-proofs`' conditional closure binding
+  - closures passed to an extern compute the Lean functions they
+    represent (`lean_apply_*` only dispatches to the stored code, and a
+    closure calling an ordinary `@[extern]` could return a wrong value
+    while meeting every other premise), and stay within the modelled
+    operations when applied: they do not re-enter a verified symbol,
+    reach no promise or `external` object, which the heap model
+    excludes, force no unforced thunk and wait on no task:
+    `lean-ffi-proofs`' conditional closure binding
     (milestone 7). Its coverage is relative to these premises, which
     `docs/TRUST.md` states, until a producer result covers re-entry and
-    those objects.
+    those objects;
+  - no callback from inline assembly: a pending inline-assembly block
+    with a `memory` clobber admits callbacks through its `AsmContract`
+    (compiler milestone 14), which neither the caller audit nor the
+    foreign-call contracts cover, so the image check rejects such a
+    block in a bound unit unless its contract admits no callback into
+    the units;
+  - for threaded bindings, totality only under fair scheduling of the
+    invocation's thread together with the runtime's progress; without
+    it the shipped guarantee is safety and correctness on return, as
+    `lean-ffi-proofs` milestone 5 states.
+
+**Open for the implementing PRs** (implementation decisions, not
+design):
+- the difftest milestone 3 PR: whether the counting runtime tracks live
+  ownership at each free, so that a premature free of an aliased fresh
+  object is caught, or the difftest keeps its narrower claim.
 
 ## Coordination
 
@@ -653,7 +679,14 @@ them this repository establishes and which remain assumptions.
    ownership check, and the lint on a planted `b_lean_obj_arg` against
    an owned parameter (its copy path assumes `LEAN_ABORT_ON_NONLINEAR`
    unset, *The trust story*). Needs: `lean-ffi-proofs` milestone 4 (`xorInto`
-   and `reuses`). Exit: `xorInto` bound, difftested with the RC check,
+   and `reuses`). The image-checked no-allocation claim of `reuses`
+   also needs the successful-return form of `CImplements.toImage` to
+   carry the call's allocator events (an allocate-and-free pair leaves
+   the same final heap and allocation view as an in-place call), a
+   separate `[from lean-ffi-proofs]` request to compiler milestone 14;
+   until it lands, the binding claims correctness and the benchmark
+   shows the in-place path, but the image guarantee does not claim no
+   allocation. Exit: `xorInto` bound, difftested with the RC check,
    and benchmarked against the compiled prototype on large arrays,
    showing the in-place path.
 5. **The assembly backend.** `asm_extern` registers its `Implements`
