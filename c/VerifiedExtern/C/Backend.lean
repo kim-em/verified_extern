@@ -1,0 +1,56 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+module
+
+public import VerifiedExtern
+public meta import VerifiedExtern
+public meta import VerifiedExtern.C.Statement
+public import VerifiedExtern.C.Statement
+
+/-!
+# The C backend
+
+`@[verified_extern spec]` with `spec : LeanFFI.LeanCImplements [u] "vx_f" f` binds `f` to the
+symbol `vx_f` of the frozen unit `u` (`include_c`). The backend's checks, on top of the shared
+ones (`VerifiedExtern.Attr`):
+- the statement decodes (`Statement.decode`): one frozen unit, a literal symbol;
+- the statement is about `f`;
+- `f`'s signature is all scalars (milestone 1; objects are milestones 2–4);
+- the compiler is `clang` (the default); `lvcc` is milestone 8.
+
+The manifest records the unit's constant, file and source hash. The `verified_extern.o` facet
+(`c/lakefile.lean`) compiles the unit's frozen bytes with clang.
+-/
+
+open Lean Meta VerifiedExtern
+
+public section
+
+namespace VerifiedExtern.C
+
+meta def backend : Backend where
+  id := `VerifiedExtern.C.c
+  name := "c"
+  head := ``LeanFFI.LeanCImplements
+  module := `VerifiedExtern.C.Backend
+  token := ""
+  symbolPrefix := symbolPrefix
+  compilers := [`clang, `lvcc]
+  check req := do
+    let s ← Statement.decode req.stmt
+    unless ← withTransparency .all <| isDefEq s.fn (mkConst req.decl) do
+      throwError "c backend: the statement is about{indentExpr s.fn}\nnot `{req.decl}`"
+    if let .error e := scalarOnly req.sig then throwError "c backend: {e}"
+    let compiler := req.compiler?.getD `clang
+    if compiler == `lvcc then
+      throwError "c backend: the `lvcc` level is milestone 8 (PLAN.md); use `clang`"
+    unless compiler == `clang do throwError "c backend: unknown compiler `{compiler}`"
+    return { symbol := s.symbol, compiler? := some compiler, fields := s.fields }
+
+verified_extern_backend VerifiedExtern.C.c for LeanFFI.LeanCImplements
+
+meta initialize registerBackend { backend with token := VerifiedExtern.C.c.registrationToken }
+
+end VerifiedExtern.C
