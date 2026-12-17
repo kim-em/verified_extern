@@ -310,7 +310,9 @@ directories show, as `#asm_extern_info` does.
   `--emit=c` refuses (its two refusals) is not compilable at this level.
   The clang facet records the AST hash, the frozen occurrence-keyed
   `systemFiles` set, the post-intake digest, the effective source-model
-  settings (from the manifest), the frontend and clang versions and
+  settings (derived or verified from the actual clang invocation, which
+  is mandatory: copying them from the manifest would compare the proof
+  with the expected settings twice), the frontend and clang versions and
   flags, and the object's digest, so the audit's input comparisons below
   apply at both levels; only the comparison with `lean-cc`'s returned
   unit record is `lvcc`'s.
@@ -398,11 +400,23 @@ how far the guarantee reaches.
   this level no image area is constructed: `LeanCImplementsAll` holds
   for every admissible area, and that the loaded image's footprint is
   admissible is a stated premise, part of trusting clang and the
-  loader. These are C-level
+  loader. The audit also requires the source-level composition evidence
+  `lean-ffi-proofs` specifies for the binder: the proofs lifted to the
+  linked units and transported to one common environment, with escaped
+  invariant storage ruled out or the intervening environment steps
+  proved to preserve `Inv`, since startup and preservation by admitted
+  entries alone do not give `Inv` at every call once the environment
+  can write storage whose address escaped. These are C-level
   statements and need no `toImage`. It needs `C.CImplements`,
   `CallInTotal` and `c_exec` from `lean-verified-c-compiler` milestone
-  14's first exit, in its invariant-relative form, not `toImage`, the image
-  check, PIE/PIC or the startup proof.
+  14's first exit, in its invariant-relative form, and the source
+  `C.StartupOK` statement, which `VerifiedCCSpec` already has (its
+  proof for the image's units is the binder's input), not `toImage`,
+  the image check, PIE/PIC or the image-level startup obligations of
+  milestone 8. Milestone 1 uses the first exit's fixed source
+  configuration (default visibility, no attribute overrides) and
+  refuses others until compiler milestone 14's link interop makes the
+  configuration an input of the source model.
 - **`lvcc`**. The facet compiles the frozen AST with `lean-cc`, and the
   image check carries the proof to the linked bytes through
   `CImplements.toImage` (*The trust story*). It needs everything that
@@ -703,6 +717,12 @@ them this repository establishes and which remain assumptions.
     (`lean-ffi-proofs` lists the same premises);
   - stack exhaustion stays a possible witnessed fault, unless a
     stack-bound certificate is proved;
+  - at entry, at both levels and for sequential certificates too, the
+    MT count premise of `lean-ffi-proofs`' trust table: a live MT
+    object's logical count equals its outstanding references corrected
+    by the signed ledger of in-flight transfers and deletions, within
+    the sticky headroom bound (a sequential call can start while another
+    thread is paused mid-transfer);
   - no other thread acts during a call. The proofs are sequential. An
     argument tagged multi-threaded is covered, but concurrent
     interference during the call is not. This stays the premise of every
@@ -785,9 +805,9 @@ them this repository establishes and which remain assumptions.
 
 **Open for the implementing PRs** (implementation decisions, not
 design):
-- the milestone 1 PR (round 19): the clang facet derives or verifies
-  the effective source-model settings from the actual clang invocation,
-  rather than copying the manifest's;
+- the milestone 1 PR (rounds 19 and 20): how the clang facet derives
+  or verifies the effective settings from the actual invocation (that it
+  does is required above);
 - the milestone 1 PR (round 19): the independent image check passes
   Lake's module-to-source mapping to the frontend's sidecar resolver,
   and refuses when it is unavailable;
@@ -925,7 +945,13 @@ level for all of them.
    path (`lean_dec_ref_known`'s exclusive drop, say) released it.
    Milestone 7 adds only concurrent attribution. Needs:
    `lean-ffi-proofs` milestone 3, which itself waits for the compiler's
-   atomics. At the `lvcc` level (milestone 8) the allocation bindings
+   atomics, and, for the `clang` level, Clang-compatible emission of
+   the retained RC atomics: `lean_inc`'s multi-threaded branch uses a
+   relaxed atomic subtract, which the frontend printer emits as GNU
+   `__atomic_fetch_sub` on an `_Atomic(int) *`, a spelling the pinned
+   Clang rejects; so emission Clang accepts, with a round-trip fixture of
+   the retained RC code, is a dependency (a `[from verified_extern]`
+   request to `lean-c-frontend`). At the `lvcc` level (milestone 8) the allocation bindings
    also wait for the trace-aware process-end outcome of
    `CImplements.toImage` (the image-level outcome carries the
    invocation's trace, so an `abort` is shown to follow a failed
