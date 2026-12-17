@@ -898,10 +898,14 @@ them this repository establishes and which remain assumptions.
     concurrent C semantics either (mixed-width atomic access can go
     `wrong` even on one thread), so a concurrent image with a
     sequential-only entry is covered only through a checked lift of that
-    entry's sequential proof to the concurrent semantics, or concurrent
-    safety evidence for it (`lean-ffi-proofs` milestone 5), and
-    milestone 8's image check rejects a mixed-certificate image without
-    it; the image inventory names that exact lift or safety evidence
+    entry's sequential proof to the concurrent semantics, which keeps
+    its functional guarantee, or through concurrent safety evidence for
+    it (`lean-ffi-proofs` milestone 5) together with a proof that it
+    preserves the common `Inv` the other entries assume; safety evidence
+    does not transfer the postcondition, so such an entry is marked
+    safety-only in the image inventory and the binding's documentation,
+    with no functional guarantee in that image, and milestone 8's image
+    check rejects a mixed-certificate image with neither; the image inventory names that exact lift or safety evidence
     (directly or through the merged certificate) as a replay root, so
     such an image is replay-checked only with it independently checked. The
     safe-publication premise above applies whenever an entry reads
@@ -1019,7 +1023,7 @@ design):
   | Consumer milestone | Needs |
   |---|---|
   | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising mixed-role header intake, wait on `lean-c-frontend` 16 |
-  | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements) | nothing from another repository |
+  | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
   | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
 
 ## Milestones
@@ -1118,10 +1122,13 @@ level for all of them.
    changes (read-only foreign storage, and announcing image-resident
    objects; lean-ffi-proofs milestone 2, *Binding*), tracked under
    `Waiting on`, and on the checked retirement of freed block
-   announcements between calls (compiler FOLLOWUP-7's top-level
-   `envStep`s), so that a new object Lean passes at a freed object's
-   address does not inherit the old allocation's provenance, at both
-   levels. The proofs can land first; the bindings, here and in
+   announcements between calls, so that a new object Lean passes at a
+   freed object's address does not inherit the old allocation's
+   provenance: the source lifetime update (compiler FOLLOWUP-7's
+   top-level `envStep`s) for both levels, and, for milestone 8's `lvcc`
+   bindings, its refinement through the compiler's IRs and the target,
+   a separate deliverable in kim-em/lean-verified-c-compiler#236, so
+   the source step alone does not complete the image side. The proofs can land first; the bindings, here and in
    every later milestone with such an argument, wait. Exit: FNV1a and Utf8Hash in C (both `@& ByteArray`) and
    `lean-ffi-proofs`' borrowed `String` fixture, bound and image-checked;
    the lint fires on a planted `lean_obj_arg` against an `@&` parameter.
