@@ -93,6 +93,11 @@ jobs:
   # the must-fail fixtures.
   c:
     runs-on: ubuntu-24.04
+    # Lake's artifact cache off, explicitly: every built `.olean` is then in the build directories,
+    # where the semantic audit (scripts/semantic-audit.sh, through `LEAN_PATH`) imports it. The
+    # facet and its reader take Lake's exact artifacts in any case (`--setup`).
+    env:
+      LAKE_ARTIFACT_CACHE: "false"
     steps:
       - uses: actions/checkout@v4
 

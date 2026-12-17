@@ -10,14 +10,17 @@
 #   quoted include next to its module), the reader as the facet runs it, on the exact artifacts, on
 #   each example module and each executable root, and the library's static archive, which holds the
 #   object of `Examples.Xorshift`, a module neither root imports.
-# - The facet's environment: `--no-build` and `LEAN_CC` are refused; `CPATH` is ignored.
+# - The facet's environment: `--no-build`, `LEAN_CC` and `CPATH` are refused.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
 #   write literally, an inline unit whose source is not a literal, a unit from another module, the
 #   `lvcc` compiler and a non-scalar signature; the `verified_extern.o` facet of the fixture library
 #   `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
-#   symbol, a global name with whitespace, and a hand-written unit whose file differs or is missing.
+#   symbol, a global name with whitespace, a hand-written unit whose file differs or is missing, a
+#   `#line` directive and a `static` constructor.
+# - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, and an inline
+#   unit that includes a sibling named `unit.c`.
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 cd "$(dirname "$0")/../c"
@@ -84,20 +87,22 @@ fi
 # `LEAN_CC`: the facet refuses before building anything (`/bin/false` would fail any compile).
 if out=$(LEAN_CC=/bin/false LAKE_ARTIFACT_CACHE=false lake build Examples.Fnv1a:verified_extern.o 2>&1); then
   fail "the facet built with LEAN_CC set"
-elif has "$out" "verified_extern: \`LEAN_CC\` is set (\`/bin/false\`); the \`clang\` level compiles with the Lean toolchain's own clang only"; then
+elif has "$out" "verified_extern: \`LEAN_CC\` is set (\`/bin/false\`); it changes which C compiler runs or what it does"; then
   echo "c-backend: LEAN_CC: refused as expected"
 else
   fail "with LEAN_CC set, the facet failed, but not with the expected message:"; printf '%s\n' "$out" >&2
 fi
 
-# The compiler's environment is cleared: a `CPATH` whose `stdint.h` is an `#error` changes nothing.
+# A compiler-affecting variable refuses the build: Lake compiles the Lean-generated callers with the
+# inherited environment (the facet's own clang runs in a cleared one besides).
 mkdir "$tmp/cpath"
 printf '#error "CPATH reached the compiler"\n' > "$tmp/cpath/stdint.h"
-if out=$(CPATH="$tmp/cpath" C_INCLUDE_PATH="$tmp/cpath" LAKE_ARTIFACT_CACHE=false \
-    lake build Examples.Fnv1a:verified_extern.o 2>&1); then
-  echo "c-backend: CPATH: ignored, as expected"
+if out=$(CPATH="$tmp/cpath" LAKE_ARTIFACT_CACHE=false lake build Examples.Fnv1a:verified_extern.o 2>&1); then
+  fail "the facet built with CPATH set"
+elif has "$out" "verified_extern: \`CPATH\` is set (\`$tmp/cpath\`); it changes which C compiler runs or what it does"; then
+  echo "c-backend: CPATH: refused as expected"
 else
-  fail "with CPATH set, the facet failed:"; printf '%s\n' "$out" >&2
+  fail "with CPATH set, the facet failed, but not with the expected message:"; printf '%s\n' "$out" >&2
 fi
 
 # The attribute's must-fail fixtures, elaborated alone (they are in no library), by `lake lean`,
@@ -123,11 +128,13 @@ if out=$(LAKE_ARTIFACT_CACHE=false lake build CRejectFacet:static 2>&1); then
   fail "CRejectFacet built"
 else
   for want in \
-      "src/unit.c:4:10: error: conflicting types for 'vx_reject_wrong_type'" \
+      "<stdin>:4:10: error: conflicting types for 'vx_reject_wrong_type'" \
       "verified_extern: the C unit of \`Reject.ExtraGlobal\` defines the global symbol \`reject_extra_helper\`, which is not one of its verified symbols" \
       "verified_extern: the C unit of \`Reject.Undefined\` does not define \`vx_reject_undefined\`" \
       "verified_extern: the C unit \`Reject.SecondName.unit\` of \`Reject.SecondName\` uses the attribute \`alias\`" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
+      "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses a line directive (line 4)" \
+      "verified_extern: the C unit of \`Reject.Constructor\` has the section \`.init_array\`, whose entries run at startup or shutdown" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
       "verified_extern: the C unit of \`Reject.Data\` defines \`vx_reject_data\` as a \`OBJECT\` symbol; a verified symbol must be a function (\`FUNC\`)" \
       "verified_extern: the C unit of \`Reject.CallsVerified\` refers to \`vx_fnv1a_word\`, in the verified prefix \`vx_\`" \
@@ -138,11 +145,22 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
   [ "$fails" -eq 0 ] || printf '%s\n' "$out" >&2
+fi
+
+# The facet's must-build fixtures, a throwaway build.
+if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
+  syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
+  for s in vx_accept_attr_args vx_accept_sibling_unit; do
+    if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
+    else fail "CAcceptFacet does not define $s"; fi
+  done
+else
+  fail "CAcceptFacet failed:"; printf '%s\n' "$out" >&2
 fi
 
 if [ "$fails" -ne 0 ]; then echo "c-backend: $fails check(s) failed" >&2; exit 1; fi

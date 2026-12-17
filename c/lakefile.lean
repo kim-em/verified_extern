@@ -41,8 +41,10 @@ lean_exe verified_extern_c_units where
 /-! ## The `verified_extern.o` facet
 
 For a module `M`, the facet:
-1. refuses a compiler other than the toolchain's own clang (`LEAN_CC` set, or Lake's C compiler
-   not `bin/clang` under the Lean sysroot), and records `clang --version` in its trace;
+1. refuses a compiler other than the toolchain's own clang (Lake's C compiler not `bin/clang` under
+   the Lean sysroot), and any compiler-affecting variable in Lake's environment (`compilerEnvSet?`,
+   which covers the Lean-generated callers that Lake compiles); records `clang --version` in its
+   trace;
 2. in `--no-build` mode, fails before touching its outputs (it is evidence only for the build that
    runs it, so it is never up to date);
 3. runs the C reader (`verified_extern_c_read`) on `M` and requires it to succeed; then
@@ -52,19 +54,22 @@ For a module `M`, the facet:
 4. checks that the unit's bytes, as recorded when `M` was elaborated, are the current bytes of the
    file the unit records, relative to `M`'s source directory (a stand-in for the frontend's header
    record), unless the unit is inline (`inline_c`, recorded by the C unit's own flag);
-5. compiles those bytes with the toolchain's clang at the pinned flags, in a cleared
-   environment (`toolEnv`), with the original file's directory (for an inline unit, `M`'s source
-   directory) on the quoted-include path, after EmitC's declaration of each bound symbol
-   (`-Wmissing-prototypes -Werror`), so a definition of another type, or of a symbol with no
+5. preprocesses those bytes once (`clang -E`, from standard input, run in the original file's
+   directory, or `M`'s for an inline unit, so quoted includes resolve exactly as next to the
+   original), after EmitC's declaration of each bound symbol, and compiles that snapshot
+   (`-x cpp-output`, `-Wmissing-prototypes -Werror`) with the toolchain's clang at the pinned flags,
+   in a cleared environment (`toolEnv`): a definition of another type, or of a symbol with no
    declaration, fails the build;
 6. reads the object's symbol table from the ELF file itself (`readElf`) and requires (PLAN.md,
    *Every entry into the C units is admitted*): every global or undefined name is a C identifier;
    the global definitions are exactly the verified symbols, each once, a strong `FUNC` in an
-   executable `.text` or `.text.*` section, with no other symbol at its section and address; and no
-   undefined reference to a verified prefix (milestone 1's units call no verified symbol; the full
-   link audit is later);
-7. scans the preprocessed unit (`sourceProblem?`): no `asm` (so no assembler label), no pragma, and
-   no attribute that aliases, weakens or renames a symbol.
+   executable `.text` or `.text.*` section, with no other symbol at its section and address; no
+   startup or shutdown section (`.init_array`, `.ctors`, …); and no undefined reference to a
+   verified prefix (milestone 1's units call no verified symbol; the full link audit is later);
+7. scans that snapshot (`sourceProblem?`), and the raw bytes of the unit and of every header outside
+   the toolchain (`lineDirective?`): no line directive (so clang's line markers say which file each
+   line came from), no `asm` (so no assembler label), no pragma, and no attribute that aliases,
+   weakens or renames a symbol or runs code at startup.
 
 Milestone 1 allows one unit per module (Lake's `nativeFacets` gives one file per facet). A module
 with no C binding gets an empty object. Nothing is cached as evidence.
@@ -101,6 +106,30 @@ Clang honours variables such as `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` or
 profile compiles; clearing them all, rather than refusing a list, also covers the ones no list
 names (PLAN.md, *The supported configuration*). -/
 def toolEnv : Array (String × Option String) := #[("LC_ALL", some "C")]
+
+/-- Variables that change what a C compiler or linker does without appearing in Lake's argument
+lists (as asm_extern's `compilerEnvVars`), or which compiler or Lean installation Lake selects.
+Lake's own facets compile the Lean-generated callers with the inherited environment, so the facet
+refuses the whole build if any of these, or any `CCC_*` variable, is set; its own clang runs in a
+cleared environment besides (`toolEnv`). -/
+def compilerEnvVars : Array String :=
+  #["LEAN_CC", "LEAN_AR", "LAKE_OVERRIDE_LEAN", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    "LIBRARY_PATH", "SDKROOT", "SOURCE_DATE_EPOCH", "DEPENDENCIES_OUTPUT",
+    "SUNPRO_DEPENDENCIES", "TMPDIR_FOR_CLANG"]
+
+/-- The first compiler-affecting variable set in Lake's environment (`compilerEnvVars`, `CCC_*`),
+with its value. The environment is listed by `env -0`, since Lean has no call that lists it. -/
+def compilerEnvSet? : IO (Option (String × String)) := do
+  for v in compilerEnvVars do
+    if let some x ← IO.getEnv v then return some (v, x)
+  let out ← IO.Process.output { cmd := "env", args := #["-0"] }
+  unless out.exitCode == 0 do throw <| IO.userError "verified_extern: `env -0` failed"
+  for kv in out.stdout.splitOn "\x00" do
+    if kv.startsWith "CCC_" then
+      let k := (kv.splitOn "=").head!
+      return some (k, (kv.drop (k.length + 1)).toString)
+  return none
 
 /-- Run a command in the cleared environment (`toolEnv`) and return its standard output, failing
 the job otherwise. -/
@@ -206,6 +235,13 @@ def objectProblem? (mod : Lean.Name) (o : FilePath) (syms : Array String) :
     | .ok r => pure r
     | .error e => return some s!"the object of `{mod}` is malformed: {e}"
   let unit := s!"the C unit of `{mod}`"
+  -- No entry the loader runs by itself (PLAN.md, *Every entry into the C units is admitted*).
+  for sec in secs do
+    let startup := [".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors"].any
+      fun p => sec.name == p || sec.name.startsWith (p ++ ".")
+    if startup || sec.name == ".init" || sec.name == ".fini" || [14, 15, 16].contains sec.type then
+      return some s!"{unit} has the section `{sec.name}`, whose entries run at startup or \
+        shutdown; a unit may not have them"
   for e in entries do
     let undef := e.shndx == 0
     if (e.bind != 0 || undef) && e.name != "" && !isCIdent e.name then
@@ -243,13 +279,20 @@ def objectProblem? (mod : Lean.Name) (o : FilePath) (syms : Array String) :
 
 /-! ### The source scan
 
-On the unit preprocessed with the same flags (`clang -E`), so that macros and token pasting cannot
-hide a construct, over every line that comes from the unit or a header outside the Lean toolchain:
-no `asm` (an assembler label renames a declaration, so a function never checked against EmitC's
-declaration could take the bound name; top-level `asm` can define or rename symbols), no `#pragma`
-(`weak`, `redefine_extname`), and no attribute (`__attribute__((…))` or `[[…]]`) naming `alias`,
-`ifunc`, `weak`, `weakref` or `symver`. With no assembler label, the name of every function is its
-C identifier, which the forced declarations check against EmitC's prototype. -/
+The unit is preprocessed once (`clang -E`), and that snapshot is what the facet scans and compiles
+(`-x cpp-output`), so that macros and token pasting cannot hide a construct, and no header can
+change in between. The scan covers every line that comes from the unit or from a header outside
+the Lean toolchain: no `asm` (an assembler label renames a declaration, so a function never
+checked against EmitC's declaration could take the bound name; top-level `asm` can define or rename
+symbols), no `#pragma` (`weak`, `redefine_extname`), and no attribute (`__attribute__((…))` or
+`[[…]]`) named `alias`, `ifunc`, `weak`, `weakref`, `symver`, `constructor` or `destructor`. With no
+assembler label, the name of every function is its C identifier, which the forced declarations check
+against EmitC's prototype.
+
+Which file a line comes from is read from clang's line markers. A `#line` directive (or its
+`# <n> "file"` form) writes such a marker with any file name, so the unit's own bytes and every
+header outside the toolchain, as clang's dependency list names them physically, may contain none
+(`lineDirective?`); and every marker must name a file of that list. -/
 
 /-- The C tokens of a line: identifiers and single punctuators, skipping literals. -/
 def cTokens (l : String) : Array String := Id.run do
@@ -273,19 +316,61 @@ def cTokens (l : String) : Array String := Id.run do
       i := i + 1
   return out
 
+/-- The forbidden attribute names, in both spellings. -/
 def attrForbidden : List String :=
-  ["alias", "ifunc", "weak", "weakref", "symver"].flatMap fun a => [a, s!"__{a}__"]
+  ["alias", "ifunc", "weak", "weakref", "symver", "constructor", "destructor"].flatMap
+    fun a => [a, s!"__{a}__"]
 
-/-- The first forbidden construct in the preprocessed unit `pp`, skipping the lines of files under
-`skip` (the toolchain, and the facet's own forced declarations). -/
-def sourceProblem? (pp : String) (skip : Array String) : Option String := Id.run do
+/-- The names of the attributes in the tokens `ts` from position `i`, just past `__attribute__` or
+at the first `[` of `[[`: the identifier that begins each comma-separated item of the outer list
+(after `ns::` for a scoped `[[ns::name]]`), not the arguments; and the position past the list. -/
+def attrNames (ts : Array String) (i : Nat) : Array String × Nat := Id.run do
+  -- `__attribute__((…))` opens two levels and `[[…]]` two; items are at depth 2.
+  let mut depth := 0
+  let mut j := i
+  let mut names := #[]
+  let mut itemStart := false
+  while j < ts.size do
+    let u := ts[j]!
+    if u == "(" || u == "[" then
+      depth := depth + 1
+      if depth == 2 then itemStart := true
+    else if u == ")" || u == "]" then
+      if depth == 0 then break
+      depth := depth - 1
+      if depth == 0 then return (names, j + 1)
+    else if depth == 2 && u == "," then itemStart := true
+    else if depth == 2 && itemStart then
+      itemStart := false
+      if ts[j+1]? == some ":" && ts[j+2]? == some ":" then
+        if let some n := ts[j+3]? then names := names.push n
+        j := j + 3
+      else names := names.push u
+    j := j + 1
+  return (names, j)
+
+/-- The file names of the line markers of the preprocessed unit `pp`. -/
+def markerFiles (pp : String) : Array String :=
+  (pp.splitOn "\n").toArray.filterMap fun l =>
+    if l.startsWith "# " then (l.splitOn "\"")[1]? else none
+
+/-- The first forbidden construct in the preprocessed unit `pp`. `files` says, for the file name of
+each marker other than `<built-in>`, `<command line>` and `<stdin>`, whether its lines are skipped
+(`true`: the toolchain's headers, the facet's own forced declarations) or scanned; a marker for a
+file it does not know is a problem. -/
+def sourceProblem? (pp : String) (files : Array (String × Bool)) : Option String := Id.run do
   let mut scan := true
   let mut toks : Array String := #[]
   for l in pp.splitOn "\n" do
     if l.startsWith "# " then
       -- A line marker: `# <line> "<file>" <flags>`.
       let file := ((l.splitOn "\"")[1]?).getD ""
-      scan := !(file.startsWith "<") && !skip.any (file.startsWith ·)
+      let builtin := file == "<built-in>" || file == "<command line>"
+      let skipped ← if builtin then pure true else if file == "<stdin>" then pure false else
+        match files.find? (·.1 == file) with
+        | some (_, b) => pure b
+        | none => return some s!"a line marker for `{file}`, which is not a file clang read"
+      scan := !skipped
       continue
     unless scan do continue
     if l.trimAscii.toString.startsWith "#" then return some s!"the directive `{l.trimAscii}`"
@@ -294,29 +379,94 @@ def sourceProblem? (pp : String) (skip : Array String) : Option String := Id.run
   while i < toks.size do
     let t := toks[i]!
     if t == "asm" || t == "__asm" || t == "__asm__" then return some s!"`{t}`"
-    let attr := (t == "__attribute__" || t == "__attribute") ||
-      (t == "[" && toks[i+1]? == some "[")
-    if attr then
-      -- The balanced brackets that follow.
-      let mut depth := 0
-      let mut j := i + 1
-      while j < toks.size do
-        let u := toks[j]!
-        if u == "(" || u == "[" then depth := depth + 1
-        if u == ")" || u == "]" then
-          depth := depth - 1
-          if depth == 0 then break
-        if attrForbidden.contains u then return some s!"the attribute `{u}`"
-        j := j + 1
+    let gnu := t == "__attribute__" || t == "__attribute"
+    if gnu || (t == "[" && toks[i+1]? == some "[") then
+      let (names, j) := attrNames toks (if gnu then i + 1 else i)
+      if let some n := names.find? attrForbidden.contains then
+        return some s!"the attribute `{n}`"
       i := j
-    i := i + 1
+    else
+      i := i + 1
   return none
 
+/-- A line directive (`#line`, or `# <digits>`) in the C source `src`, after line splicing, with
+`#` spelled `#`, `%:` or `??=` and comments allowed around it: its line, if there is one. -/
+def lineDirective? (src : String) : Option Nat := Id.run do
+  let cs := ((src.replace "\\\r\n" "").replace "\\\n" "").toList.toArray
+  let mut i := 0
+  let mut line := 1
+  let mut atStart := true
+  -- Skip whitespace (not newlines) and comments from `k`.
+  let skipWs (k : Nat) : Nat := Id.run do
+    let mut k := k
+    while k < cs.size do
+      if cs[k]! == ' ' || cs[k]! == '\t' || cs[k]! == '\x0b' || cs[k]! == '\x0c' then k := k + 1
+      else if cs[k]! == '/' && cs[k+1]? == some '*' then
+        k := k + 2
+        while k < cs.size && !(cs[k]! == '*' && cs[k+1]? == some '/') do k := k + 1
+        k := k + 2
+      else break
+    return k
+  while i < cs.size do
+    let c := cs[i]!
+    if c == '\n' then
+      line := line + 1; atStart := true; i := i + 1
+    else if c == ' ' || c == '\t' || c == '\r' || c == '\x0b' || c == '\x0c' then i := i + 1
+    else if c == '/' && cs[i+1]? == some '*' then
+      i := i + 2
+      while i < cs.size && !(cs[i]! == '*' && cs[i+1]? == some '/') do
+        if cs[i]! == '\n' then line := line + 1
+        i := i + 1
+      i := i + 2
+    else if c == '/' && cs[i+1]? == some '/' then
+      while i < cs.size && cs[i]! != '\n' do i := i + 1
+    else
+      let hash := if c == '#' then 1 else if c == '%' && cs[i+1]? == some ':' then 2
+        else if c == '?' && cs[i+1]? == some '?' && cs[i+2]? == some '=' then 3 else 0
+      if atStart && hash > 0 then
+        let k := skipWs (i + hash)
+        let isLine := cs[k]? == some 'l' && cs[k+1]? == some 'i' && cs[k+2]? == some 'n' &&
+          cs[k+3]? == some 'e' && !((cs[k+4]?.map fun d => d.isAlphanum || d == '_').getD false)
+        if isLine || (cs[k]?.map Char.isDigit).getD false then return some line
+      atStart := false
+      if c == '"' || c == '\'' then
+        i := i + 1
+        while i < cs.size && cs[i]! != c && cs[i]! != '\n' do
+          i := i + (if cs[i]! == '\\' then 2 else 1)
+      i := i + 1
+  return none
+
+/-- The files of a make-style dependency file (`-MD -MF`, with the target `-MT x`). -/
+def depFiles (d : String) : Array String := Id.run do
+  let d := (d.replace "\\\n" " ").replace "\\\r\n" " "
+  let body := match d.splitOn "x:" with
+    | _ :: rest => "x:".intercalate rest
+    | [] => ""
+  let mut out := #[]
+  let mut cur := ""
+  let cs := body.toList.toArray
+  let mut i := 0
+  while i < cs.size do
+    let c := cs[i]!
+    if c == '\\' && (cs[i+1]? == some ' ' || cs[i+1]? == some '#') then
+      cur := cur.push cs[i+1]!; i := i + 2
+    else if c == '$' && cs[i+1]? == some '$' then
+      cur := cur.push '$'; i := i + 2
+    else if c.isWhitespace then
+      unless cur.isEmpty do out := out.push cur
+      cur := ""; i := i + 1
+    else
+      cur := cur.push c; i := i + 1
+  unless cur.isEmpty do out := out.push cur
+  return out
+
 module_facet verified_extern.o (mod : Module) : FilePath := do
-  -- 1. The compiler: the toolchain's own clang, which Lake uses when `LEAN_CC` is unset.
-  if let some cc ← IO.getEnv "LEAN_CC" then
-    error s!"verified_extern: `LEAN_CC` is set (`{cc}`); the `clang` level compiles with the Lean \
-      toolchain's own clang only, so unset `LEAN_CC`"
+  -- 1. The compiler: the toolchain's own clang, which Lake uses when `LEAN_CC` is unset, and no
+  -- variable that changes what it (or Lake's compile of the Lean-generated callers) does.
+  if let some (v, x) ← compilerEnvSet? then
+    error s!"verified_extern: `{v}` is set (`{x}`); it changes which C compiler runs or what it \
+      does, and the `clang` level compiles with the Lean toolchain's own clang in a fixed \
+      configuration only, so unset `{v}`"
   let lean ← getLeanInstall
   let pinnedCc := lean.sysroot / "bin" / "clang"
   if lean.customCc || lean.cc != pinnedCc then
@@ -355,7 +505,7 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     unless version.startsWith "clang version " do
       error s!"verified_extern: `{lean.cc} --version` gives `{version}`, not clang's"
     if ← dir.pathExists then IO.FS.removeDirAll dir
-    IO.FS.createDirAll (dir / "src")
+    IO.FS.createDirAll dir
     let setupFile := dir / "setup.json"
     let setup : Lean.ModuleSetup :=
       { name := mod.name, importArts := arts.foldl (fun m (n, a) => m.insert n a) {} }
@@ -379,7 +529,7 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
       | .ok s => pure s
       | .error _ => error s!"verified_extern: {unitsFile}: a record has no `{k}`"
     let oFile := dir / "verified_extern.o"
-    let cFile := dir / "src" / "unit.c"
+    let cFile := dir / "unit.c"
     let mut syms := #[]
     let mut decls := "#include <lean/lean.h>\n"
     -- The unit: its constant (core's encoding), its name, its file (`none` if inline) and its
@@ -403,14 +553,16 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
         unless c == this.1 do
           error s!"verified_extern: `{mod.name}` binds symbols of the units `{n}` and \
             `{this.2.1}`; milestone 1 allows one C unit per module"
-    let mut quoteDirs := #[]
-    match unit? with
-    | none => IO.FS.writeFile cFile "/* no verified C unit */\n"
+    -- The directory the unit's quoted includes resolve against: the original file's, or the
+    -- module's for an inline unit. Clang reads the unit from its standard input, run from that
+    -- directory, so it looks there first exactly as it would next to the original, and no staged
+    -- copy can shadow a sibling (PLAN.md, *Freeze, manifest and build*).
+    let (lookupDir, source) ← match unit? with
+    | none => pure (dir, "/* no verified C unit */\n")
     | some (_, _, none, source) =>
       -- An inline unit (`inline_c`, recorded by the constructor's flag, not by its file name) has
-      -- no file to compare; its quoted includes resolve relative to the module's directory.
-      IO.FS.writeFile cFile source
-      quoteDirs := #["-iquote", srcDir.toString]
+      -- no file to compare.
+      pure (srcDir, source)
     | some (_, n, some file, source) =>
       -- 4. The recorded bytes are the file's (as asm_extern's `include_asm` guard requires).
       let orig := srcDir / file
@@ -422,33 +574,57 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
         error s!"verified_extern: the C unit `{n}` of `{mod.name}` differs from its file \
           `{orig}` on disk (its bytes are those recorded when the module was elaborated); rebuild \
           the module (`lake build {mod.name}`) so that `include_c` reads the file again"
-      IO.FS.writeFile cFile source
-      if let some d := orig.parent then quoteDirs := quoteDirs ++ #["-iquote", d.toString]
+      pure (orig.parent.getD srcDir, source)
+    IO.FS.writeFile cFile source
     let declsFile := dir / "decls.h"
     IO.FS.writeFile declsFile decls
-    -- 5. The toolchain's `lean.h` and its own C flags (`lean.ccFlags`: its sysroot, and its
-    -- freestanding headers only, `-nostdinc`), as Lake compiles the Lean-generated callers; then
-    -- the pinned flags. The unit is compiled from `dir`, by a relative path, so that the object's
-    -- file symbol does not depend on the build directory; `unit.c` is alone in `src/`, so a quoted
-    -- include finds the files next to the original (`-iquote`), or next to the module for an
-    -- inline unit, not the facet's own.
-    let ccArgs := #["-c", "-o", "verified_extern.o", "src/unit.c",
-      "-I", lean.includeDir.toString] ++ quoteDirs ++
-      lean.ccFlags ++ #["-include", declsFile.toString,
-      "-Wall", "-Wmissing-prototypes", "-Werror"] ++ pinnedFlags
-    -- In the cleared environment (`toolEnv`).
-    discard <| runOut lean.cc.toString ccArgs (cwd := some dir)
+    -- 5. Preprocess once, then compile that snapshot. The toolchain's `lean.h` and its own C
+    -- flags (`lean.ccFlags`: its sysroot, and its freestanding headers only, `-nostdinc`), as Lake
+    -- compiles the Lean-generated callers; then the pinned flags; EmitC's declarations first.
+    let iFile := dir / "unit.i"
+    let depsFile := dir / "unit.d"
+    let flags := #["-I", lean.includeDir.toString] ++ lean.ccFlags ++ pinnedFlags
+    let ppArgs := #["-E", "-x", "c", "-", "-o", iFile.toString, "-MD", "-MF", depsFile.toString,
+      "-MT", "x", "-include", declsFile.toString] ++ flags
+    -- `/bin/sh` only redirects the staged bytes to clang's standard input, in the cleared
+    -- environment.
+    discard <| runOut "/bin/sh" (#["-c", "f=$1; shift; exec \"$@\" < \"$f\"", "sh",
+      cFile.toString, lean.cc.toString] ++ ppArgs) (cwd := some lookupDir)
+    discard <| runOut lean.cc.toString (#["-c", "-x", "cpp-output", iFile.toString, "-o",
+      oFile.toString, "-Wall", "-Wmissing-prototypes", "-Werror"] ++ flags) (cwd := some dir)
     -- 6. The symbols.
     if let some p ← objectProblem? mod.name oFile syms then error s!"verified_extern: {p}"
-    -- 7. The source scan, on the unit preprocessed with the same flags.
-    let ppArgs := ccArgs.map fun a => if a == "-c" then "-E" else if a == "verified_extern.o" then
-      "unit.i" else a
-    discard <| runOut lean.cc.toString ppArgs (cwd := some dir)
-    let skip := #[lean.sysroot.toString ++ "/", declsFile.toString]
+    -- 7. The source scan, on the same snapshot. The files clang read, physically; those under
+    -- the toolchain are skipped, every other one may contain no line directive.
     if let some (_, n, _, _) := unit? then
-      if let some why := sourceProblem? (← IO.FS.readFile (dir / "unit.i")) skip then
+      let bad (why : String) : JobM Unit :=
         error s!"verified_extern: the C unit `{n}` of `{mod.name}` uses {why}; a unit may not use \
-          assembler labels, `asm`, pragmas, or attributes that alias, weaken or rename symbols"
+          line directives, assembler labels, `asm`, pragmas, or attributes that alias, weaken or \
+          rename symbols or run code at startup"
+      if let some l := lineDirective? source then bad s!"a line directive (line {l})"
+      let sysroot := (← IO.FS.realPath lean.sysroot).toString ++ "/"
+      let declsReal ← IO.FS.realPath declsFile
+      -- Each file clang read, by its real path: skipped (the toolchain's, the facet's own), or
+      -- scanned, with no line directive.
+      let mut read : Array (FilePath × Bool) := #[]
+      for d in (depFiles (← IO.FS.readFile depsFile)).filter (· != "-") do
+        let real ← IO.FS.realPath (lookupDir / d)
+        let skipped := real == declsReal || real.toString.startsWith sysroot
+        unless skipped do
+          if let some l := lineDirective? (← IO.FS.readFile real) then
+            bad s!"a line directive (`{d}`, line {l})"
+        read := read.push (real, skipped)
+      -- Each marker's file, by its real path, must be one of them.
+      let pp ← IO.FS.readFile iFile
+      let mut files := #[]
+      for m in markerFiles pp do
+        if m.startsWith "<" || files.any (·.1 == m) then continue
+        let real? : Option FilePath ←
+          try some <$> IO.FS.realPath (lookupDir / m) catch _ => pure none
+        if let some real := real? then
+          if let some (_, b) := read.find? (fun (p : FilePath × Bool) => p.1 == real) then
+            files := files.push (m, b)
+      if let some why := sourceProblem? pp files then bad why
     let bytes ← IO.FS.readBinFile oFile
     setTrace (.ofHash ((Hash.ofByteArray bytes).mix (Hash.ofString version))
       s!"verified_extern object of {mod.name}, by {version}")
@@ -509,7 +685,22 @@ lean_lib CRejectFacet where
   srcDir := "tests"
   roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined, `Reject.SecondName,
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Stale, `Reject.Missing,
-    `Reject.SetAlias, `Reject.AsmLabel]
+    `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker, `Reject.Constructor]
   needs := #[reject_sources]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
+/-! ## Must-build fixtures (scripts/c-backend.sh)
+
+Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attribute argument named
+`alias` (`Accept.AttrArgs`), and an inline unit that includes a sibling named `unit.c`
+(`Accept.SiblingUnit`). -/
+
+target accept_sources pkg : Array FilePath := cSources pkg "tests/Accept"
+
+lean_lib CAcceptFacet where
+  srcDir := "tests"
+  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit]
+  needs := #[accept_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
