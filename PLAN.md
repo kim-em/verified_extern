@@ -617,7 +617,12 @@ The selector:
   - for assembly routines: `asm_extern`'s routine checks;
   - for both: each caller object is a deterministic recompilation of its
     module's C file, and every reference to a verified symbol comes from
-    a checked caller.
+    a checked caller; and, for an ordinary Lean caller admitted to a
+    safety-only entry, the caller-safety evidence of
+    kim-em/lean-ffi-proofs#9 names the exact caller object the link
+    selects (its digest, and the Lean declaration and module revision it
+    was emitted from), so a stale C file and its matching object cannot
+    pass with evidence about a different caller.
 
   It writes the checked image and `image.json`, which records the image's
   digest and the inventory of certificates and module artifacts the check
@@ -813,7 +818,12 @@ them this repository establishes and which remain assumptions.
     foreign sections, reached only through declared external symbols,
     their calls into the `lvcc` units admitted by the top-level
     contract only as the image's own top-level entries, never from a
-    clang unit by name or by address, until the bridge above exists). The same partition is used for `AreaAdmissible`, for
+    clang unit by name or by address, until the bridge above exists).
+    Since the audit sees linker references, not addresses passed at run
+    time, a mixed image is refused if an `lvcc` entry's address can
+    reach a clang unit without a linker reference (as an argument, a
+    stored function pointer or a registered callback) unless the gate
+    establishes that every indirect target stays in its own partition. The same partition is used for `AreaAdmissible`, for
     startup and for `link` and `transport`;
   - `StartupOK` for the exact linked C unit list's static initialisers.
     The image check requires this proof for the unit list it links, and
