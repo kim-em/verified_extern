@@ -295,9 +295,12 @@ directories show, as `#asm_extern_info` does.
   alternate profile. If that root also supplies `<stddef.h>`, the
   compiler's exception for the bundled `max_align_t` spelling (today's
   matches GCC's only) belongs with the written-alignment check, which
-  runs on recorded source facts and so serves source parity, not the
-  `lvcc` gate (kim-em/lean-verified-c-compiler#293 section 5;
-  kim-em/lean-ffi-proofs#9 says the same); the AST's effective layout
+  runs on recorded source facts: it serves source parity and is not a
+  gate of the initial AST-only `lvcc` exit, but after the repin that
+  records those facts, when the frozen path runs the check
+  (kim-em/lean-verified-c-compiler#293 section 5), a fixture using the
+  bundled spelling needs the exception or a compatible header provider
+  on the `lvcc` path too (kim-em/lean-ffi-proofs#9 says the same); the AST's effective layout
   still has to pass intake. The pinned profile includes
   `-DNDEBUG` at elaboration, since a flag given only when generating the
   object cannot change a frozen AST. For the same reason a unit whose
@@ -1465,7 +1468,14 @@ level for all of them.
    intake keeps a definition whose origin it cannot establish, which
    `origins` mode prunes) is recertified over the `lvcc` unit, since
    #293's checker rejects a different post-intake list even when the
-   bytes match. The frozen-path checks that
+   bytes match. `FrozenUnits.intake` (kim-em/lean-ffi-proofs#9) fixes
+   the units to one intake of the frozen inputs, with no mode
+   parameter, so a new proof alone cannot recertify the same artifact:
+   recertification needs a changed frozen artifact, the fixture
+   re-frozen with the origin-bearing occurrence list, whose
+   `FrozenUnits` intake equation gives the `lvcc` unit, and a new
+   proof over it; that re-freeze is an explicit prerequisite of each
+   recertified fixture. The frozen-path checks that
    consume recorded source facts (a written GNU case range and the
    like) protect the source-to-AST correspondence, outside the theorem,
    so #293 does not gate the `lvcc` guarantee on them: replay runs the
@@ -1517,8 +1527,10 @@ level for all of them.
    lowering, which the `clang` exit does not need (it uses the
    source-only admission, `lean-ffi-proofs` milestone 3); and, for
    milestone 3's object-result fixtures, the compiler's verified
-   bit-field lowering (`lean_set_st_header`'s stores; the source exits
-   need only their admission, lean-ffi-proofs#9). Exit: the milestone 1–7 examples at the
+   bit-field lowering (`lean_set_st_header`'s stores) and verified
+   lowering of tagged pointer–integer casts (`lean_box` in the
+   small-`Nat` `Option Nat` fixture); the source exits need only their
+   admission, lean-ffi-proofs#9. Exit: the milestone 1–7 examples at the
    `lvcc` level, image-checked and replayed, including a mixed image with
    one `clang` and one `lvcc` unit, and a mixed-level shared library
    that runs both checks before Lake loads it, on a fresh link and on a
