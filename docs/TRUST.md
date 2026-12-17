@@ -30,8 +30,10 @@ These could wrongly accept.
   - recording the manifest.
 - **The backend registry** (`core/VerifiedExtern/Backend.lean`). A backend is trusted code: the
   attribute believes its `Response` (the symbol, the stated ownership list, the manifest fields).
-  Any module can register a backend for a head constant that has none. The defence is in the
-  reader and the image check. The manifest records `Backend.id`, and a reader accepts a manifest
+  Any module can register a backend for a head constant that has none; the registration is
+  recorded in that module's artifact (`verified_extern_backend`), and both the attribute and the
+  reader use a backend only where the imported artifact records it. The defence against a wrong
+  backend is in the reader and the image check. The manifest records `Backend.id`, and a reader accepts a manifest
   only if it has that backend's validator, which re-derives the binding from the spec's statement.
   Only the known backends' facets produce objects for verified symbols.
 - **IR-signature classification** (`core/VerifiedExtern/Signature.lean`):
@@ -48,9 +50,12 @@ These could wrongly accept.
   - the final IR signature and C prototype;
   - symbol clashes with any `standard` or `inline` extern or `export`.
 
-  It runs no initializer of the modules it reads. A `@[local csimp]` lemma leaves no entry, so the
-  reader cannot see it. It is a proved equation, and the image check's recompilation of callers
-  covers the code it produces.
+  It runs no initializer of the modules it reads. A `@[local csimp]` lemma leaves no entry, but
+  `@[csimp]` accepts only theorems stated syntactically as `@f = @g`, so the reader refuses every
+  theorem of that form for a verified declaration or its prototype (other than the pair itself,
+  such as the equation lemma). `@[macro_inline]` is global and same-module only, so it is
+  recorded. The toolchain's modules, exempt from the symbol audit, are recognised by their
+  `.olean` under the sysroot, not by name.
 - **Extern-name hygiene** (`core/VerifiedExtern/Hygiene.lean`): the verified prefixes (`vx_`,
   `asm_extern_`), each owned by one backend, which no ordinary extern, export or inline pattern
   outside the toolchain may use, and the lists of C keywords and of the names that Lean and its
