@@ -14,7 +14,9 @@ trusts clang and the frontend's printer, and where the image check is the link a
 caller checks and the source-level certificate gates) or by `lean-cc` (the `lvcc` level, whose image check carries the proof to the
 linked bytes), and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
 At both levels, a sequential entry in a concurrent image that has only safety evidence is
-marked safety-only and has no functional guarantee in that image.
+marked safety-only and has no functional guarantee in that image; ordinary Lean calls to it are
+refused unless they carry caller-safety evidence (the safety-only rule of
+[lean-ffi-proofs#9](https://github.com/kim-em/lean-ffi-proofs/pull/9), which owns it).
 
 The guarantee of a shipped image holds under the trust conditions of PLAN.md, *The trust story*
 (for example, that the running process resolves a clang-introduced `memset` call to the audited

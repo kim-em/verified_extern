@@ -1038,7 +1038,7 @@ design):
   |---|---|
   | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); obtaining occurrence roles from real preprocessing, and origin-aware pruning, wait on `lean-c-frontend` 16 (kim-em/lean-verified-c-compiler#236 owns this row) |
   | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; and, for the frozen-AST exit's parity test, the compiler driver's pinned-environment mode (kim-em/lean-verified-c-compiler#236's deliverable, built on #215's built-in preprocessing path; #236 owns both), a transitive milestone 8 blocker, not a dependency of the `clang` exit |
+  | `lean-verified-c-compiler` 14, the exits that consume the frozen-AST or pinned-elaboration API (as kim-em/lean-verified-c-compiler#236's Coordination row, which owns it, scopes them; not the inih or ordinary Lake PIE exits) | `lean-c-frontend` 16; and, for the frozen-AST exit's parity test, the compiler driver's pinned-environment mode (kim-em/lean-verified-c-compiler#236's deliverable, built on #215's built-in preprocessing path; #236 owns both), a transitive milestone 8 blocker, not a dependency of the `clang` exit |
 
 ## Milestones
 
@@ -1258,7 +1258,14 @@ level for all of them.
    that applies this repository's clang-level audit (link audit, caller
    checks and source gates) on each fresh link and restore; that mode is
    a `[from verified_extern]` request on #236 and a blocker of this
-   milestone at the `clang` level. On a cache restore the inputs
+   milestone at the `clang` level. In that mode, a reference the
+   library's own link leaves unresolved (on Linux a module library's
+   providers can be earlier libraries in the importer's load order) is
+   not a failure of the relink-resolution check: the wrapper records it
+   as a provider obligation, naming the reference and the contract the
+   proof assumed, and the importer gate below discharges it against the
+   actual ordered load scope before loading, refusing the load if no
+   provider there meets that contract. On a cache restore the inputs
    passing the audit does not show that the restored library was linked
    from them, so the restore gate relinks from the verified inputs and
    compares the result with the restored library before Lake loads it.
