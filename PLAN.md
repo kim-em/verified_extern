@@ -17,10 +17,12 @@ copy to ship; an ordinary `lake build` executable is only object-built
 
 ```lean
 def fnv1a.prototype (b : @& ByteArray) (h : UInt64) : UInt64 := b.data.foldl fnvStep h
-def fnv1a.src := include_c "fnv1a.c"        -- the frozen AST and its systemFiles
+def fnv1a.src := include_c "fnv1a.c"        -- the frozen AST, systemFiles, record, locator
 def fnv1a.units : FrozenUnits := .ofFrozen [fnv1a.src]   -- intake, checked by the kernel
+def fnv1a.sig : LeanSig := [.borrowed .boxed, .scalar .u64] ⟶ .scalar .u64
 theorem fnv1a.spec :
-    LeanCImplementsAll fnv1a.units cfg Inv "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) [] [] := by
+    LeanCImplementsAll fnv1a.units cfg Inv "vx_fnv1a"
+      (LeanFnSpec.of fnv1a.sig fnv1a.prototype) [] [] := by
   c_exec using loop "for" (...)
 @[verified_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype
 ```
@@ -110,7 +112,10 @@ checked before linking, when the image area does not exist yet, so it
 holds for every admissible area, and the binder instantiates it with the
 area it constructs from the linked image (*The trust story*); `link` and
 `transport` keep the quantifier. The attribute accepts only that form. For the C backend, its `LeanFnSpec`
-must be `LeanFnSpec.of f.prototype` (lean-ffi-proofs, *The statement*),
+must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*),
+whose ABI classification `sig : LeanSig` (boxed, unboxed and erased
+arguments after erasure) the attribute and the reader both compare with
+the final IR signature,
 or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every
@@ -133,8 +138,10 @@ promise or `external` object, which the heap model cannot decode even
 if the application never reads it) and the callback's behaviour (*The
 trust story*), the attribute and reader check coverage relative to
 exactly those premises, and the binding is marked conditional. The spec must also permit no process end other than those
-`LeanFnSpec.of` permits (the out-of-memory panic after a failed
-allocation, a predicate on the call's trace). The attribute and the
+`LeanFnSpec.of` permits (an out-of-memory end after a failed
+allocation, a predicate on the call's trace: Lean's out-of-memory panic,
+or GMP's direct `abort` inside a big-number call, each witnessed by the
+runtime contract's distinct terminal response). The attribute and the
 reader both check all of this. The assembly backend keeps `asm_extern`'s own check, which
 ties `Implements` to the prototype.
 
@@ -199,8 +206,10 @@ directories show, as `#asm_extern_info` does.
 
 - **The freeze.** The frozen artifact and the theorem's units are kept
   apart: the theorem names a `FrozenUnits` (lean-ffi-proofs, *The
-  statement*) whose frozen inputs are constants defined by `include_c`
-  literals (the AST and its `systemFiles` set), and whose units are
+  statement*) that holds references to the `include_c` constants
+  themselves (the AST, its `systemFiles` set, the observed record and the
+  sidecar locator), not just (AST, `systemFiles`) pairs, so the reader
+  recovers the exact metadata-bearing literal, and whose units are
   their checked intake result. The attribute checks that each frozen
   input is a closed literal (the kernel confirms the value), that the
   theorem's units are the `FrozenUnits`' checked intake result, and
@@ -502,7 +511,13 @@ them this repository establishes and which remain assumptions.
     announced and exposed, and tagged immediates (an `Array UInt8`'s
     elements) need none; compiler #24 (pointer-containing foreign
     storage) blocks only signatures with valid inputs that those rules
-    cannot cover;
+    cannot cover, at entry or in a reachable runtime response (a
+    `lean_copy_expand_array_nonlinear` result whose children's pointees
+    were never exposed);
+  - private state at a live call boundary is not trusted: the
+    compiler's call-local theorem relates it through its continuation
+    invariant, established at every covered entry from the matching
+    startup and the preceding execution;
   - the actual startup matches the source startup that `StartupOK` is
     about;
   - Lean's callers satisfy the top-level contract: valid objects and
@@ -525,7 +540,11 @@ them this repository establishes and which remain assumptions.
     `Inv`, can race with itself even with no Lean object argument, and
     the compiler's data-race-free theorem does not apply. Only a binding
     whose concurrent certificate covers its private state as well as
-    the Lean heap gets, from milestone 7, the narrower premise of
+    the Lean heap (a concurrent theorem form from `lean-ffi-proofs`
+    milestone 5, registered as its own head next to
+    `LeanCImplementsAll`, which wraps the sequential theorem; the reader
+    and image check tie it to the same binding, the same `FrozenUnits`,
+    symbol and spec, before granting the concurrent guarantee) gets, from milestone 7, the narrower premise of
     `lean-ffi-proofs` milestone 5 instead: on the objects
     reachable from the call's references, other threads change only RC
     fields, by the modelled primitives, preserve the global count
@@ -546,7 +565,11 @@ them this repository establishes and which remain assumptions.
   - closures passed to an extern compute the Lean functions they
     represent (`lean_apply_*` only dispatches to the stored code, and a
     closure calling an ordinary `@[extern]` could return a wrong value
-    while meeting every other premise), and stay within the modelled
+    while meeting every other premise), meet the runtime effect contract
+    a call would (RC balance, frame, allocation lifetime and permitted
+    ends: a closure returning the right value can still leak a counted
+    reference to a capture through an ordinary `@[extern]`), have an
+    entry heap that decodes, and stay within the modelled
     operations when applied: they do not re-enter a verified symbol,
     reach no promise or `external` object, which the heap model
     excludes, force no unforced thunk and wait on no task:
@@ -699,7 +722,11 @@ design):
    also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
    the same final heap and allocation view as an in-place call), a
-   separate `[from lean-ffi-proofs]` request to compiler milestone 14;
+   separate `[from lean-ffi-proofs]` request to compiler milestone 14,
+   and an allocation-complete trace: every runtime contract the call can
+   reach reports its transient allocations (`lean_nat_big_sub` can
+   allocate and free inside), or the call reaches only contracts that
+   cannot allocate;
    until it lands, the binding claims correctness and the benchmark
    shows the in-place path, but the image guarantee does not claim no
    allocation. Exit: `xorInto` bound, difftested with the RC check,
