@@ -158,8 +158,10 @@ supported ABI argument tuple a Lean caller can pass, with its reachable
 runtime heap, satisfies the bound theorem's entry predicates, `DecodesC`
 included (block extent and pointer provenance), and the scalar
 admission condition the producers state: every parameter has a legal
-placement after the `callIn`'s operations (compiler #236), discharged
-by that coverage proof for live calls or stated as a premise. A logical domain is not
+placement after the `callIn`'s operations (compiler #236), which an
+unconditional binding's coverage proof discharges for live calls; a
+binding that leaves it unproved is conditional, and that premise is
+recorded and reported. A logical domain is not
 enough: Lean has one logical NaN, but the entry predicate must accept
 every NaN encoding a caller can pass. So no value a caller can pass is
 outside the domain (a small-only `Nat` is), and the
@@ -320,8 +322,10 @@ directories show, as `#asm_extern_info` does.
   takes an AST, never source, and returns the printer's refusals as
   errors; a `[from verified_extern]` request on #200), after checking
   the `WellTyped` evidence, or checked elaboration provenance, that
-  `lean-ffi-proofs`' `FrozenUnits` carries (the library printer does not
-  type-check, and successful intake does not show the AST is valid C),
+  `lean-ffi-proofs`' `FrozenUnits` carries, and rechecking `WellTyped`
+  on the post-intake AST it actually prints, as compiler #236's entry
+  points do (the library printer does not type-check, and successful
+  intake does not show the AST is valid C),
   with a facet
   fixture that exercises a refusal, at the pinned frontend and with the pinned
   clang flags, so clang's input is a function of the proved AST; the
@@ -422,13 +426,15 @@ source intake accepts (`lean-ffi-proofs`).
   such a profile, `-fno-builtin` for contract-governed functions included.
   It takes the first choice for compiler-introduced helper calls: they
   are excluded from the trace it exports, and trusting clang includes
-  trusting that the pinned libc's helpers perform exactly the stores the
-  model has; milestone 4's allocation-complete trace claims are about
+  trusting that the libc the program runs with (on the ordinary
+  shipping path the host's `libc.so.6`, an ABI-compatible copy, not
+  the toolchain's) implements the helpers with exactly the stores the
+  model has, a premise stated to users; milestone 4's allocation-complete trace claims are about
   the source proof's contract-governed calls, not the clang image's.
   That trust needs the generated helper references to reach those
   helpers, so the link audit checks that each compiler-introduced helper
-  reference (`memset`, `memcpy`, `memmove`) resolves to the pinned libc's
-  definition, not to another definition in the link. At run time a
+  reference (`memset`, `memcpy`, `memmove`) resolves to the C library,
+  not to another definition in the link. At run time a
   dynamic executable can still load another provider (eager binding
   changes when resolution happens, not which provider wins), so that
   the audited resolution holds when the program runs is a premise
