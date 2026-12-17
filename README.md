@@ -9,8 +9,10 @@ resolution, so neither is evidence that the image is what was proved; a separate
 command relinks, checks the linked image and writes the copy to ship. There are two backends: C proved with
 [lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs)' `LeanCImplementsAll` (the
 area-quantified form of its `LeanCImplements`), or from milestone 7 its concurrent counterpart (a `LeanCImplementsAll`
-binding stays sequential-only), and compiled by
-`lean-cc`, and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
+binding stays sequential-only), and compiled by clang by default (the `clang` level, which
+trusts clang and the frontend's printer, and where the image check is the link audit and the
+caller checks) or by `lean-cc` (the `lvcc` level, whose image check carries the proof to the
+linked bytes), and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
 
 Bindings with closure arguments are conditional: their guarantee holds under stated premises
 on the closure (see PLAN.md, *The trust story*).

@@ -297,11 +297,23 @@ directories show, as `#asm_extern_info` does.
   visibility, the frozen `systemFiles` set and the post-intake digest,
   as the image check does), so a wired native build refuses an object
   compiled from the right AST under the wrong settings. At
-  the `clang` level it compiles the unit's source files, whose bytes and
-  included headers the unit's header record pins (revalidated against the
-  disk first, as for a cache hit), with the pinned elaboration's
-  preprocessor settings and the pinned clang flags, and records the
-  object's digest with the AST hash and header record.
+  the `clang` level it does not re-preprocess the original files, since
+  clang's preprocessor need not give the same program (a raw clang
+  invocation gives `__FILE__` a different string from the frontend's
+  logical path, so `sizeof(__FILE__)` could differ from the value
+  proved). It compiles the frontend's `--emit=c` printing of the
+  post-intake frozen AST, at the pinned frontend and with the pinned
+  clang flags, so clang's input is a function of the proved AST; the
+  printer's round trip (`lean-c-frontend`'s Testing 2 and 6, run with
+  clang as well as GCC for this profile) is the evidence, and the
+  printer joins the trusted base of the `clang` level. A unit that
+  `--emit=c` refuses (its two refusals) is not compilable at this level.
+  The clang facet records the AST hash, the frozen occurrence-keyed
+  `systemFiles` set, the post-intake digest, the effective source-model
+  settings (from the manifest), the frontend and clang versions and
+  flags, and the object's digest, so the audit's input comparisons below
+  apply at both levels; only the comparison with `lean-cc`'s returned
+  unit record is `lvcc`'s.
   The objects join the library's native facets. Lake's `nativeFacets`
   gives one file per registered facet, so milestone 1 allows one frozen
   C unit per module, and the facet's file is that unit's object. More
@@ -366,9 +378,15 @@ how far the guarantee reaches.
   program the proof shows free of undefined behaviour; the C semantics
   agreeing with clang's x86-64 target in sizes, alignment and
   implementation-defined behaviour; clang reading the same program the
-  frontend elaborated). It needs `C.CImplements`, `CallInTotal` and
-  `c_exec` from `lean-verified-c-compiler` milestone 14's first exit,
-  not `toImage`, the image
+  frontend elaborated). `LeanCImplementsAll` is invariant-relative, so
+  at this level too the audit requires source-level evidence that the
+  invariant is real: `StartupEstablishes` for the image's C units (the
+  units' startup establishes `Inv`) and every admitted entry's
+  preservation of the one common `Inv`, replayed with the proofs; a
+  theorem with `Inv := fun _ => False` binds nothing. These are C-level
+  statements and need no `toImage`. It needs `C.CImplements`,
+  `CallInTotal` and `c_exec` from `lean-verified-c-compiler` milestone
+  14's first exit, in its invariant-relative form, not `toImage`, the image
   check, PIE/PIC or the startup proof.
 - **`lvcc`**. The facet compiles the frozen AST with `lean-cc`, and the
   image check carries the proof to the linked bytes through
@@ -586,6 +604,14 @@ them this repository establishes and which remain assumptions.
     certificate names `Inv`, the image check requires each bound
     theorem to use it, and the replay inventory includes the
     preservation and startup proofs;
+  - in a mixed image, the theorem's unit list is the `lvcc` units only:
+    `LinkedFrom` cannot be established for a clang object from its
+    digest, so the clang units are foreign code to that theorem, with
+    the checked boundary conditions of any foreign component (placed in
+    foreign sections, reached only through declared external symbols,
+    their calls into the `lvcc` units admitted by the top-level
+    contract). The same partition is used for `AreaAdmissible`, for
+    startup and for `link` and `transport`;
   - `StartupOK` for the exact linked C unit list's static initialisers.
     The image check requires this proof for the unit list it links, and
     the replay inventory includes it. It proves the initialisers safe,
@@ -663,7 +689,12 @@ them this repository establishes and which remain assumptions.
     reachable from the call's references, other threads change only RC
     fields, by the modelled primitives, preserve the global count
     invariant and free none of them, and the extern touches RC fields
-    only through those primitives. The concurrent compiler corollary
+    only through those primitives; and every object the call reads is
+    safely published to it: a happens-before edge orders the object's
+    initialisation and each ownership handoff before the call, as
+    `lean-ffi-proofs` milestone 5 requires (a `ByteArray` handed over
+    through a relaxed store races with its initialisation even if no
+    thread touches it during the call). The concurrent compiler corollary
     does not extend the guarantee to arbitrary concurrent heap changes.
     A certificate for one entry does not give the compiler's
     data-race-free premise for the whole linked program either: two
@@ -719,10 +750,13 @@ them this repository establishes and which remain assumptions.
 
 **Open for the implementing PRs** (implementation decisions, not
 design):
-- the milestone 1 PR: compiler issues #239 and #240 still describe
-  the plain `CImplements` interface and a lift with no statement change
-  beyond AbiMatch; they are brought up to the invariant-aware and
-  trace-aware interfaces this milestone needs;
+- the milestone 1 PR: compiler issue #239 (milestone 14's first exit)
+  still describes the plain `CImplements` interface; it is brought up
+  to the invariant-aware and trace-aware forms milestone 1 needs, and
+  `STATUS.md`'s waiting list is split by exit;
+- the milestone 8 PR: compiler issue #240 (`toImage`) still describes a
+  lift with no statement change beyond AbiMatch; it is brought up to the
+  invariant-aware `toImage` and the image-side trace outcome;
 - the milestone 7 PR: evidence for per-call ownership transfers that
   write no count (edges, held references and transfers in flight, as
   `lean-ffi-proofs` accounts for them), beyond attributed RC effects;
@@ -932,9 +966,12 @@ level for all of them.
 7. **Threads and closures** (phase 5). Signatures with closures, and
    externs on multi-threaded objects; thunk arguments are deferred
    (below). Needs:
-   `lean-ffi-proofs` milestone 5 (the closure and thunk contracts, the
+   `lean-ffi-proofs` milestone 5's source-level exit (the closure and
+   thunk contracts, the concurrent head and its proofs, the
    relaxed-atomic RC change in a Lean release,
-   `lean-verified-c-compiler` milestone 10's concurrency theorem), and,
+   `lean-verified-c-compiler` milestone 10's concurrency theorem; a
+   `[from verified_extern]` request that milestone 5 publish these
+   before its image-level part), and,
    for the closure binding, the compiler bridge for pointer-containing
    foreign storage (compiler #24) with the entry-coverage proof built on
    it: a captured heap-backed `ByteArray` is a pointer stored inside
@@ -953,7 +990,9 @@ level for all of them.
    Most RC operations are inlined from `lean.h` into the frozen C units,
    so instrumenting only the separately built runtime cannot observe
    them. The harness instruments them by one documented transform of
-   the frozen AST, applied after freezing, at the level of effects, not
+   the frozen AST, applied after freezing (the transformed AST is
+   compiled through the same `--emit=c` path as the `clang` facet, or
+   by `lean-cc` at the `lvcc` level), at the level of effects, not
    of helper entries: each RC field write, each decision not to write
    (a sticky count) and each free in the inlined `lean.h` code is
    redirected to an instrumented operation that records the effect

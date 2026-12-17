@@ -50,10 +50,11 @@ lists them; each stays here until its interface is published.
 |---|---|---|
 | `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs, `LeanCImplements.link` and `.transport` | milestone 1 | planning only, no code |
 | `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
-| `lean-verified-c-compiler` milestone 14: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
-| A checked `StartupOK` proof for the exact linked C unit list (PLAN.md, *The trust story*) | milestone 1 | waits on `lean-ffi-proofs` 1 and compiler 14 |
-| `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 1, 6 | in progress (the image check reads PIEs) |
-| `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 1 | not started |
+| `lean-verified-c-compiler` milestone 14's first exit: `C.CImplements`, `CallInTotal`, `c_exec`, in the invariant-aware and trace-aware forms (kim-em/lean-verified-c-compiler#239, #241, #261) | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
+| `lean-verified-c-compiler` milestone 14's later exits: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 | proposed, kim-em/lean-verified-c-compiler#236 |
+| A checked `StartupOK` proof for the exact linked C unit list (PLAN.md, *The trust story*) | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
+| `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
+| `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started |
 | `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 6 | not started |
