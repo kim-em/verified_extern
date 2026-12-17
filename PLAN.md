@@ -209,7 +209,11 @@ directories show, as `#asm_extern_info` does.
   `include_c`'s original module-relative operand, from which the
   frontend's own sidecar resolver finds the manifest and expected
   record. The independent image check uses that resolver on the
-  locator, not a logical source identity. The AST proved is, after intake, the unit
+  locator, not a logical source identity. That the frozen literal
+  persists this per-embedding locator, readable from an imported
+  `.olean`, and that the resolver is a reusable public operation, are
+  frontend dependencies (`lean-c-frontend` milestone 16, a
+  `[from verified_extern]` request on #200). The AST proved is, after intake, the unit
   compiled; nothing is re-elaborated. The expected header record is the checked-in one that
   `include_c` compares with the record of its elaboration against the
   disk (`lean-c-frontend` milestone 16, *The expected record*). The
@@ -364,7 +368,9 @@ on generated inputs. Extended here:
   tracks allocations and frees, and the check computes reachability
   from the surviving roots: every block allocated during the call
   (raw `mi_malloc` blocks included, not only Lean objects) is freed or
-  is an object reachable from the result or a surviving root, the same
+  is an object reachable from the result or a surviving root, or is
+  backing storage owned by such an object (a big `Nat`'s `mpz` digit
+  buffer), the same
   rule as `lean-ffi-proofs`' `AllocView` postcondition (a sticky count
   explains why the runtime does not free an object, but does not
   exempt it from that rule), and every
@@ -484,12 +490,19 @@ them this repository establishes and which remain assumptions.
     that relation; it rests on that compiler following the SysV ABI for
     the checked prototype, a trusted premise that `docs/TRUST.md`
     states. That covers registers and addresses, not the shared memory
-    behind them: an object whose reachable heap stores pointers (a
-    closure's captured values, an `Array` of objects) needs those child
-    pointers to have provenance at entry, which pointer-containing
-    foreign storage cannot give today (compiler #24, separate from
-    read-only storage). Bindings with such arguments wait for a compiler
-    bridge that establishes their entry coverage;
+    behind them. The live shared-memory correspondence is a separate,
+    trusted premise: that the memory at those addresses matches the
+    source entry state AbiMatch relates (each object a live block of
+    its extent, heap-backed objects with the allocator provenance
+    `lean-ffi-proofs` assumes), part of Lean's runtime premise
+    (`LeanEnv.topLevel`), not proved here; representing such blocks in
+    the compiler model does not establish that live callers meet it.
+    Entry coverage, which is proved, must also give provenance to child
+    pointers. Existing rules give it where the pointee is already
+    announced and exposed, and tagged immediates (an `Array UInt8`'s
+    elements) need none; compiler #24 (pointer-containing foreign
+    storage) blocks only signatures with valid inputs that those rules
+    cannot cover;
   - the actual startup matches the source startup that `StartupOK` is
     about;
   - Lean's callers satisfy the top-level contract: valid objects and
@@ -554,6 +567,9 @@ them this repository establishes and which remain assumptions.
 
 **Open for the implementing PRs** (implementation decisions, not
 design):
+- the milestone 7 PR: evidence for per-call ownership transfers that
+  write no count (edges, held references and transfers in flight, as
+  `lean-ffi-proofs` accounts for them), beyond attributed RC effects;
 - the difftest milestone 3 PR: whether the counting runtime tracks live
   ownership at each free, so that a premature free of an aliased fresh
   object is caught, or the difftest keeps its narrower claim.
@@ -803,7 +819,11 @@ design):
    promise or `external` object reachable). Exit: an extern that applies a closure
    argument, bound conditionally, and an extern called from several threads on shared
    objects, each bound, image-checked and difftested, the threaded one
-   with per-call ownership.
+   with attributed RC effects. Per-call ownership is more than RC
+   effects (a reference moved into a result field writes no count, and
+   another thread can install an edge before its increment), so the
+   exit claims attributed RC effects only; evidence for ownership
+   transfers is open for the milestone 7 PR.
 
 ## Definition of done
 
