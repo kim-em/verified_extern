@@ -17,7 +17,7 @@ copy to ship; an ordinary `lake build` executable is only object-built
 
 ```lean
 def fnv1a.prototype (b : @& ByteArray) (h : UInt64) : UInt64 := b.data.foldl fnvStep h
-def fnv1a.src := include_c "fnv1a.c"        -- the frozen AST, systemFiles, record, locator
+def fnv1a.src := include_c "fnv1a.c" using "c/M.json"  -- the frozen AST, systemFiles, record, locator
 def fnv1a.units : FrozenUnits := .ofFrozen [fnv1a.src]   -- intake, checked by the kernel
 def fnv1a.sig : LeanSig := [.borrowed .boxed, .scalar .u64] ⟶ .scalar .u64
 theorem fnv1a.spec :
@@ -92,7 +92,7 @@ it through a request to `lean-verified-asm`, which owns the
 ## The attribute
 
 `@[verified_extern spec] def f := f.prototype`, and the command form
-`verified_extern def f ... implemented_by include_c "f.c" at "sym" proof
+`verified_extern def f ... implemented_by include_c "f.c" using "c/M.json" at "sym" proof
 by ...`, which writes the same declarations.
 
 Checks, shared by both backends (asm_extern's `Attr.lean` checks, with
@@ -260,8 +260,9 @@ directories show, as `#asm_extern_info` does.
   input is a closed literal (the kernel confirms the value), that the
   theorem's units are the `FrozenUnits`' checked intake result, and
   records the AST hash, the `systemFiles` set, the post-intake digest,
-  the header record, and the sidecar locator: the owning module and
-  `include_c`'s original module-relative operand, from which the
+  the header record, and the sidecar locator, as kim-em/lean-c-frontend#200
+  defines it (*The freeze*, which owns it: the owning module and both
+  operands of `include_c "f.c" using "M.json"`), from which the
   frontend's own sidecar resolver finds the manifest and expected
   record. The independent image check uses that resolver on the
   locator, not a logical source identity. That the frozen literal
@@ -607,7 +608,10 @@ The selector:
   kernel on each certificate's closure, including the `VerifiedCCSpec`
   and `lean-ffi-proofs` definitions it mentions, and on the clang
   audit's source-gate proofs (`StartupOK`, `L.WF`, the valid source
-  startup and the composition proofs) and on the coverage proof the
+  startup and the composition proofs), on the `lvcc` image's layout
+  proofs (`AreaAdmissible` and footprint coverage for every allowed
+  loader placement, which the per-entry certificates do not depend on),
+  and on the coverage proof the
   reader uses to show that live Lean calls meet the bound theorem's
   entry conditions (its scalar placement condition included), all
   recorded in `image.json` as replay roots directly or through a merged
