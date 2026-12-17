@@ -36,7 +36,8 @@
 #     the facet checked it; a tampered record whose new digest the facet record is edited to give
 #     (lean-cc's own check refuses it); another unit's record for the object (a record that does not
 #     match its object); a lean-cc other than the one that compiled the unit; a facet record that
-#     names `clang` for an `lvcc` binding (a compiler downgrade); and `-rdynamic` with an `lvcc` unit.
+#     names `clang` for an `lvcc` binding (a compiler downgrade); a facet record whose unit digest
+#     alone is changed; and `-rdynamic` with an `lvcc` unit.
 # The attribute's and the facet's must-fail fixtures (among them a non-standard axiom, an
 # override in a later module and a mismatched symbol) are scripts/c-backend.sh's.
 # Exit status: 0 if every check passes, 1 otherwise.
@@ -246,6 +247,10 @@ elif kind == "mismatch":
     rec["lvcc"]["recordSha256"] = other["lvcc"]["recordSha256"]
 elif kind == "downgrade":
     rec["compiler"] = "clang"
+elif kind == "unitsha":
+    # Only the unit digest the facet recorded: the object and its AST record are untouched.
+    d = rec["lvcc"]["unitSha256"]
+    rec["lvcc"]["unitSha256"] = ("1" if d[0] != "1" else "2") + d[1:]
 elif kind == "rdynamic":
     req["exeOnlyLinkArgs"] = ["-rdynamic"]
 elif kind == "leancc":
@@ -264,6 +269,7 @@ for spec in "changed:the AST record $tmp/mix.vcc.json of \`Examples.Mix\` does n
     "tampered:lean-cc refuses the AST record $tmp/mix.vcc.json for the unit object" \
     "mismatch:lean-cc refuses the AST record" \
     "leancc:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`" \
+    "unitsha:lean-cc's check of the AST record of \`Examples.Mix\` does not print the unit digest its facet recorded" \
     "downgrade:the manifest of \`Examples.Mix.mix\` selects the compiler \`lvcc\`, but the facet compiled the unit of \`Examples.Mix\` with \`clang\`" \
     "rdynamic:the link exports its symbols (\`-rdynamic\`, for \`supportInterpreter\`), but the unit of \`Examples.Mix\` is compiled by lean-cc"; do
   kind=${spec%%:*}; want=${spec#*:}
