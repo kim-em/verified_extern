@@ -21,9 +21,17 @@ require verified_extern_core from "../core"
 lean_lib StandIn where
   globs := #[.submodules `StandIn]
 
+-- The native facets of `VerifiedExternC`'s modules: Lake's C object, returned by a facet that also
+-- diagnoses a library that omits `verified_extern.o` (*The missing-facet diagnosis*, below).
+module_data verified_extern.facetcheck : FilePath
+module_data verified_extern.facetcheck.export : FilePath
+
 @[default_target] lean_lib VerifiedExternC where
   roots := #[`VerifiedExternC]
   globs := #[.andSubmodules `VerifiedExternC]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then `module.verified_extern.facetcheck.export
+      else `module.verified_extern.facetcheck]
 
 lean_lib VerifiedExternCTools where
   globs := #[.submodules `VerifiedExternCTools]
@@ -778,6 +786,141 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
       s!"verified_extern object of {mod.name}, by {version}")
     return oFile
 
+/-! ## The missing-facet diagnosis
+
+A library whose modules have C bindings must list `verified_extern.o` among its native facets.
+Without it, nothing of this package runs for the library, and the bindings' symbols are undefined
+when an executable that imports it is linked (or, worse, defined by something else). A dependency
+cannot add a facet to its consumer, so, as `asm_extern` does, `VerifiedExternC`'s own native facets
+are `verified_extern.facetcheck` and `verified_extern.facetcheck.export`: each returns Lake's C
+object of the module (`Module.oFacet` and `Module.oExportFacet`, the defaults, the same job and
+path), and for `VerifiedExternC.Backend`, which every module with a C binding imports (the backend's
+registration is there), when Lake fetches it to compute the link of a module `R`
+(`Module.linkInfoExport`, `Module.linkInfoNoExport`), it first checks `R` and every module it
+imports: a module that imports `VerifiedExternC.Backend` and whose library's (or executable's)
+native facets omit `verified_extern.o` must hold no manifest of a C binding. Otherwise the link
+fails before the linker runs, with the lines to add to the lakefile. Unlike `asm_extern`'s, the
+diagnosis does not ask whether another module calls the binding: the image check requires the
+unit object of every linked binding, so any such module is refused.
+
+This is a diagnosis only: it can fail a build but accepts nothing, and the image check treats the
+two facets as the C objects they return (and refuses a linked binding without its unit object by
+itself). A library-only build can still succeed with the facet missing (PLAN.md, *Freeze, manifest
+and build*). -/
+
+/-- The name of the facet, as a library's `nativeFacets` lists it. -/
+def unitFacet : Lean.Name := `module.verified_extern.o
+
+/-- The module whose link computation this facet is fetched for: the root `R` and whether Lake
+links it with exported symbols, if the fetch comes directly from `R`'s `linkInfoExport` or
+`linkInfoNoExport` facet (as in `recComputeModuleLinkInfo`). -/
+def linkRoot? : FetchM (Option (Module × Bool)) := do
+  let ws ← getWorkspace
+  -- The innermost key is this facet's own; the next is the facet that fetched it.
+  let some parent := (← getCallStack).drop 1 |>.head? | return none
+  let .facet (.packageModule pkg m) f := parent | return none
+  unless f == Module.linkInfoExportFacet || f == Module.linkInfoNoExportFacet do return none
+  let some p := ws.packages.find? (·.keyName == pkg) | return none
+  let root? := (p.leanExes.findSome? (·.isRoot? m)) <|> p.findModule? m
+  return root?.map (·, f == Module.linkInfoExportFacet)
+
+/-- The C bindings of a module, from the manifests in the `.olean` parts of its build result `a`:
+each declaration with its symbol. -/
+def cBindingsOf (a : ModuleOutputArtifacts) : IO (Array (Lean.Name × String)) := do
+  let parts := match a.oleanServer?, a.oleanPrivate? with
+    | some s, some p => #[a.olean.path, s.path, p.path]
+    | _, _ => #[a.olean.path]
+  let mut out := #[]
+  for (md, _) in ← Lean.readModuleDataParts parts do
+    for c in md.constants do
+      let .str d "_vx_manifest" := c.name | continue
+      let some (.lit (.strVal text)) := c.value? | continue
+      let some j := (Lean.Json.parse text).toOption | continue
+      unless ((j.getObjVal? "backend").toOption.map (·.compress)) == some "[\"VerifiedExternC\",\"c\"]" do
+        continue
+      let sym := ((j.getObjValAs? String "symbol").toOption).getD "?"
+      unless out.any (·.1 == d) do out := out.push (d, sym)
+  return out
+
+/-- The error for the modules `bad` (each with its bindings) of the link of `root`. -/
+def missingFacetMessage (root : Module) (bad : Array (Module × Array (Lean.Name × String))) :
+    String := Id.run do
+  let sameLib (a b : LeanLib) := a.pkg.dir == b.pkg.dir && a.name == b.name
+  let exeOf (m : Module) : Option LeanExe := (m.pkg.findLeanExe? m.lib.name).filter
+    (·.root.name == m.name)
+  let linked := match exeOf root with
+    | some exe => s!"the executable `{exe.name}`"
+    | none => s!"the link of `{root.name}`"
+  let mut libs : Array LeanLib := #[]
+  for (m, _) in bad do
+    unless libs.any (sameLib · m.lib) do libs := libs.push m.lib
+  let mut msgs : Array String := #[]
+  for lib in libs do
+    let mine := bad.filter (sameLib ·.1.lib lib)
+    let mods := ", ".intercalate <| mine.toList.map fun (m, _) => s!"`{m.name}`"
+    let syms := mine.foldl (fun acc (_, ds) => acc ++ ds.map (·.2)) #[]
+    let symText := ", ".intercalate <| (syms.toList.take 3).map (s!"`{·}`")
+    let symText := symText ++ (if syms.size > 3 then ", …" else "")
+    let has := if mine.size == 1 then "has" else "have"
+    let (kind, exe?) := match mine[0]?.bind (exeOf ·.1) with
+      | some e => ("executable", some e)
+      | none => ("library", none)
+    let custom := (lib.nativeFacets true).map (·.name) != #[Module.oExportFacet] ||
+      (lib.nativeFacets false).map (·.name) != #[Module.oFacet]
+    let file := lib.pkg.relConfigFile
+    let msg := s!"verified_extern: {mods} {has} C bindings ({symText}), but the {kind} \
+      `{lib.name}` (package `{lib.pkg.baseName}`) does not compile their units: its \
+      `nativeFacets` do not include the facet `verified_extern.o`, so {linked} would not link \
+      their C code. "
+    let advice := if file.extension == some "toml" then
+        s!"A `lakefile.toml` cannot add the facet: replace {file} by a `lakefile.lean` that \
+          declares the {kind} with these lines:"
+      else
+        s!"Add to {file}" ++ (if custom then ", keeping the facets the {kind} already lists:"
+          else s!", keeping the {kind}'s other fields:")
+    let decl := if exe?.isSome then s!"lean_exe {lib.name}" else s!"lean_lib {lib.name}"
+    msgs := msgs.push <| msg ++ advice ++ s!"\n\nmodule_data verified_extern.o : FilePath\n\n\
+      {decl} where\n  nativeFacets := fun shouldExport =>\n    \
+      #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]\n\n\
+      (The `module_data` line goes once in the lakefile, before the {kind}. The {kind} also needs \
+      a `needs` target for its C files: see the consumer setup in verified_extern's \
+      `c/lakefile.lean`.)"
+  return "\n\n".intercalate msgs.toList
+
+/-- The check of the link of `root` (see above). -/
+def missingFacetJob (root : Module) (shouldExport : Bool) : FetchM (Job Unit) := do
+  let imps ← (← root.transImports.fetch).await
+  let mut jobs := #[]
+  for m in #[root] ++ imps do
+    if (m.nativeFacets shouldExport).any (·.name == unitFacet) then continue
+    let mi ← (← m.transImports.fetch).await
+    unless mi.any (·.name == `VerifiedExternC.Backend) do continue
+    jobs := jobs.push <| (← m.elabArts.fetch).map (sync := true) (m, ·)
+  (Job.collectArray jobs).mapM fun arts => do
+    let mut bad := #[]
+    for (m, a) in arts do
+      let bs ← cBindingsOf a
+      unless bs.isEmpty do bad := bad.push (m, bs)
+    unless bad.isEmpty do error (missingFacetMessage root bad)
+
+/-- The facets `verified_extern.facetcheck` and `verified_extern.facetcheck.export`. -/
+def facetCheck (exported : Bool) (mod : Module) : FetchM (Job FilePath) := do
+  let oJob ← if exported then mod.oExport.fetch else mod.o.fetch
+  unless mod.name == `VerifiedExternC.Backend do return oJob
+  let some (root, shouldExport) ← linkRoot? | return oJob
+  let check ← withRegisterJob s!"{root.name}:verified_extern.facetcheck" <|
+    missingFacetJob root shouldExport
+  return oJob.zipWith (fun o _ => o) check
+
+-- Not memoized: each link computation that fetches them runs its own check.
+@[«module_facet»] abbrev facetcheck_modFacet : ModuleFacetDecl :=
+  .mk (Module.facetKind ++ `verified_extern.facetcheck) <|
+    mkFacetJobConfig (memoize := false) (facetCheck false)
+
+@[«module_facet»] abbrev facetcheckExport_modFacet : ModuleFacetDecl :=
+  .mk (Module.facetKind ++ `verified_extern.facetcheck.export) <|
+    mkFacetJobConfig (memoize := false) (facetCheck true)
+
 /-! ## The image check (PLAN.md, *Merged image check and replay*)
 
 `lake run verified_extern_imagecheck EXE…`, for each executable of the workspace:
@@ -1251,6 +1394,18 @@ lean_lib CAcceptFacet where
   needs := #[accept_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
+/-- MUST FAIL (scripts/c-image.sh): a library with a C binding whose native facets omit
+`verified_extern.o` (Lake's default); linking `c_missing_facet` fails with the missing-facet
+diagnosis. -/
+lean_lib CMissingFacet where
+  srcDir := "tests"
+  roots := #[`Missing.Binding]
+
+/-- MUST FAIL (scripts/c-image.sh): see `CMissingFacet`. -/
+lean_exe c_missing_facet where
+  srcDir := "tests"
+  root := `Missing.Main
 
 /-- MUST FAIL (scripts/c-backend.sh): a C compiler option outside `leancAllowlist`, which Lake
 would pass to the Lean-generated callers. -/
