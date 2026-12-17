@@ -178,7 +178,9 @@ allocation, a predicate on the call's trace, in the two shapes
 `lean-ffi-proofs` permits: an allocator response returning null
 followed by the extern's explicit out-of-memory panic, or an allocating
 runtime contract's own distinct terminal response, Lean's
-out-of-memory panic or GMP's direct `abort` inside a big-number call;
+out-of-memory panic, inside a big-number call too (on the pinned
+v4.38.0-rc1 runtime big numbers are `ByteArray`s and the primitives are
+Lean code that allocates through Lean's allocator);
 a panic with no failed allocation before it is not permitted). The attribute and the
 reader both check all of this. The assembly backend keeps `asm_extern`'s own check, which
 ties `Implements` to the prototype.
@@ -313,7 +315,11 @@ directories show, as `#asm_extern_info` does.
   proved). It compiles the frontend's printing of the post-intake frozen
   AST through a checked AST-to-C operation that the CLI shares (it
   takes an AST, never source, and returns the printer's refusals as
-  errors; a `[from verified_extern]` request on #200), with a facet
+  errors; a `[from verified_extern]` request on #200), after checking
+  the `WellTyped` evidence, or checked elaboration provenance, that
+  `lean-ffi-proofs`' `FrozenUnits` carries (the library printer does not
+  type-check, and successful intake does not show the AST is valid C),
+  with a facet
   fixture that exercises a refusal, at the pinned frontend and with the pinned
   clang flags, so clang's input is a function of the proved AST; the
   printer's round trip (`lean-c-frontend`'s Testing 2 and 6, run with
@@ -520,7 +526,10 @@ The selector:
     the post-intake digest with the proof's unit identity too, and the
     complete role-tagged occurrence list likewise (a user inclusion
     that leaves no AST node is not in the system subset, and intake
-    rejects a header with both roles from it). At the `lvcc` level the
+    rejects a header with both roles from it while the compiler's
+    per-definition origins are unavailable; once they are, it prunes
+    only definitions whose origins are all system occurrences, and the
+    audit follows the producer's intake). At the `lvcc` level the
     driver passes those proof-derived inputs (the exact AST, occurrence
     data and settings the proof names) to the standalone checker, which
     compares them canonically; the digest is only a lookup key, and an
@@ -581,8 +590,8 @@ on generated inputs. Extended here:
   from the surviving roots: every block allocated during the call
   (raw `mi_malloc` blocks included, not only Lean objects) is freed or
   is an object reachable from the result or a surviving root, or is
-  backing storage owned by such an object (a big `Nat`'s `mpz` digit
-  buffer), the same
+  backing storage owned by such an object (a separately allocated
+  backing buffer), the same
   rule as `lean-ffi-proofs`' `AllocView` postcondition (a sticky count
   explains why the runtime does not free an object, but does not
   exempt it from that rule), and every
@@ -1017,7 +1026,11 @@ level for all of them.
      against its manifest, so the compiler's move to v4.38.0-rc1
      (kim-em/lean-verified-c-compiler#253, which also aligns the shared
      Lake packages, `hardwarefloat` included) and `asm_extern`'s
-     (kim-em/asm_extern#121) are also explicit milestone 1 dependencies. So is
+     (kim-em/asm_extern#121) are also explicit milestone 1 dependencies,
+     with a compiler revision that supports and pins the milestone 16
+     frontend API (#253 keeps the compiler's `CFrontend` pin, and Lake
+     loads one revision of a package, so that migration is a separate
+     compiler change and a dependency of its own). So is
      `lean-ffi-proofs`' `FrozenUnits` witness taking the role-tagged
      occurrence list in its kernel-checked intake equality, not only a
      driver check.
@@ -1217,7 +1230,10 @@ level for all of them.
    (a sticky count) and each free in the inlined `lean.h` code is
    redirected to an instrumented operation that records the effect
    (object, old and new logical count, the path taken, the invocation)
-   and does the same operation, and nothing else changes. A sticky
+   and does the same operation, and nothing else changes; the first
+   count written into a fresh header (`lean_set_st_header` on the
+   allocation paths) is a separate initialisation event carrying only
+   the new count, with no read of the uninitialised field. A sticky
    skip performs no read-modify-write, so it is logged as a no-write
    event carrying the count its deciding load observed, not as a
    transition, and no atomic operation is added. On a shared
@@ -1239,7 +1255,11 @@ level for all of them.
    contracts from the producer (a `[from verified_extern]` request) and
    are not in this milestone. A closure argument is bound only
    conditionally, on the premises of *The trust story* (no re-entry, no
-   promise or `external` object reachable). Exit: an extern that applies a closure
+   promise or `external` object reachable). The milestone's concurrent
+   clang audit, like milestone 8's image check, reports a concurrent
+   image with a sequential-only entry as checked only with a checked
+   lift of that entry's proof or concurrent safety evidence for it, and
+   otherwise withholds the concurrent guarantee. Exit: an extern that applies a closure
    argument, bound conditionally, and an extern called from several threads on shared
    objects, each bound, image-checked and difftested, the threaded one
    with attributed RC effects. Per-call ownership is more than RC
