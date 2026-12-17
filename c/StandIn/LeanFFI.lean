@@ -4,12 +4,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import StandIn.CFrontend
+public import StandIn.LeanCFrontend
 
 /-!
 # STAND-IN for `lean-ffi-proofs` milestone 1 (`LeanCImplements`)
 
-**Not for merging.** Decision 9 (a); see `StandIn.CFrontend`.
+**Not for merging.** Decision 9 (a); see `StandIn.LeanCFrontend`.
 
 The real `LeanFFI.LeanCImplements units sym spec` states that the symbol `sym` of the C
 `units`, in `lean-verified-c-compiler`'s C semantics (`C.CImplements`), implements the
@@ -24,7 +24,7 @@ public section
 namespace LeanFFI
 
 /-- STAND-IN: states nothing. -/
-@[expose] def LeanCImplements {α : Sort _} (_units : List CFrontend.CUnit) (_sym : String)
+@[expose] def LeanCImplements {α : Sort _} (_units : List LeanCFrontend.CUnit) (_sym : String)
     (_f : α) : Prop := True
 
 end LeanFFI

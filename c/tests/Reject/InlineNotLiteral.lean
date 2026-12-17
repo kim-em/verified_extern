@@ -15,7 +15,7 @@ def source : String := r#"#include <stdint.h>
 uint64_t vx_reject_inline_not_literal(uint64_t x) { return x; }
 "#
 
-def unit : CFrontend.CUnit := ⟨"", source, true⟩
+def unit : LeanCFrontend.CUnit := ⟨"", source, true⟩
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_inline_not_literal" f.prototype :=
   trivial

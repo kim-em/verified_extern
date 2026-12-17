@@ -11,7 +11,7 @@ namespace Reject.Missing
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.CUnit :=
+def unit : LeanCFrontend.CUnit :=
   ⟨"missing.c",
     "#include <stdint.h>\nuint64_t vx_reject_missing(uint64_t x) { return x; }\n", false⟩
 

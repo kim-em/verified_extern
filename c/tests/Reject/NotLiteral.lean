@@ -13,7 +13,7 @@ def f.prototype (x : UInt64) : UInt64 := x
 
 def source : String := include_str "scalar.c"
 
-def unit : CFrontend.CUnit := ⟨"scalar.c", source, false⟩
+def unit : LeanCFrontend.CUnit := ⟨"scalar.c", source, false⟩
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar" f.prototype := trivial
 

@@ -19,7 +19,7 @@ but the headers they include are read from the disk at compile time, unpinned.
 
 public section
 
-namespace CFrontend
+namespace LeanCFrontend
 
 /-- A C unit (a C translation unit), given by `include_c` or `inline_c`: its file name (as given to
 `include_c`; empty for `inline_c`), its source bytes as recorded when the module was elaborated, and
@@ -31,11 +31,11 @@ structure CUnit where
 
 /-- `include_c "f.c"`: the C unit `f.c`, relative to the module's directory, with its bytes as they
 are when the module is elaborated. -/
-macro "include_c " s:str : term => `(CFrontend.CUnit.mk $s (include_str $s) false)
+macro "include_c " s:str : term => `(LeanCFrontend.CUnit.mk $s (include_str $s) false)
 
 /-- `inline_c r#"…"#`: the C unit whose source is the string literal itself (any string literal; a
 raw string is the expected use). Its quoted includes resolve relative to the module's source
 directory. -/
-macro "inline_c " s:str : term => `(CFrontend.CUnit.mk "" $s true)
+macro "inline_c " s:str : term => `(LeanCFrontend.CUnit.mk "" $s true)
 
-end CFrontend
+end LeanCFrontend

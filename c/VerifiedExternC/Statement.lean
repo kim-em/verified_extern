@@ -63,7 +63,7 @@ def unitRecord (c : Name) : MetaM UnitRecord := do
   let some (.defnInfo d) := (← getEnv).find? c
     | throwError "the unit `{c}` must be a definition by `include_c` or `inline_c`"
   match d.value.consumeMData.getAppFn, d.value.consumeMData.getAppArgs with
-  | .const ``CFrontend.CUnit.mk _, #[.lit (.strVal file), .lit (.strVal source), .const b _] =>
+  | .const ``LeanCFrontend.CUnit.mk _, #[.lit (.strVal file), .lit (.strVal source), .const b _] =>
     if b == ``Bool.false then return { const := c, file, source, inline := false }
     if b == ``Bool.true && file.isEmpty then return { const := c, file, source, inline := true }
     throwError "the unit `{c}` must be defined by `include_c \"…\"` or `inline_c \"…\"`, \
