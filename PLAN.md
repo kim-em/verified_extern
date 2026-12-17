@@ -420,16 +420,24 @@ source intake accepts (`lean-ffi-proofs`).
   That trust needs the generated helper references to reach those
   helpers, so the link audit checks that each compiler-introduced helper
   reference (`memset`, `memcpy`, `memmove`) resolves to the pinned libc's
-  definition, not to another definition in the link; in a loader scope
-  outside Lake (an `RTLD_GLOBAL` plugin, an embedding executable) that
-  resolution is a premise stated to embedding hosts. The guarantee: *the C is proved to compute the Lean definition*; that the
+  definition, not to another definition in the link. At run time a
+  dynamic executable can still load another provider (eager binding
+  changes when resolution happens, not which provider wins), so that
+  the audited resolution holds when the program runs is a premise
+  stated to users, for ordinary shipped executables as well as in a
+  loader scope outside Lake (an `RTLD_GLOBAL` plugin, an embedding
+  executable); the helpers are excluded from the exported trace on the
+  strength of that premise. The guarantee: *the C is proved to compute the Lean definition*; that the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
   agreeing with clang's x86-64 target in sizes, alignment and
   implementation-defined behaviour; clang reading the same program the
   frontend elaborated). `LeanCImplementsAll` is invariant-relative, so
   at this level too the audit requires source-level evidence that the
-  invariant is real: `StartupEstablishes` for the image's C units (the
+  invariant is real, composed over the `clang` partition (in a mixed
+  image the `lvcc` partition is composed separately for `toImage`, and
+  the cross-partition reference check stays image-wide):
+  `StartupEstablishes` for the image's clang C units (the
   units' startup establishes `Inv`) and every admitted entry's
   preservation of the one common `Inv`, replayed with the proofs; a
   theorem with `Inv := fun _ => False` binds nothing. `StartupEstablishes`
@@ -1049,7 +1057,11 @@ level for all of them.
    caller image's `static const` objects. That waits on two compiler
    changes (read-only foreign storage, and announcing image-resident
    objects; lean-ffi-proofs milestone 2, *Binding*), tracked under
-   `Waiting on`. The proofs can land first; the bindings, here and in
+   `Waiting on`, and on the checked retirement of freed block
+   announcements between calls (compiler FOLLOWUP-7's top-level
+   `envStep`s), so that a new object Lean passes at a freed object's
+   address does not inherit the old allocation's provenance, at both
+   levels. The proofs can land first; the bindings, here and in
    every later milestone with such an argument, wait. Exit: FNV1a and Utf8Hash in C, bound and image-checked;
    the lint fires on a planted `lean_obj_arg` against an `@&` parameter.
 3. **Object results** (phase 3). Owned results; difftest result
@@ -1083,10 +1095,12 @@ level for all of them.
    not only for `ends` (compiler milestone 14's first exit; a `[from
    verified_extern]` request on #236), since the `reuses` proof needs
    it. Only its transfer to the image waits for milestone 8. Since that
-   trace excludes temporaries a foreign call allocates and frees
-   internally, a path claimed allocation-free also needs every reachable
-   contract to report transient allocations or rule them out, at both
-   levels. At the `lvcc` level (milestone 8), the image-checked
+   trace excludes allocations a foreign call does not share (transient
+   temporaries, blocks kept in a private cache) and calls to allocators
+   defined in a linked unit, a path claimed allocation-free also needs
+   every reachable contract to report such allocations or rule them
+   out, and its allocators to be outside the linked units (or separate
+   evidence for them), at both levels. At the `lvcc` level (milestone 8), the image-checked
    no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
    the same final heap and allocation view as an in-place call), a
@@ -1286,7 +1300,10 @@ level for all of them.
    so that theorem, or a checked bridge to `CImplements.toImage`, is an
    explicit dependency); `lean-ffi-proofs`' `LeanCImplements.link` and
    `.transport`, keeping the area quantifier (lean-ffi-proofs#1); a
-   checked `StartupOK` proof for the linked unit list; the image-side
+   checked `StartupOK` proof for the linked unit list at every initial
+   memory matching an `ImageStart` (`toImage`'s premise quantifies over
+   them, so milestone 1's source-only startup check at one placement
+   does not discharge it); the image-side
    trace outcome, for the externs of milestone 3 on, whose specs
    permit a process end (the scalar specs permit none); for threaded
    externs, the concurrent per-call corollary and the concurrent
