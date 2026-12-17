@@ -28,7 +28,7 @@ and `Float.toBits` canonicalise NaNs, and `Bool` results are compared as zero or
 other than the canonical one, the canonical NaN result an assembly binding must return, and that a
 `Bool` result is `0` or `1`. They wait on the C backend's call shims (milestone 1).
 
-The file must not be a `module`, and no `@[csimp]` lemma may replace a binding.
+The file must not be a `module`, and no compiler override may replace a binding or a prototype.
 
 The executable must link every bound symbol's object, as any program importing the bindings must.
 -/
@@ -55,32 +55,47 @@ meta def explicitBinders : Expr → Expr
   | e => e
 
 /-- The case for `decl` with prototype `proto`, or why it is skipped. Parameter and result types
-are compared after reducible unfolding, so an `abbrev` of a scalar type is a scalar. -/
+are compared after unfolding definitions (`whnfD`), so an alias of a scalar type is a scalar. -/
 meta def caseFor (decl proto : Name) : TermElabM (Except String Term) := do
   let info ← getConstInfo decl
   unless info.levelParams.isEmpty do return .error "it is universe polymorphic"
   forallTelescopeReducing info.type fun xs r => do
     let mut tys := #[]
     for x in xs do
-      let t ← whnfR (← inferType x)
+      let t ← whnfD (← inferType x)
       unless isScalar t do
         return .error s!"the parameter type `{← ppExpr t}` is not a scalar"
       tys := tys.push t
-    let r ← whnfR r
+    let r ← whnfD r
     unless isScalar r do return .error s!"the result type `{← ppExpr r}` is not a scalar"
     let f ← exprToSyntax (explicitBinders (← mkLambdaFVars xs (mkAppN (mkConst decl) xs)))
     let p ← exprToSyntax (explicitBinders (← mkLambdaFVars xs (mkAppN (mkConst proto) xs)))
     let xs : Array Ident := (Array.range tys.size).map fun i => mkIdent (.mkSimple s!"x{i}")
     let tyStx ← tys.mapM exprToSyntax
-    let reprs ← xs.mapM fun x => `(toString (repr $x))
+    let rStx ← exprToSyntax r
+    let reprs ← xs.mapM fun x => `(VerifiedExtern.Difftest.Shown.shown $x)
     let counts ← tyStx.mapM fun t => `((VerifiedExtern.Difftest.Sample.edges (α := $t)).size)
-    let mut body : Term ← `((VerifiedExtern.Difftest.compare [$reprs,*] ($f $xs*) ($p $xs*), g))
+    let mut body : Term ← `((VerifiedExtern.Difftest.compare (β := $rStx) [$reprs,*] ($f $xs*) ($p $xs*), g))
     for i in (List.range tys.size).reverse do
       body ← `(let ($(xs[i]!), g) :=
         VerifiedExtern.Difftest.Sample.pickAt (α := $(tyStx[i]!)) (ks.getD $(quote i) 0) g; $body)
     let counts ← `(#[$counts,*])
     let run ← `(fun ks g => $body)
     return .ok (← `(VerifiedExtern.Difftest.Case.mk $(quote decl.toString) $counts $run))
+
+/-- A compiler override of the binding `n` (an extern, so not counting that). -/
+meta def bindingOverride? (env : Environment) (n : Name) : Option MessageData :=
+  if let some q := Compiler.getImplementedBy? env n then some m!"`@[implemented_by {q}]`"
+  else if let some e := (Compiler.CSimp.ext.getState env).map.find? n then
+    some m!"the `@[csimp]` lemma `{e.thmName}`"
+  else if Compiler.hasMacroInlineAttribute env n then some m!"`@[macro_inline]`"
+  else none
+
+/-- A compiler override of the prototype `n`. -/
+meta def prototypeOverride? (env : Environment) (n : Name) : Option MessageData :=
+  if let some o := VerifiedExtern.overrideOf? env n then some o
+  else if Compiler.hasMacroInlineAttribute env n then some m!"`@[macro_inline]`"
+  else none
 
 /-- `verified_extern_difftest_main`: define `main` as the difftest of the environment's bindings. -/
 syntax (name := difftestMain) "verified_extern_difftest_main" : command
@@ -99,11 +114,15 @@ syntax (name := difftestMain) "verified_extern_difftest_main" : command
       let m ← match Manifest.parse text with
         | .ok m => pure m
         | .error e => throwError "verified_extern_difftest_main: the manifest of `{decl}`: {e}"
-      -- A `@[csimp]` replacement (`attribute [local csimp]` included) would compile the binding's
-      -- calls to other code, so the case would not call the symbol.
-      if let some e := (Compiler.CSimp.ext.getState env).map.find? decl then
-        throwError "verified_extern_difftest_main: the `@[csimp]` lemma `{e.thmName}` replaces \
-          `{decl}`, so its calls would not reach its symbol"
+      -- A compiler override of either side, added after the attribute's checks (`attribute
+      -- [local csimp]` included), would compile its calls to other code: the binding's might not
+      -- reach its symbol, or the prototype's might reach it too.
+      if let some why := bindingOverride? env decl then
+        throwError "verified_extern_difftest_main: {why} replaces the binding `{decl}`, so its \
+          calls would not reach its symbol"
+      if let some why := prototypeOverride? env m.prototype then
+        throwError "verified_extern_difftest_main: {why} replaces the prototype `{m.prototype}`, \
+          so its calls would not run its definition"
       match ← caseFor decl m.prototype with
       | .ok c => cases := cases.push c
       | .error why => skipped := skipped.push (← `(($(quote decl.toString), $(quote why))))

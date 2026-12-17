@@ -116,11 +116,20 @@ def combination (counts : Array Nat) (i : Nat) : Array Nat := Id.run do
     i := i / c
   return ks
 
+/-- How a value is reported: its `repr`, and for floats also its bits, which `repr` can hide. -/
+class Shown (α : Type) where
+  shown : α → String
+
+instance (priority := low) {α} [Repr α] : Shown α := ⟨fun x => toString (repr x)⟩
+instance : Shown Float := ⟨fun x => s!"{x} (bits 0x{String.ofList (Nat.toDigits 16 x.toBits.toNat)})"⟩
+instance : Shown Float32 :=
+  ⟨fun x => s!"{x} (bits 0x{String.ofList (Nat.toDigits 16 x.toBits.toNat)})"⟩
+
 /-- The disagreement of one call, if the results differ. -/
-def compare {β} [Same β] [Repr β] (args : List String) (got expected : β) : Option String :=
+def compare {β} [Same β] [Shown β] (args : List String) (got expected : β) : Option String :=
   if Same.same got expected then none
-  else some s!"({", ".intercalate args}): the binding returned {repr got}, the prototype \
-    {repr expected}"
+  else some s!"({", ".intercalate args}): the binding returned {Shown.shown got}, the \
+    prototype {Shown.shown expected}"
 
 /-- The largest `m` (at least 1, at most the largest count) with `m ^ counts.size ≤ budget`: the
 joint phase combines each argument's first `m` edge values. -/

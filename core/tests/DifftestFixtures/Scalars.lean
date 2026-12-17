@@ -46,4 +46,9 @@ abbrev Word := UInt64
 def alias.prototype (a : Word) : Word := a >>> 3
 theorem alias.spec : TestImpl "vx_alias" "scalar" "scalar" alias.prototype := trivial
 @[verified_extern alias.spec] def alias := alias.prototype
+-- A scalar type spelled as an ordinary definition.
+def Half := UInt32
+def halve.prototype (a : Half) : Half := UInt32.div a 2
+theorem halve.spec : TestImpl "vx_halve" "scalar" "scalar" halve.prototype := trivial
+@[verified_extern halve.spec] def halve := halve.prototype
 end DifftestFixtures.Scalars
