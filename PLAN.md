@@ -6,8 +6,10 @@ Provide `@[verified_extern spec]`: an attribute that binds a Lean
 declaration to a foreign implementation that is proved to compute it. A
 native Lake build with the backend's facet wired in (`verified_extern.o`
 for C, `asm_extern.o` for assembly) compiles exactly the proved
-implementation; a library-only build, or one with the facet missing, is
-no evidence of that (*The `verified_extern.o` facet*).
+implementation. A build of Lean artifacts only, or one with the facet
+missing, does not run the facet, and a static archive does not
+establish final symbol resolution, so none of them is evidence that the
+image is what was proved (*The `verified_extern.o` facet*).
 A separate
 image-check command then relinks, checks the linked image and writes the
 copy to ship; an ordinary `lake build` executable is only object-built
@@ -16,7 +18,7 @@ copy to ship; an ordinary `lake build` executable is only object-built
 ```lean
 def fnv1a.prototype (b : @& ByteArray) (h : UInt64) : UInt64 := b.data.foldl fnvStep h
 def fnv1a.unit : CUnit := include_c "fnv1a.c"
-theorem fnv1a.spec : LeanCImplements [fnv1a.unit] "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) := by
+theorem fnv1a.spec : LeanCImplementsAll [fnv1a.unit] cfg Inv "vx_fnv1a" (LeanFnSpec.of fnv1a.prototype) := by
   c_exec using loop "for" (...)
 @[verified_extern fnv1a.spec] def ByteArray.fnv1a := fnv1a.prototype
 ```
@@ -99,7 +101,12 @@ the C additions):
 `@[asm_extern spec]` stays as an alias (decision Q-D a).
 
 **The bound spec.** The theorem must prove the prototype, not just some
-function with the right ownership. For the C backend, its `LeanFnSpec`
+function with the right ownership. For the C backend it has
+`lean-ffi-proofs`' area-quantified form, `LeanCImplementsAll`: it is
+checked before linking, when the image area does not exist yet, so it
+holds for every admissible area, and the binder instantiates it with the
+area it constructs from the linked image (*The trust story*); `link` and
+`transport` keep the quantifier. The attribute accepts only that form. For the C backend, its `LeanFnSpec`
 must be `LeanFnSpec.of f.prototype` (lean-ffi-proofs, *The statement*),
 or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
@@ -322,7 +329,13 @@ on generated inputs. Extended here:
   consumed, plus produced, for the spec's ownership; persistent objects
   and the two sticky thresholds follow the model's exceptions. Fixtures
   cover an owned result that returns a persistent child and a sticky
-  count. So an owned
+  count. Counts alone do not check lifetimes: a call can leave every
+  pre-existing count right while leaking a fresh temporary, and a freed
+  object has no count after the call. So the counting runtime also
+  tracks allocations and frees, and the check computes reachability
+  from the surviving roots: every object allocated during the call is
+  freed or reachable from the result or a surviving root, and every
+  object freed was unreachable, as `RCBalanced` requires. So an owned
   argument may be released or transferred to the result, a child freed
   with its parent may lose a count, and a borrowed object's child may
   gain one for an owned result. Nothing leaks. Threaded difftests
@@ -444,10 +457,12 @@ them this repository establishes and which remain assumptions.
     invariant and free none of them, and the extern touches RC fields
     only through those primitives. The concurrent compiler corollary
     does not extend the guarantee to arbitrary concurrent heap changes;
-  - closures and thunks passed to an extern do not re-enter a verified
-    symbol when applied or forced, as `lean-ffi-proofs`' first closure
-    contracts require (milestone 7), until a producer result covers
-    re-entry.
+  - closures passed to an extern do not re-enter a verified symbol when
+    applied, and reach no promise or `external` object, which the heap
+    model excludes: `lean-ffi-proofs`' conditional closure binding
+    (milestone 7). Its coverage is relative to these premises, which
+    `docs/TRUST.md` states, until a producer result covers re-entry and
+    those objects.
 
 ## Coordination
 
@@ -506,7 +521,14 @@ them this repository establishes and which remain assumptions.
      Lake's default executable link contains the Lean runtime's
      `PT_TLS`, even for a scalar extern; `lean-ffi-proofs` milestone 1's
      `LeanFnSpec.of` with its coverage proofs, `LeanCImplements.link`
-     and `.transport`, which lean-ffi-proofs#1 adds to that plan. These
+     and `.transport`, which lean-ffi-proofs#1 adds to that plan; and the
+     invariant-aware compiler theorem those build on
+     (`C.CImplementsFrom`, `StartupEstablishes`, and a `toImage` that
+     consumes them, requested by `lean-ffi-proofs` from compiler
+     milestone 14). Recording and replaying the invariant proofs does
+     not by itself give `toImage`'s call-safety premise for a unit whose
+     entries share private state, so that theorem, or a checked bridge
+     to `CImplements.toImage`, is an explicit dependency. These
      are tracked as producer deliverables, and this milestone waits for
      their publication;
      `lean-c-frontend` milestone 16 (`include_c`, the expected record,
@@ -524,12 +546,22 @@ them this repository establishes and which remain assumptions.
 2. **Borrowed objects** (phase 2). `borrowed` classification, the
    ownership check, the typedef lint, difftest on object arguments.
    Needs: `lean-ffi-proofs` milestone 2 (layouts and the borrowed-read
-   examples). Exit: FNV1a and Utf8Hash in C, bound and image-checked;
+   examples), and, for binding, its coverage of borrowed `ByteArray` and
+   `String` inputs that live in read-only compacted regions or in the
+   caller image's `static const` objects. That waits on two compiler
+   changes (read-only foreign storage, and announcing image-resident
+   objects; lean-ffi-proofs milestone 2, *Binding*), tracked under
+   `Waiting on`. The proofs can land first; the bindings, here and in
+   every later milestone with such an argument, wait. Exit: FNV1a and Utf8Hash in C, bound and image-checked;
    the lint fires on a planted `lean_obj_arg` against an `@&` parameter.
 3. **Object results** (phase 3). Owned results; difftest result
    comparison and the RC check in a counting runtime. Needs:
    `lean-ffi-proofs` milestone 3, which itself waits for the compiler's
-   atomics. Exit: the `lean-ffi-proofs` milestone-3 examples bound,
+   atomics, and the trace-aware process-end outcome of
+   `CImplements.toImage` (the image-level outcome carries the
+   invocation's trace, so an `abort` is shown to follow a failed
+   allocation; requested by `lean-ffi-proofs` from compiler milestone
+   14). The allocation bindings wait for it. Exit: the `lean-ffi-proofs` milestone-3 examples bound,
    image-checked and difftested.
 4. **Owned arguments** (phase 4). Owned classification and the full
    ownership check, and the lint on a planted `b_lean_obj_arg` against
@@ -620,15 +652,24 @@ them this repository establishes and which remain assumptions.
    (*Difftest*), and that harness is a dependency of this milestone.
    Most RC operations are inlined from `lean.h` into the frozen C units,
    so instrumenting only the separately built runtime cannot observe
-   them; the harness instruments those inlined operations too (an
-   instrumented build of the frozen units, compared with the proved
-   ones by their AST and record). `lean-ffi-proofs` contracts thunks
+   them. The harness instruments them by one documented transform of
+   the frozen AST, applied after freezing: each call of a `lean.h` RC
+   primitive is redirected to an instrumented wrapper that records the
+   invocation and then does the same operation, and nothing else
+   changes. The harness recomputes the transform from the proved AST
+   and checks that the instrumented unit is exactly its image, so the
+   AST and record of the proved unit cannot match an instrumentation
+   that did something else. The instrumented objects are built in a
+   separate directory, their unit records mark them instrumented, and
+   the image check refuses them, so they never reach a shipped image. `lean-ffi-proofs` contracts thunks
    only when already completed, and a Lean caller can pass an unforced
    `Thunk.mk`, so an extern with a `Thunk` argument fails the
    all-input binding rule; thunk bindings wait for forcing and progress
    contracts from the producer (a `[from verified_extern]` request) and
-   are not in this milestone. Exit: an extern that applies a closure
-   argument, and an extern called from several threads on shared
+   are not in this milestone. A closure argument is bound only
+   conditionally, on the premises of *The trust story* (no re-entry, no
+   promise or `external` object reachable). Exit: an extern that applies a closure
+   argument, bound conditionally, and an extern called from several threads on shared
    objects, each bound, image-checked and difftested, the threaded one
    with per-call ownership.
 
