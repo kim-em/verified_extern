@@ -90,6 +90,11 @@ the C additions):
   migrated to `def f := f.prototype` (decision Q-G a).
 - No `@[implemented_by]`, `@[extern]`, `@[export]` or `@[csimp]` on `f`
   or its prototype, now or in a later module (the reader re-checks).
+  `attribute [local csimp]` leaves no record, so the reader refuses every
+  declaration typed `@f = @g` or `@P = @g`, except `@f = @P` and
+  `@P = @f` (Lean's equation lemma `f.eq_1` has that type). A local
+  `csimp` with that pair makes callers run the prototype: the guarantee
+  is about the values computed, not that the foreign code runs.
 - Extern-name hygiene: the symbol is a C identifier, not reserved, not a
   Lean-generated name, and unique in the package.
 - The backend's own checks (*The C backend*).
