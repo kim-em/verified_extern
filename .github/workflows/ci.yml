@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Forbidden-construct audit
+        run: scripts/audit.sh && scripts/audit-selftest.sh
+
+  # The `core` package: the library alone, then the tests (which register a test-only backend).
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build the library
+        working-directory: core
+        run: lake build VerifiedExtern VerifiedExternTools 2>&1 | tee build.log && ! grep -E '^warning:' build.log
+
+      - name: Build the tests
+        working-directory: core
+        run: lake build VerifiedExternTests 2>&1 | tee test.log && ! grep -E '^warning:' test.log
+
+      # Each `C prototype:` the tests expect is EmitC's declaration in the emitted C, verbatim.
+      - name: C prototypes against EmitC
+        run: scripts/check-emitc-prototypes.sh
+
+      # Every declaration's axioms, overrides and extern entries; the must-fail fixtures fail it.
+      - name: Semantic audit
+        run: |
+          scripts/semantic-audit.sh core --prefix vx_ VerifiedExtern VerifiedExternTools VerifiedExternTests | tee audit.log
+          # The tests (Lake srcDir `tests`) are among the audited modules.
+          grep -qE '^semantic-audit: .* VerifiedExternTests\.Attr( |$)' audit.log
+          set +e
+          (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 1 ] && grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
+
+      # The reader accepts the tests' externs and rejects each of its fixtures.
+      - name: Reader and its fixtures
+        run: |
+          (cd core && lake build verified_extern_read verified_extern_read_test ReaderFixtures LakeRootFixture)
+          scripts/reader-fixtures.sh
+
+  # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
+  phase0:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: phase0/.lake/packages
+          key: phase0-packages-${{ runner.os }}-${{ hashFiles('phase0/lean-toolchain', 'phase0/lake-manifest.json') }}
+
+      # asm_extern's object check reads LLVM 15's disassembly and refuses other versions.
+      - name: Install LLVM 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-15
+          echo "/usr/lib/llvm-15/bin" >> "$GITHUB_PATH"
+
+      # Our modules build with `warningAsError`; any warning outside the dependencies' sources fails.
+      - name: Build
+        working-directory: phase0
+        run: |
+          lake build Phase0 phase0_demo 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
+            echo "::error::unexpected warnings in the build"
+            exit 1
+          fi
+
+      # Every declaration's axioms, overrides and extern entries; the must-fail fixture fails it.
+      - name: Semantic audit
+        run: |
+          scripts/semantic-audit.sh phase0 --prefix asm_extern_ Phase0 Main
+          set +e
+          (cd phase0 && lake env lean --run ../scripts/AxiomAudit.lean Phase0 -- Phase0.Rejected) 2>&1 | tee reject.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 1 ] && grep -qF '`mixRaw` depends on [sorryAx]' reject.log
+
+      # The bound extern: run, image-checked, replay-checked, and the checked image run.
+      - name: Image check and replay
+        working-directory: phase0
+        run: |
+          .lake/build/bin/phase0_demo
+          lake run asm_extern_imagecheck phase0_demo
+          lake run asm_extern_replay --image phase0_demo
+          d=.lake/build/asm_extern/image/exe/verified_extern_phase0/phase0_demo
+          grep -F '"status": "replay-checked"' "$d/replay.json"
+          # The image keeps the bound routine, and replay covered its module.
+          jq -e '[.routines[] | select(.decl == "Phase0.mix" and .symbol == "asm_extern_Phase0_mix")] | length == 1' "$d/image.json"
+          grep -F 'Phase0.Mix' "$d/replay.json"
+          "$d/elf/phase0_demo"
+
+      # lean-cc at the commit in phase0/lean-cc-rev, built from source.
+      - name: Cache lean-cc
+        id: leancc
+        uses: actions/cache@v4
+        with:
+          path: lean-cc
+          key: lean-cc-${{ hashFiles('phase0/lean-cc-rev') }}
+
+      - name: Build lean-cc
+        if: steps.leancc.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet https://github.com/kim-em/lean-verified-c-compiler lvcc
+          git -C lvcc checkout --quiet "$(cat phase0/lean-cc-rev)"
+          (cd lvcc && lake build lean-cc)
+          mkdir -p lean-cc && cp lvcc/.lake/build/bin/lean-cc lean-cc/
+          rm -rf lvcc
+
+      # mix.s is lean-cc's output, unedited, and mix.normalised.s is normalise.sh's rewrite of it.
+      - name: Regenerate the assembly byte-identically
+        run: |
+          for f in phase0/Phase0/mix.s phase0/Phase0/mix.normalised.s; do
+            git cat-file -e "HEAD:$f" || { echo "::error::$f is not committed"; exit 1; }
+          done
+          LEAN_CC="$PWD/lean-cc/lean-cc" phase0/Phase0/regenerate.sh
+          phase0/Phase0/normalise.sh
+          for f in phase0/Phase0/mix.s phase0/Phase0/mix.normalised.s; do
+            git show "HEAD:$f" | cmp - "$f" || { echo "::error::$f does not regenerate byte-identically"; exit 1; }
+          done

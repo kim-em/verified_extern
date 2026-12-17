@@ -1,0 +1,63 @@
+# Status of verified_extern
+
+## Toolchain
+
+`leanprover/lean4:v4.37.0` (`phase0/lean-toolchain`).
+
+## Milestones complete
+
+None.
+
+## Milestone 0: lean-cc into asm_extern
+
+Done locally, under PLAN.md's milestone-0 text (the fixture is the normalised assembly); waiting
+for CI and review (PR #2). Under the original text the result is negative: `include_asm`
+rejects `lean-cc`'s unedited output.
+
+- `phase0/Phase0/mix.c`: one scalar function, `vx_mix(a, b) = (a + b) ^ (b << 3)`.
+- `phase0/Phase0/mix.s`: `lean-cc -O2 -S` at `lean-verified-c-compiler` `780d593`
+  (`phase0/lean-cc-rev`), unedited. `regenerate.sh` reproduces it byte-identically, which CI
+  checks; `lean-cc`'s unit record and its label tag depend on the source's canonical path, so the
+  script compiles a copy at a fixed absolute path.
+- `phase0/Phase0/Rejected.lean` pins `include_asm`'s first rejection of `mix.s`.
+- `phase0/Phase0/mix.normalised.s` is the fixture: the export step `normalise.sh` applied to
+  `mix.s`, with the rewrites below; CI regenerates it too. It is admitted by the profile (stack
+  budget 56), and `asm_exec` proves it against the prototype with no proof steps of its own
+  (`phase0/Phase0/Mix.lean`, standard axioms). `Phase0.mix` is bound to it with `@[asm_extern]`;
+  `phase0_demo` calls it, passes `asm_extern`'s image check and replay, and the checked image
+  runs.
+
+What stands between `lean-cc`'s output and `asm_extern` d071f4c:
+
+| `lean-cc` writes | `asm_extern` | Why `lean-cc` writes it |
+|---|---|---|
+| `.section .text,"ax",@progbits` | `include_asm` accepts only `.text`, `.rodata*`, `.note.GNU-stack` | spelling |
+| an anchor label `__vcc_text.L…` before the entry label, with `.size …, 0` | the entry must be the first label | the unit's anchors, read by the image check |
+| `.section .note.vcc.unit` with `.long`/`.byte`/`.balign` | rejected section | the unit record, read by `lean-cc`'s image check |
+| `lea L(%rip), %r11; jmp *%r11` for every local jump, and `cmov` between two such labels before the jump for every conditional branch | `include_asm` does not parse `jmp *%reg`, and the profile has no indirect jumps | deliberate: no instruction's size depends on layout (`VerifiedCC/Backend/X64/Seq.lean`, *Sizes do not depend on the layout*) |
+| stores through `lea d(%rsp), %rcx; movq %rax, (%rcx)` | the profile admits stack stores only as `d(%rsp)` | `lean-cc`'s addressing of spill slots |
+
+`normalise.sh` makes the first three rewrites and, for the last two, rewrites the exact
+two-instruction sequences into their direct forms. `mix` has no conditional branch, so the
+`cmov`-selected jump does not occur; a function with a branch would need a further rewrite.
+
+## Waiting on
+
+Milestone 1 and later need producer interfaces that are not published yet (2026-12-17). PLAN.md
+lists them; each stays here until its interface is published.
+
+| Needs | For | State |
+|---|---|---|
+| `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs, `LeanCImplements.link` and `.transport` | milestone 1 | planning only, no code |
+| `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
+| `lean-verified-c-compiler` milestone 14: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
+| A checked `StartupOK` proof for the exact linked C unit list (PLAN.md, *The trust story*) | milestone 1 | waits on `lean-ffi-proofs` 1 and compiler 14 |
+| `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 1, 6 | in progress (the image check reads PIEs) |
+| `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 1 | not started |
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
+| `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
+| `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 6 | not started |
+| Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |
+| `lean-ffi-proofs` milestone 5: the closure and thunk contracts, the relaxed-atomic RC change in a Lean release, the compiler's milestone-10 concurrency theorem | milestone 7 | planning only |
+| The concurrent per-call corollary covering Lean's relaxed RC operations (a `[from verified_extern]` request) | milestone 7 | not requested yet |
+| The per-invocation difftest harness, instrumenting RC operations inlined into the frozen units | milestone 7 | this repository, after milestone 4 |

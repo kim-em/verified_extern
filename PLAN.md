@@ -28,14 +28,19 @@ theorem fnv1a.spec :
 ```
 
 On success the declaration is `@[extern "vx_fnv1a"]`. The kernel sees
-`fnv1a = fnv1a.prototype`; compiled code calls the object that `lean-cc`
-made from the proved AST.
+`fnv1a = fnv1a.prototype`; compiled code calls the object compiled from
+the proved C unit. The proof is about the C, in the C semantics of
+`lean-verified-c-compiler`. Which compiler builds the object is a
+separate choice with two guarantee levels (*Compilers and guarantee
+levels*): clang by default, which the build trusts, or `lean-cc`, whose
+correctness theorem carries the proof to the linked bytes. The proof is
+the same for both.
 
 There are two backends, chosen by the spec's head:
 - **C:** `LeanFFI.LeanCImplementsAll` (from `lean-ffi-proofs`: the
   area-quantified form of its `LeanCImplements` predicate), or from
   milestone 7 its concurrent counterpart, the only forms the attribute
-  accepts, compiled by `lean-cc`;
+  accepts, compiled by clang or `lean-cc`;
 - **assembly:** `AsmExtern.Implements` (from `asm_extern`), assembled and
   checked as `asm_extern` does today.
 
@@ -98,6 +103,11 @@ the C additions):
   migrated to `def f := f.prototype` (decision Q-G a).
 - No `@[implemented_by]`, `@[extern]`, `@[export]` or `@[csimp]` on `f`
   or its prototype, now or in a later module (the reader re-checks).
+  `attribute [local csimp]` leaves no record, so the reader refuses every
+  declaration typed `@f = @g` or `@P = @g`, except `@f = @P` and
+  `@P = @f` (Lean's equation lemma `f.eq_1` has that type). A local
+  `csimp` with that pair makes callers run the prototype: the guarantee
+  is about the values computed, not that the foreign code runs.
 - Extern-name hygiene: the symbol is a C identifier, not reserved, not a
   Lean-generated name, and unique in the package.
 - The backend's own checks (*The C backend*).
@@ -270,22 +280,28 @@ directories show, as `#asm_extern_info` does.
   `asm_extern` checks it: the C backend of Lean, an x86-64 Linux target,
   no compiler-affecting environment variables, and C and link flags in an
   allowlist. `-DNDEBUG` is required for C externs.
-- **Compilers.** `lean-cc` compiles only the frozen extern units, through
-  the facet. Lean-generated callers are compiled by the toolchain's
+- **Compilers.** The facet compiles only the frozen extern units, each
+  with the compiler its level selects (*Compilers and guarantee levels*).
+  Lean-generated callers are compiled by the toolchain's
   compiler, as in `asm_extern`'s supported configuration, under its
   `LEAN_CC` restrictions. Compiling Lean-generated C with `lean-cc` is
   `lean-verified-c-compiler`'s tracker target and bootstrap test, not a
   requirement here.
 - **The `verified_extern.o` facet.** For each module with C entries, a
-  reader executable imports the module, reads each unit's literal, and
-  calls `lean-cc`'s compile-a-frozen-AST API
+  reader executable imports the module and reads each unit's literal. At
+  the `lvcc` level it calls `lean-cc`'s compile-a-frozen-AST API
   (`lean-verified-c-compiler` milestone 14), which returns the object,
-  its unit record and the AST hash. The hash must match the manifest,
+  its unit record and the AST hash; the hash must match the manifest,
   and the facet also checks the returned unit record against the
   binding's proof (the effective source-model settings, such as default
   visibility, the frozen `systemFiles` set and the post-intake digest,
   as the image check does), so a wired native build refuses an object
-  compiled from the right AST under the wrong settings.
+  compiled from the right AST under the wrong settings. At
+  the `clang` level it compiles the unit's source files, whose bytes and
+  included headers the unit's header record pins (revalidated against the
+  disk first, as for a cache hit), with the pinned elaboration's
+  preprocessor settings and the pinned clang flags, and records the
+  object's digest with the AST hash and header record.
   The objects join the library's native facets. Lake's `nativeFacets`
   gives one file per registered facet, so milestone 1 allows one frozen
   C unit per module, and the facet's file is that unit's object. More
@@ -331,7 +347,44 @@ directories show, as `#asm_extern_info` does.
   by the ordinary linker diagnostic for the missing symbol, as it is for
   a call within the same module.
 - **Build levels**, as in asm_extern: *object-built* (`lake build`),
-  *image-checked*, *replay-checked*.
+  *image-checked*, *replay-checked*. For a C unit at the `clang` level,
+  image-checked means the link audit and the caller checks only
+  (*Merged image check and replay*), not that the bytes are proved.
+
+## Compilers and guarantee levels (decision 6d)
+
+The proof obligation is the same at both levels: `LeanCImplementsAll`
+(the area-quantified `LeanCImplements`), a
+statement about the frozen C unit in `lean-verified-c-compiler`'s C
+semantics (`C.CImplements`). The level says how the object is built and
+how far the guarantee reaches.
+
+- **`clang`** (the default). The facet compiles the frozen unit with the
+  toolchain's clang at pinned flags (`-O2` and an allowlist). The
+  guarantee: *the C is proved to compute the Lean definition*; that the
+  object computes what the C does is trusted (clang, at those flags, on a
+  program the proof shows free of undefined behaviour; the C semantics
+  agreeing with clang's x86-64 target in sizes, alignment and
+  implementation-defined behaviour; clang reading the same program the
+  frontend elaborated). It needs `C.CImplements`, `CallInTotal` and
+  `c_exec` from `lean-verified-c-compiler` milestone 14's first exit,
+  not `toImage`, the image
+  check, PIE/PIC or the startup proof.
+- **`lvcc`**. The facet compiles the frozen AST with `lean-cc`, and the
+  image check carries the proof to the linked bytes through
+  `CImplements.toImage` (*The trust story*). It needs everything that
+  milestone 8 lists.
+
+The selector:
+- a package option (in the lakefile, read by the facet) sets the default;
+- `@[verified_extern (compiler := lvcc) spec]` overrides it for one
+  declaration (`clang` likewise);
+- the manifest records each symbol's level, `#extern_info` prints it,
+  and the reader can require a minimum level for a target (for example
+  `lvcc` for every symbol a release executable links);
+- one image can mix levels. Both compilers follow the x86-64 SysV calling
+  convention, so the objects link together. The image check applies the
+  `lvcc` checks to the `lvcc` units and the link audit to all of them.
 
 ## Merged image check and replay
 
@@ -375,8 +428,12 @@ directories show, as `#asm_extern_info` does.
     them with the manifest and with the effective ones in the unit
     record, since two compilations of one AST can differ in symbol
     reachability;
-  - for C units: `lean-cc`'s standalone image check against their unit
-    records;
+  - for C units at the `lvcc` level: `lean-cc`'s standalone image check
+    against their unit records;
+  - for C units at the `clang` level: the object's digest is the one the
+    facet recorded for that AST hash and header record, and it defines no
+    global symbol other than its verified ones (*Every entry into the C
+    units is admitted*); nothing ties its bytes to the proof;
   - for assembly routines: `asm_extern`'s routine checks;
   - for both: each caller object is a deterministic recompilation of its
     module's C file, and every reference to a verified symbol comes from
@@ -483,12 +540,20 @@ What this repository adds to the trusted base, listed in `docs/TRUST.md`:
 - `lld` and the dynamic loader, as in `asm_extern`'s and
   `lean-verified-c-compiler`'s trust lists.
 
-The informal guarantee, for an image-checked build: *this extern's C
-implementation is proved to compute its Lean definition under Lean's
-calling convention and its reference-counting discipline, and
-`lean-cc`'s correctness theorem carries that proof to the bytes linked
-into the executable*, modulo the components above, `lean-ffi-proofs`'
-trusted definitions and `lean-verified-c-compiler`'s trusted base.
+The informal guarantee, at the `clang` level: *this extern's C
+implementation is proved, in `lean-verified-c-compiler`'s C semantics, to
+compute its Lean definition under Lean's calling convention and its
+reference-counting discipline*, modulo the components above,
+`lean-ffi-proofs`' trusted definitions, the C semantics and the frontend's
+elaboration, and clang as *Compilers and guarantee levels* lists.
+
+At the `lvcc` level, for an image-checked build, it adds: *and `lean-cc`'s
+correctness theorem carries that proof to the bytes linked into the
+executable*, so the C semantics, the frontend's elaboration and the
+compiler leave the trusted base, which then holds the components above,
+`lean-ffi-proofs`' trusted definitions and
+`lean-verified-c-compiler`'s trusted base. The rest of this section is
+about the `lvcc` level.
 
 `CImplements.toImage` has premises, and `docs/TRUST.md` says which of
 them this repository establishes and which remain assumptions.
@@ -664,12 +729,19 @@ design):
 ## Coordination
 
 - **Producers:** `lean-ffi-proofs` (`core`, `c`),
-  `lean-verified-c-compiler` (milestone 14: the compile-AST API, the
-  standalone image check, `lean-cc` as Lake's compiler; milestone 6),
+  `lean-verified-c-compiler` (milestone 14's first exit: `C.CImplements`,
+  `CallInTotal` and `c_exec` for the `clang` level, and for the `lvcc` level the compile-AST API, the
+  standalone image check, `toImage`, `lean-cc` as Lake's compiler;
+  milestone 6),
   `lean-c-frontend` (milestone 16), and `asm_extern` (its backend, per
   Q-C).
 - Requests follow the companion plans' *Coordination* rules, titled
-  `[from verified_extern] ...`.
+  `[from verified_extern] ...`. One such request asks
+  `lean-verified-c-compiler` to publish milestone 14's C-level part
+  (`C.CImplements`, `CallInTotal`, `c_exec`) before `toImage` and the
+  image check, since the `clang` level and `lean-ffi-proofs` milestone 1
+  need only that part (kim-em/lean-verified-c-compiler#261; #236 makes
+  it milestone 14's first exit).
 - **Expected dependencies.** The companion plans' dependency table has
   this row for the work this repository consumes:
 
@@ -678,6 +750,10 @@ design):
   | `lean-verified-c-compiler` 14 | `lean-c-frontend` 16 |
 
 ## Milestones
+
+Milestones 1–7 are at the `clang` level, where *image-checked* for a C
+unit means the link audit and caller checks; milestone 8 adds the `lvcc`
+level for all of them.
 
 0. **Phase 0: lean-cc into asm_extern.** One scalar C function compiled
    by `lean-cc -S` at a pinned compiler commit, read by `include_asm`, and
@@ -708,52 +784,30 @@ design):
 1. **The attribute and the C backend, scalars** (phase 1).
    - `core`: the attribute, registry, checks, manifest, command form,
      `#extern_info`, classification for scalar signatures, the reader.
-   - `c`: the freeze check, the facet, the merged image check (C units
-     only), replay.
+   - `c`: the freeze check, the facet at the `clang` level, the
+     compiler selector (recorded in the manifest), the merged link audit
+     (C units only), replay.
    - Difftest for scalar signatures.
    - Needs: `lean-ffi-proofs` milestone 1's published scalar
-     `LeanCImplementsAll` proofs, with `link` and `transport` keeping
-     the area quantifier (binding them is this milestone's integration
-     exit, downstream of that one); `lean-verified-c-compiler`
-     milestone 6 (PIE; Lake links PIE) and milestone 14's compile-AST API,
-     its AST-only image check and `CImplements.toImage`, and its checked
-     Lake PIE profile, which needs the modelled RELRO pages (the default
-     Lake link puts the runtime's vtables in `PT_GNU_RELRO`, which the
-     checker rejects today even in foreign code), not just the generic
-     APIs; the PIE
-     reader's support for foreign TLS (compiler milestone 9), because
-     Lake's default executable link contains the Lean runtime's
-     `PT_TLS`, even for a scalar extern; `lean-ffi-proofs` milestone 1's
-     `LeanFnSpec.of` with its coverage proofs, `LeanCImplements.link`
-     and `.transport`, which lean-ffi-proofs#1 adds to that plan; the
-     trace-aware source interface (`ends` as a predicate on the
-     invocation's trace, and a `CallInTotal` that carries it), since
-     `LeanFnSpec.of` uses it from milestone 1 and `lean-ffi-proofs`
-     needs it to publish its proofs (a hard dependency, with no
-     fallback); the image-side trace outcome is not a gate here: the
-     scalar specs permit no process end (they allocate nothing), so the
-     scalar image theorem ships without it, and it gates milestone 3,
-     the first with allocation, in this plan and in `lean-ffi-proofs`;
-     and the
-     invariant-aware compiler theorem those build on
-     (`C.CImplementsFrom`, `StartupEstablishes`, and a `toImage` that
-     consumes them, requested by `lean-ffi-proofs` from compiler
-     milestone 14). Recording and replaying the invariant proofs does
-     not by itself give `toImage`'s call-safety premise for a unit whose
-     entries share private state, so that theorem, or a checked bridge
-     to `CImplements.toImage`, is an explicit dependency. These
-     are tracked as producer deliverables, and this milestone waits for
-     their publication;
-     `lean-c-frontend` milestone 16 (`include_c`, the expected record,
-     and the typedef-name field that milestone 2 reads). This milestone
-     also requires a checked `StartupOK` proof for the linked unit list. Compiler
+     `LeanCImplementsAll` proofs, with `LeanFnSpec.of` and its coverage
+     proofs (binding them is this milestone's integration exit,
+     downstream of that one); `lean-verified-c-compiler` milestone 14's
+     first exit, its C-level part (`C.CImplements`, `CallInTotal`,
+     `c_exec`), published before `toImage` and the image check, in the
+     form `lean-ffi-proofs` needs: the trace-aware source interface
+     (`ends` as a predicate on the invocation's trace, and a
+     `CallInTotal` that carries it; a hard dependency, with no
+     fallback) and the invariant-aware `C.CImplementsFrom` and
+     `StartupEstablishes`; `lean-c-frontend` milestone 16 (`include_c`,
+     the expected record, and the typedef-name field that milestone 2
+     reads). The image-level needs are milestone 8's. Compiler
      milestone 14 and frontend milestone 16 are proposed in
      kim-em/lean-verified-c-compiler#236 and kim-em/lean-c-frontend#188
      (merged) with its follow-up kim-em/lean-c-frontend#200.
      `STATUS.md` lists each under `Waiting on` until its interface is
      published, and this milestone waits for them.
    - Exit: SipHash-1-3 and FNV-1a on a word, in C, bound to Lean
-     declarations, image-checked and replayed; difftest with zero
+     declarations, compiled by clang, link-audited and replayed; difftest with zero
      disagreements; a fixture for each check that must fail (wrong
      prototype, a non-standard axiom, an override in a later module, a
      mismatched symbol, a tampered object) fails the build.
@@ -776,18 +830,19 @@ design):
    path (`lean_dec_ref_known`'s exclusive drop, say) released it.
    Milestone 7 adds only concurrent attribution. Needs:
    `lean-ffi-proofs` milestone 3, which itself waits for the compiler's
-   atomics, and the trace-aware process-end outcome of
+   atomics. At the `lvcc` level (milestone 8) the allocation bindings
+   also wait for the trace-aware process-end outcome of
    `CImplements.toImage` (the image-level outcome carries the
    invocation's trace, so an `abort` is shown to follow a failed
    allocation; requested by `lean-ffi-proofs` from compiler milestone
-   14). The allocation bindings wait for it. Exit: the `lean-ffi-proofs` milestone-3 examples bound,
+   14). Exit: the `lean-ffi-proofs` milestone-3 examples bound,
    image-checked and difftested.
 4. **Owned arguments** (phase 4). Owned classification and the full
    ownership check, and the lint on a planted `b_lean_obj_arg` against
    an owned parameter (its copy path assumes `LEAN_ABORT_ON_NONLINEAR`
    unset, *The trust story*). Needs: `lean-ffi-proofs` milestone 4 (`xorInto`
-   and `reuses`). The image-checked no-allocation claim of `reuses`
-   also needs the successful-return form of `CImplements.toImage` to
+   and `reuses`). At the `lvcc` level (milestone 8), the image-checked
+   no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
    the same final heap and allocation view as an in-place call), a
    separate `[from lean-ffi-proofs]` request to compiler milestone 14,
@@ -809,8 +864,9 @@ design):
    image-checked and replayed; `asm_extern`'s test suite passes
    unchanged.
 6. **Shared objects** (phase 5). Externs in shared libraries for
-   `precompileModules`. Needs: `lean-verified-c-compiler` milestone 6's
-   PIC and milestone 14's shared objects. Lake also loads per-module
+   `precompileModules`. At the `lvcc` level (milestone 8) this needs
+   `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared
+   objects; the gate below applies to both levels. Lake also loads per-module
    dynamic libraries for imports within the same library
    (`Module.fetchImportLibs`). On Linux, the supported platform, these
    are load-order dependencies, not link inputs: Lake does not link a
@@ -878,7 +934,8 @@ design):
    concurrent `CImplements.toImage`. So the concurrent per-call corollary,
    covering Lean's relaxed RC operations, is a separate producer
    deliverable (a `[from verified_extern]` request), and threaded
-   examples are not marked image-checked until it is published. The
+   examples are not marked image-checked at the `lvcc` level (milestone
+   8) until it is published. The
    first closure contracts exclude callbacks that re-enter a verified
    symbol, so bindings with closure or thunk arguments carry that
    premise (*The trust story*) until a producer result covers re-entry.
@@ -923,8 +980,35 @@ design):
    exit claims attributed RC effects only; evidence for ownership
    transfers is open for the milestone 7 PR.
 
+8. **The `lvcc` level.** `lean-cc` as the facet's compiler, and the
+   image check's proof-to-bytes checks, for the externs of milestones
+   1–7, with no change to their proofs. Needs:
+   `lean-verified-c-compiler` milestone 6 (PIE; Lake links PIE, then PIC
+   for milestone 6's shared objects) and milestone 14's compile-AST API,
+   its AST-only image check and `CImplements.toImage`; the PIE reader's
+   support for foreign TLS (compiler milestone 9), because Lake's
+   default executable link contains the Lean runtime's `PT_TLS`, even for
+   a scalar extern; the checked Lake PIE profile, which needs the
+   modelled RELRO pages (the default Lake link puts the runtime's
+   vtables in `PT_GNU_RELRO`, which the checker rejects today even in
+   foreign code); the invariant-aware `toImage` that consumes
+   `C.CImplementsFrom` and `StartupEstablishes` (recording and
+   replaying the invariant proofs does not by itself give `toImage`'s
+   call-safety premise for a unit whose entries share private state,
+   so that theorem, or a checked bridge to `CImplements.toImage`, is an
+   explicit dependency); `lean-ffi-proofs`' `LeanCImplements.link` and
+   `.transport`, keeping the area quantifier (lean-ffi-proofs#1); a
+   checked `StartupOK` proof for the linked unit list; the image-side
+   trace outcome, for the externs of milestone 3 on, whose specs
+   permit a process end (the scalar specs permit none); for threaded
+   externs, the concurrent per-call corollary and the concurrent
+   composition (milestone 7). Exit: the milestone 1–7 examples at the
+   `lvcc` level, image-checked and replayed, including a mixed image with
+   one `clang` and one `lvcc` unit; the reader's minimum-level policy
+   refuses a `clang` unit in a target that requires `lvcc`.
+
 ## Definition of done
 
-- Milestones 0–7 complete with their exit criteria.
+- Milestones 0–8 complete with their exit criteria.
 - `docs/TRUST.md` and `README.md` (how to write, prove, bind, build,
   check and ship an extern) are complete.
