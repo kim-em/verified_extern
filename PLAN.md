@@ -389,7 +389,7 @@ how far the guarantee reaches.
   ISO C with no matching flag (it ignores `restrict`, whose promise
   clang exploits; `lean-verified-c-compiler` milestone 14 lists each
   such place), the attribute rejects units that use the construct.
-  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Calls are not the only difference either: clang folds or substitutes calls to library functions it knows (`strlen("abc")` to `3` at `-O2`), while the C model records an external call governed by its contract, so a trace proof could describe a call the delivered code never makes; the consumer disables builtin substitution for every contract-governed function (`-fno-builtin`, or `-fno-builtin-NAME` for each), or restricts the trace guarantees it exports. Here the consumer is this facet, and it pins
+  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Calls are not the only difference either: clang folds or substitutes calls to library functions it knows (`strlen("abc")` to `3` at `-O2`), while the C model records an external call governed by its contract, so a trace proof could describe a call the delivered code never makes; the consumer disables builtin substitution for every contract-governed function (`-fno-builtin`, or `-fno-builtin-NAME` for each), or restricts the trace guarantees it exports. Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports. Here the consumer is this facet, and it pins
   such a profile, `-fno-builtin` for contract-governed functions included. The guarantee: *the C is proved to compute the Lean definition*; that the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
@@ -446,6 +446,10 @@ The selector:
 - one image can mix levels. Both compilers follow the x86-64 SysV calling
   convention, so the objects link together. The image check applies the
   `lvcc` checks to the `lvcc` units and the link audit to all of them.
+  The facet compiles whole frozen units, so the level is per frozen
+  unit: declarations bound to one unit that select different levels are
+  rejected, and an `lvcc` certificate whose `FrozenUnits` includes a
+  unit built at `clang` is rejected.
 
 ## Merged image check and replay
 
@@ -782,7 +786,13 @@ them this repository establishes and which remain assumptions.
     happens-before edge (or both run on one thread), unless the entries
     are proved not to share conflicting state: two such calls writing a private `static`
     one after the other through a relaxed handoff still race, so
-    non-overlap alone does not give the data-race-free premise. The
+    non-overlap alone does not give the data-race-free premise. Ordering
+    does not make a sequential certificate a statement about the
+    concurrent C semantics either (mixed-width atomic access can go
+    `wrong` even on one thread), so a concurrent image with a
+    sequential-only entry is covered only through a checked lift of that
+    entry's sequential proof to the concurrent semantics, or concurrent
+    safety evidence for it (`lean-ffi-proofs` milestone 5). The
     safe-publication premise above applies to sequential-only entries in
     a concurrent image too (a `ByteArray` handed over through a relaxed
     store before a sequential-only call, with no overlap, is still a
@@ -893,12 +903,14 @@ design):
 
   | Consumer milestone | Needs |
   |---|---|
-  | `lean-verified-c-compiler` 14 | `lean-c-frontend` 16 |
+  | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising mixed-role header intake, wait on `lean-c-frontend` 16 |
+  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
 
 ## Milestones
 
 Milestones 1–7 are at the `clang` level, where *image-checked* for a C
-unit means the link audit and caller checks; milestone 8 adds the `lvcc`
+unit means the link audit, the caller checks and the source-level
+certificate gates (*Build levels*); milestone 8 adds the `lvcc`
 level for all of them.
 
 0. **Phase 0: lean-cc into asm_extern.** One scalar C function compiled
@@ -964,7 +976,9 @@ level for all of them.
      declarations, compiled by clang, link-audited and replayed; difftest with zero
      disagreements; a fixture for each check that must fail (wrong
      prototype, a non-standard axiom, an override in a later module, a
-     mismatched symbol, a tampered object) fails the build.
+     mismatched symbol, a tampered object, and an image whose link audit
+     passes but whose source startup or invariant evidence fails) fails
+     the build.
 2. **Borrowed objects** (phase 2). `borrowed` classification, the
    ownership check, the typedef lint, difftest on object arguments.
    Needs: `lean-ffi-proofs` milestone 2 (layouts and the borrowed-read
@@ -1108,7 +1122,9 @@ level for all of them.
    effects of the separately built runtime (`lean_dec_ref_cold`'s
    acquire-release final drop), which `lean-ffi-proofs` supplies as
    contracts over the compiler milestone 10 foreign-operation model
-   (ordered loads, stores and RMWs); only their transport to machine
+   (ordered loads, stores and RMWs), an interface compiler milestone 10
+   must expose to source contracts (a `[from verified_extern]` request
+   on #236) and an explicit blocker of this milestone; only their transport to machine
    events waits for milestone 8's corollary, and,
    for the closure binding, the compiler bridge for pointer-containing
    foreign storage (compiler #24) with the entry-coverage proof built on
