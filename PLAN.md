@@ -117,11 +117,20 @@ from milestone 7, the concurrent head that `lean-ffi-proofs` milestone
 5 registers next to it (over the same `FrozenUnits`, symbol and spec),
 directly in place of the sequential one, and nothing else; a binding whose
 certificate has the sequential head is sequential-only (*The trust
-story*). For the C backend, its `LeanFnSpec`
+story*). The concurrent head's `link` and `transport` must lift its
+interference and private-state guarantees to the combined units and the
+common environment, keeping the area quantifier, so the image check
+uses a concurrent composition result from `lean-ffi-proofs` milestone
+5 (a `[from verified_extern]` request) for independently certified
+modules; without it the concurrent guarantee needs a concurrent
+certificate for the final linked units. For the C backend, its `LeanFnSpec`
 must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*),
-whose ABI classification `sig : LeanSig` (boxed, unboxed and erased
-arguments after erasure) the attribute and the reader both compare with
-the final IR signature,
+whose ABI classification `sig : LeanSig` (the C argument list after
+erasure, boxed and unboxed) the attribute and the reader both compare
+with EmitC's projection of the final IR signature: its parameter list
+with erased and void parameters dropped, as `EmitC` drops them; the
+erased entries are checked only in the separate ownership
+classification,
 or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every
@@ -145,9 +154,12 @@ if the application never reads it) and the callback's behaviour (*The
 trust story*), the attribute and reader check coverage relative to
 exactly those premises, and the binding is marked conditional. The spec must also permit no process end other than those
 `LeanFnSpec.of` permits (an out-of-memory end after a failed
-allocation, a predicate on the call's trace: Lean's out-of-memory panic,
-or GMP's direct `abort` inside a big-number call, each witnessed by the
-runtime contract's distinct terminal response). The attribute and the
+allocation, a predicate on the call's trace, in the two shapes
+`lean-ffi-proofs` permits: an allocator response returning null
+followed by the extern's explicit out-of-memory panic, or an allocating
+runtime contract's own distinct terminal response, Lean's
+out-of-memory panic or GMP's direct `abort` inside a big-number call;
+a panic with no failed allocation before it is not permitted). The attribute and the
 reader both check all of this. The assembly backend keeps `asm_extern`'s own check, which
 ties `Implements` to the prototype.
 
@@ -262,7 +274,12 @@ directories show, as `#asm_extern_info` does.
   reader executable imports the module, reads each unit's literal, and
   calls `lean-cc`'s compile-a-frozen-AST API
   (`lean-verified-c-compiler` milestone 14), which returns the object,
-  its unit record and the AST hash. The hash must match the manifest.
+  its unit record and the AST hash. The hash must match the manifest,
+  and the facet also checks the returned unit record against the
+  binding's proof (the effective source-model settings, such as default
+  visibility, the frozen `systemFiles` set and the post-intake digest,
+  as the image check does), so a wired native build refuses an object
+  compiled from the right AST under the wrong settings.
   The objects join the library's native facets. Lake's `nativeFacets`
   gives one file per registered facet, so milestone 1 allows one frozen
   C unit per module, and the facet's file is that unit's object. More
@@ -281,7 +298,11 @@ directories show, as `#asm_extern_info` does.
   for every frozen unit it revalidates the unit's header record itself
   against the pinned environment, as the frontend's revalidation does,
   and refuses a unit whose record no longer matches, so a consumer that
-  omitted the hook gets a refusal, not a stale AST. It also resolves the
+  omitted the hook gets a refusal, not a stale AST. The hook re-resolves
+  the primary C file from its locator too (frontend milestone 16's
+  public revalidation, a `[from verified_extern]` request), so a cache
+  hit and a fresh elaboration agree after a source root is rebound. The image
+  check also resolves the
   current checked-in manifest and compares it with the frozen record
   (a pinned macro changed without regenerating the record is manifest
   drift, which a fresh `include_c` rejects), resolves the primary C file
@@ -596,7 +617,8 @@ them this repository establishes and which remain assumptions.
     itself discharge the value and effect premises of a closure that
     calls an ordinary `@[extern]`;
   - no callback from inline assembly: a pending inline-assembly block
-    with a `memory` clobber admits callbacks through its `AsmContract`
+    that may touch memory (the compiler's `asmMemory` predicate: a
+    `memory` clobber, or nonempty basic `asm`) admits callbacks through its `AsmContract`
     (compiler milestone 14), which neither the caller audit nor the
     foreign-call contracts cover, so the image check rejects such a
     block in a bound unit unless its contract admits no callback into
@@ -608,6 +630,12 @@ them this repository establishes and which remain assumptions.
 
 **Open for the implementing PRs** (implementation decisions, not
 design):
+- the milestone 1 PR: compiler issues #239 and #240 still describe
+  the plain `CImplements` interface and a lift with no statement change
+  beyond AbiMatch; they are brought up to the invariant-aware and
+  trace-aware interfaces this milestone needs, and the image-side trace
+  gate is reconciled with `lean-ffi-proofs`' scalar milestone, which
+  lists the trace-aware process-end outcome;
 - the milestone 7 PR: evidence for per-call ownership transfers that
   write no count (edges, held references and transfers in flight, as
   `lean-ffi-proofs` accounts for them), beyond attributed RC effects;

@@ -8,7 +8,8 @@ implementation. A build of Lean artifacts only does not run the native facet, an
 resolution, so neither is evidence that the image is what was proved; a separate image-check
 command relinks, checks the linked image and writes the copy to ship. There are two backends: C proved with
 [lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs)' `LeanCImplementsAll` (the
-area-quantified form of its `LeanCImplements`) and compiled by
+area-quantified form of its `LeanCImplements`), or from milestone 7 its concurrent counterpart (a `LeanCImplementsAll`
+binding stays sequential-only), and compiled by
 `lean-cc`, and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
 
 Bindings with closure arguments are conditional: their guarantee holds under stated premises
