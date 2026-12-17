@@ -1,8 +1,8 @@
 # verified_extern
 
 `@[verified_extern spec]` binds a Lean declaration to a foreign implementation that is proved to
-compute it. A Lake build then compiles exactly the proved implementation and checks the linked
-image. There are two backends: C proved with
+compute it. `lake build` compiles exactly the proved implementation; a separate image-check
+command relinks, checks the linked image and writes the copy to ship. There are two backends: C proved with
 [lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs)' `LeanCImplements` and compiled by
 `lean-cc`, and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
 
