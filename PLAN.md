@@ -71,8 +71,10 @@ approved; the text here states each answer.
 As in `lean-ffi-proofs`' PLAN.md: Apache-2.0 with `LICENSE` and `NOTICE`
 ("Lean FRO, LLC"), the same file header, the same sources and the same
 exclusion of verified C compilers and formal C semantics, Lean core and
-`Std` only (no Mathlib), the shared toolchain pin (now
-`leanprover/lean4:v4.37.0`), no `sorry`/`axiom`/project `@[extern]` in
+`Std` only (no Mathlib), the shared toolchain pin, per workspace
+(phase 0 stays on `leanprover/lean4:v4.37.0`; the C-enabled workspace
+adopts the producers' `v4.38.0-rc1` as a milestone 1 prerequisite,
+`core/lean-toolchain` included), no `sorry`/`axiom`/project `@[extern]` in
 anything a guarantee depends on, CI from the first implementation
 milestone (milestone 0) and green on `main` from then on, and the same
 working practice. Changes to this `PLAN.md` and `docs/TRUST.md` wait for
@@ -398,8 +400,10 @@ directories show, as `#asm_extern_info` does.
   again through the frontend's public revalidation, which owns the
   mapping and containment rules for both operands
   (kim-em/lean-c-frontend#200, *Rebuilds*), and checks its identity and
-  bytes against the frozen primary-source record (a root rebound to a
-  byte-identical tree can otherwise replay the recorded paths), and
+  bytes against the frozen primary-source record under that contract
+  (a changed logical identity, changed bytes or a containment failure
+  is drift; a checkout relocated with the same logical identity and
+  bytes passes, as the frontend accepts it), and
   checks that
   the checked-in expected record exists and equals the one frozen in the
   module, since a reused module could otherwise pass after the expected
@@ -441,7 +445,7 @@ source intake accepts (`lean-ffi-proofs`).
   ISO C with no matching flag (it ignores `restrict`, whose promise
   clang exploits; `lean-verified-c-compiler` milestone 14 lists each
   such place), the attribute rejects units that use the construct.
-  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Calls are not the only difference either: clang folds or substitutes calls to library functions it knows (`strlen("abc")` to `3` at `-O2`), while the C model records an external call governed by its contract, so a trace proof could describe a call the delivered code never makes; the consumer disables builtin substitution for every contract-governed function (`-fno-builtin`, or `-fno-builtin-NAME` for each), or shows that each substitution preserves every guarantee it exports (the result, memory effects and safety, not only the trace). Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports. Here the consumer is this facet, and it pins
+  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Calls are not the only difference either: clang folds or substitutes calls to library functions it knows (`strlen("abc")` to `3` at `-O2`), while the C model records an external call governed by its contract, so a trace proof could describe a call the delivered code never makes; the consumer disables builtin substitution for every contract-governed function (`-fno-builtin`, or `-fno-builtin-NAME` for each), or shows that each substitution preserves every guarantee it exports (the result, memory effects and safety, not only the trace). Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer trusts the resolved helpers to perform exactly the stores the model has, whichever trace option it takes, and either excludes such compiler-introduced helper calls from the trace it exports or restricts the trace guarantees it exports. Here the consumer is this facet, and it pins
   such a profile, `-fno-builtin` for contract-governed functions included.
   It takes the first choice for compiler-introduced helper calls: they
   are excluded from the trace it exports, and trusting clang includes
@@ -918,9 +922,10 @@ them this repository establishes and which remain assumptions.
     sequential-only entry is covered only through a checked lift of that
     entry's sequential proof to the concurrent semantics, which keeps
     its functional guarantee, or through concurrent safety evidence for
-    it with the preservation evidence `lean-ffi-proofs` milestone 5
-    states for safety-only composition (kim-em/lean-ffi-proofs#9, which
-    owns that rule), at both levels; safety evidence
+    it meeting `lean-ffi-proofs` milestone 5's full safety-only rule
+    (kim-em/lean-ffi-proofs#9, which owns it: preservation, the caller
+    frame, valid results and only traced out-of-memory ends), as the
+    acceptance and replay requirement at both levels; safety evidence
     does not transfer the postcondition, so such an entry is marked
     safety-only in the image inventory and the binding's documentation,
     with no functional guarantee in that image, and milestone 8's image
@@ -951,7 +956,11 @@ them this repository establishes and which remain assumptions.
     block in a bound unit unless its contract admits no callback into
     the units, at both levels (at `clang` too, since conformance to a
     contract that permits a callback does not establish the callback's
-    entry preconditions);
+    entry preconditions); at `lvcc` such a unit also waits for the
+    compiler's inline-assembly lowering and AbiMatch cases, which
+    kim-em/lean-verified-c-compiler#236 lists before its image corollary
+    admits it, so a source-admitted binding is not promised an image
+    guarantee before then;
   - inline assembly conforms to its declared `AsmContract`: forbidding
     callbacks does not show that the instructions keep the contract's
     memory and control-flow effects, which the compiler treats as
@@ -1023,7 +1032,7 @@ design):
   |---|---|
   | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); obtaining occurrence roles from real preprocessing, and origin-aware pruning, wait on `lean-c-frontend` 16 (kim-em/lean-verified-c-compiler#236 owns this row) |
   | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; and, for the frozen-AST exit's parity test, the compiler driver's pinned built-in preprocessing mode (kim-em/lean-verified-c-compiler#215), a transitive milestone 8 blocker, not a dependency of the `clang` exit |
+  | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; and, for the frozen-AST exit's parity test, the compiler driver's pinned-environment mode (kim-em/lean-verified-c-compiler#236's deliverable, built on #215's built-in preprocessing path; #236 owns both), a transitive milestone 8 blocker, not a dependency of the `clang` exit |
 
 ## Milestones
 
@@ -1091,7 +1100,9 @@ level for all of them.
      to v4.38.0-rc1 (kim-em/lean-verified-c-compiler#253) has merged;
      the lvcc CFrontend repin PR (to be opened), then a later repin to
      the frontend commit that completes milestone 16, are explicit
-     milestone 1 dependencies, scoped in kim-em/lean-verified-c-compiler#236
+     milestone 1 dependencies, with this repository's own adoption of
+     `v4.38.0-rc1` for the C-enabled workspace (its Lake toolchain and
+     `core/lean-toolchain`; phase 0's pin can stay), scoped in kim-em/lean-verified-c-compiler#236
      (milestone 14, *Prerequisites*, which owns that rule).
      `asm_extern`'s move (kim-em/asm_extern#121) and the adoption rule
      for workspaces that load it (kim-em/lean-c-frontend#200, milestone
