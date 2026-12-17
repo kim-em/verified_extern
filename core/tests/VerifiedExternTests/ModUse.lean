@@ -19,6 +19,7 @@ info: VerifiedExternTests.ModDef.dbl
   spec: VerifiedExternTests.ModDef.dbl.spec
   prototype: VerifiedExternTests.ModDef.dbl.prototype
   module: VerifiedExternTests.ModDef
+  compiler: clang
   test: "yes"
 -/
 #guard_msgs in #extern_info VerifiedExternTests.ModDef.dbl

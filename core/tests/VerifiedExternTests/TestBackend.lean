@@ -38,6 +38,7 @@ meta def testBackend : Backend where
   module := `VerifiedExternTests.TestBackend
   token := ""
   symbolPrefix := "vx_"
+  compilers := [`clang, `lvcc]
   check req := do
     let args := req.stmt.getAppArgs
     let sym ← strLit args[1]!
@@ -47,11 +48,32 @@ meta def testBackend : Backend where
       throwError "test backend: the statement is not about `{req.decl}`"
     let own? := if own == "-" then none else some <|
       ((own.splitOn ",").filterMap Own.ofString?).toArray
-    return { symbol := sym, own?, resultOwn? := Own.ofString? res,
+    -- A choice of compiler, as the C backend has: `clang` (the default) or `lvcc`.
+    let compiler := req.compiler?.getD `clang
+    unless [`clang, `lvcc].contains compiler do
+      throwError "test backend: unknown compiler `{compiler}`"
+    return { symbol := sym, own?, resultOwn? := Own.ofString? res, compiler? := some compiler,
              fields := [("test", Json.str "yes")] }
 
 verified_extern_backend VerifiedExternTests.test for VerifiedExternTests.TestImpl
 
+/-- A statement with no content, for a backend with no choice of compiler (as assembly has). -/
+@[expose] def TestFixed {α : Sort _} (_sym : String) (_f : α) : Prop := True
+
+meta def fixedBackend : Backend where
+  id := `VerifiedExternTests.fixed
+  name := "fixed"
+  head := ``TestFixed
+  module := `VerifiedExternTests.TestBackend
+  token := ""
+  symbolPrefix := "vx_"
+  check req := do
+    if let some c := req.compiler? then throwError "fixed backend: asked for the compiler `{c}`"
+    return { symbol := ← strLit req.stmt.getAppArgs[1]! }
+
+verified_extern_backend VerifiedExternTests.fixed for VerifiedExternTests.TestFixed
+
 meta initialize registerBackend { testBackend with token := VerifiedExternTests.test.registrationToken }
+meta initialize registerBackend { fixedBackend with token := VerifiedExternTests.fixed.registrationToken }
 
 end VerifiedExternTests
