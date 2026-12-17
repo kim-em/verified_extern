@@ -373,6 +373,12 @@ how far the guarantee reaches.
 
 - **`clang`** (the default). The facet compiles the frozen unit with the
   toolchain's clang at pinned flags (`-O2` and an allowlist). The
+  flags must match the profile the proof used: a unit proved under the
+  profile without strict aliasing gets `-fno-strict-aliasing`, a binding
+  requirement the facet checks. Where the C semantics defines more than
+  ISO C with no matching flag (it ignores `restrict`, whose promise
+  clang exploits; `lean-verified-c-compiler` milestone 14 lists each
+  such place), the attribute rejects units that use the construct. The
   guarantee: *the C is proved to compute the Lean definition*; that the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
@@ -666,9 +672,11 @@ them this repository establishes and which remain assumptions.
   - the environment (Lean's runtime and the host) makes progress on its
     own work and keeps its contracts;
   - for bindings that use floating point, the compiler's
-    floating-point environment premise: a live caller enters with the
-    default rounding mode and no flush-to-zero, which Kraken does not
-    model, so neither AbiMatch nor the environment contracts catch it
+    floating-point environment premise: the default MXCSR control bits
+    (rounding, flush-to-zero, denormals-are-zero, exception masks) and
+    the default x87 control word at every transfer into compiled code,
+    the entry and every return from a foreign call, which Kraken does
+    not model, so neither AbiMatch nor the environment contracts catch it
     (`lean-ffi-proofs` lists the same premise);
   - stack exhaustion stays a possible witnessed fault, unless a
     stack-bound certificate is proved;
@@ -710,8 +718,12 @@ them this repository establishes and which remain assumptions.
     of sequential-only entries also run on one thread or are ordered by
     a happens-before edge: two such calls writing a private `static`
     one after the other through a relaxed handoff still race, so
-    non-overlap alone does not give the data-race-free premise. That is
-    a premise stated to users. A process end initiated by another
+    non-overlap alone does not give the data-race-free premise. The
+    safe-publication premise above applies to sequential-only entries in
+    a concurrent image too (a `ByteArray` handed over through a relaxed
+    store before a sequential-only call, with no overlap, is still a
+    race without the happens-before edge). That is a premise stated to
+    users. A process end initiated by another
     thread (its allocation failing) is an environment outcome, not one
     of the bound call's `ends`, and the concurrent image theorem must
     distinguish the two (`lean-ffi-proofs` milestone 5's request);
