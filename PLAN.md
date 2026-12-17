@@ -145,7 +145,9 @@ before Lean compiles the declaration, checks the preliminary lowering
 under a temporary extern registration, and the reader checks it
 definitively against EmitC's projection of the persisted final IR
 signature: its parameter list with erased and void parameters dropped,
-as `EmitC` drops them; the erased entries are checked only in the
+as `EmitC` drops them, and its result, so the certificate's result
+classification (boxed or scalar, and which scalar) must match EmitC's
+result type too; the erased entries are checked only in the
 separate ownership classification,
 or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
@@ -301,8 +303,11 @@ directories show, as `#asm_extern_info` does.
   clang's preprocessor need not give the same program (a raw clang
   invocation gives `__FILE__` a different string from the frontend's
   logical path, so `sizeof(__FILE__)` could differ from the value
-  proved). It compiles the frontend's `--emit=c` printing of the
-  post-intake frozen AST, at the pinned frontend and with the pinned
+  proved). It compiles the frontend's printing of the post-intake frozen
+  AST through a checked AST-to-C operation that the CLI shares (it
+  takes an AST, never source, and returns the printer's refusals as
+  errors; a `[from verified_extern]` request on #200), with a facet
+  fixture that exercises a refusal, at the pinned frontend and with the pinned
   clang flags, so clang's input is a function of the proved AST; the
   printer's round trip (`lean-c-frontend`'s Testing 2 and 6, run with
   clang as well as GCC for this profile) is the evidence, and the
@@ -673,7 +678,12 @@ them this repository establishes and which remain assumptions.
     toolchain's own C compiler, not `lean-cc`, so nothing here proves
     that relation; it rests on that compiler following the SysV ABI for
     the checked prototype, a trusted premise that `docs/TRUST.md`
-    states. That covers registers and addresses, not the shared memory
+    states. For a narrow result (`UInt8`, `UInt16`, `Bool`) the caller
+    compiled by clang can rely on its extension to 32 bits, which the
+    compiler's theorem does not observe (it sees the result-width bits,
+    `docs/PROFILE.md` there), so at the `lvcc` level such signatures are
+    refused until the compiler's theorem or the image check covers the
+    extension (a `[from verified_extern]` request). That covers registers and addresses, not the shared memory
     behind them. The live shared-memory correspondence is a separate,
     trusted premise: that the memory at those addresses matches the
     source entry state AbiMatch relates (each object a live block of
@@ -798,6 +808,12 @@ them this repository establishes and which remain assumptions.
     foreign-call contracts cover, so the image check rejects such a
     block in a bound unit unless its contract admits no callback into
     the units;
+  - inline assembly conforms to its declared `AsmContract`: forbidding
+    callbacks does not show that the instructions keep the contract's
+    memory and control-flow effects, which the compiler treats as
+    trusted, so a bound unit with inline assembly carries this as an
+    explicit premise of its guarantee, reported by the binding, at both
+    levels;
   - for threaded bindings, totality only under fair scheduling of the
     invocation's thread together with the runtime's progress; without
     it the shipped guarantee is safety and correctness on return, as
@@ -962,7 +978,12 @@ level for all of them.
    ownership check, and the lint on a planted `b_lean_obj_arg` against
    an owned parameter (its copy path assumes `LEAN_ABORT_ON_NONLINEAR`
    unset, *The trust story*). Needs: `lean-ffi-proofs` milestone 4 (`xorInto`
-   and `reuses`). At the `lvcc` level (milestone 8), the image-checked
+   and `reuses`), and so, at both levels, source-level evidence on
+   successful return: the compiler's source theorem carries the call's
+   allocator events and an allocation-complete trace on normal return,
+   not only for `ends` (compiler milestone 14's first exit; a `[from
+   verified_extern]` request on #236), since the `reuses` proof needs
+   it. Only its transfer to the image waits for milestone 8. At the `lvcc` level (milestone 8), the image-checked
    no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
    the same final heap and allocation view as an in-place call), a
@@ -987,7 +1008,12 @@ level for all of them.
 6. **Shared objects** (phase 5). Externs in shared libraries for
    `precompileModules`. At the `lvcc` level (milestone 8) this needs
    `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared
-   objects; the gate below applies to both levels. Lake also loads per-module
+   objects; the gate below applies to both levels. At the `clang` level
+   too, its cross-module fixture needs `visibility("default")` (written
+   or from `LEAN_EXPORT`), which the fixed source configuration refuses
+   until compiler milestone 14's link interop, and its link paths use
+   the compiler's checking wrapper; both are explicit blockers of this
+   milestone at both levels. Lake also loads per-module
    dynamic libraries for imports within the same library
    (`Module.fetchImportLibs`). On Linux, the supported platform, these
    are load-order dependencies, not link inputs: Lake does not link a
@@ -1049,7 +1075,12 @@ level for all of them.
    relaxed-atomic RC change in a Lean release,
    `lean-verified-c-compiler` milestone 10's concurrency theorem; a
    `[from verified_extern]` request that milestone 5 publish these
-   before its image-level part), and,
+   before its image-level part), including the source-side atomic
+   effects of the separately built runtime (`lean_dec_ref_cold`'s
+   acquire-release final drop), which `lean-ffi-proofs` supplies as
+   contracts over the compiler milestone 10 foreign-operation model
+   (ordered loads, stores and RMWs); only their transport to machine
+   events waits for milestone 8's corollary, and,
    for the closure binding, the compiler bridge for pointer-containing
    foreign storage (compiler #24) with the entry-coverage proof built on
    it: a captured heap-backed `ByteArray` is a pointer stored inside
