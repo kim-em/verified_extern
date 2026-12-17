@@ -292,12 +292,13 @@ directories show, as `#asm_extern_info` does.
   and so is the built-in preprocessor accepting the toolchain's bundled
   Clang header root that `lean-ffi-proofs`' profile pins for
   `<stdatomic.h>` (kim-em/lean-c-frontend#213), or a compatible
-  alternate profile. If that root also supplies `<stddef.h>`, milestone
-  8's full frozen-AST intake needs the compiler's intake exception for
-  the bundled `max_align_t` spelling (today's matches GCC's only;
-  compiler #236 requires it only for its own fixtures when they use
-  that root), a milestone 8 prerequisite; otherwise the profile names a
-  compatible `<stddef.h>` provider. The pinned profile includes
+  alternate profile. If that root also supplies `<stddef.h>`, the
+  compiler's exception for the bundled `max_align_t` spelling (today's
+  matches GCC's only) belongs with the written-alignment check, which
+  runs on recorded source facts and so serves source parity, not the
+  `lvcc` gate (kim-em/lean-verified-c-compiler#293 section 5;
+  kim-em/lean-ffi-proofs#9 says the same); the AST's effective layout
+  still has to pass intake. The pinned profile includes
   `-DNDEBUG` at elaboration, since a flag given only when generating the
   object cannot change a frozen AST. For the same reason a unit whose
   entries use `LEAN_EXPORT` gets `-DLEAN_EXPORTING` in its pinned
@@ -1235,8 +1236,9 @@ level for all of them.
    trace excludes allocations a foreign call does not share (transient
    temporaries, blocks kept in a private cache) and calls to allocators
    defined in a linked unit, a path claimed allocation-free also needs
-   every reachable contract to report such allocations or rule them
-   out, and its allocators to be outside the linked units (or separate
+   every reachable contract to rule such allocations out (reporting one
+   would need a compiler trace extension: today the trace cannot report
+   a private allocation without exposing its block, #236), and its allocators to be outside the linked units (or separate
    evidence for them), at both levels. At the `lvcc` level (milestone 8), the image-checked
    no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
@@ -1457,7 +1459,13 @@ level for all of them.
    later repin to the frontend commit that completes milestone 16),
    since milestone 1 binds occurrence-bearing artifacts and #293's
    interim classifier can keep different definitions; this needs the
-   origins, not #236's source-parity exit. The frozen-path checks that
+   origins, not #236's source-parity exit. The proofs are reused
+   unchanged only where both levels' intakes give the same post-intake
+   unit: a fixture whose system-header pruning differs (the first-exit
+   intake keeps a definition whose origin it cannot establish, which
+   `origins` mode prunes) is recertified over the `lvcc` unit, since
+   #293's checker rejects a different post-intake list even when the
+   bytes match. The frozen-path checks that
    consume recorded source facts (a written GNU case range and the
    like) protect the source-to-AST correspondence, outside the theorem,
    so #293 does not gate the `lvcc` guarantee on them: replay runs the
