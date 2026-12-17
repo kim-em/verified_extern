@@ -696,8 +696,11 @@ them this repository establishes and which remain assumptions.
     (rounding, flush-to-zero, denormals-are-zero, exception masks) and
     the default x87 control word at every transfer into compiled code,
     the entry and every return from a foreign call, which Kraken does
-    not model, so neither AbiMatch nor the environment contracts catch it
-    (`lean-ffi-proofs` lists the same premise);
+    not model, so neither AbiMatch nor the environment contracts catch it;
+    and that no foreign component's observable behaviour depends on the
+    floating-point status flags compiled code leaves behind (a callee
+    branching on `fetestexcept`), the floats design's second premise
+    (`lean-ffi-proofs` lists the same premises);
   - stack exhaustion stays a possible witnessed fault, unless a
     stack-bound certificate is proved;
   - no other thread acts during a call. The proofs are sequential. An
