@@ -461,7 +461,10 @@ source intake accepts (`lean-ffi-proofs`).
   dynamic executable can still load another provider (eager binding
   changes when resolution happens, not which provider wins), so that
   the audited resolution holds when the program runs is a premise
-  stated to users, for ordinary shipped executables as well as in a
+  stated to users, for the compiler-introduced helpers and equally for
+  every ordinary external function and data reference the relink audit
+  checks (each must resolve at run time to the audited provider or to
+  one meeting the same contract), for ordinary shipped executables as well as in a
   loader scope outside Lake (an `RTLD_GLOBAL` plugin, an embedding
   executable); the helpers are excluded from the exported trace on the
   strength of that premise. The guarantee: *the C is proved to compute the Lean definition*; that the
@@ -629,6 +632,10 @@ The selector:
   as compiler #236's invariant-relative `toImage` requires), on the `lvcc` image's layout
   proofs (`AreaAdmissible` and footprint coverage for every allowed
   loader placement, which the per-entry certificates do not depend on),
+  on the adaptation proofs of every binding with a custom spec or
+  representation (that its spec implies `LeanFnSpec.of`, and that its
+  representation agrees with the canonical `LeanRepr`), which tie the C
+  theorem to the bound Lean function without being its dependencies,
   and on the coverage proof the
   reader uses to show that live Lean calls meet the bound theorem's
   entry conditions (its scalar placement condition included), all
@@ -1425,7 +1432,13 @@ level for all of them.
    allocation failure told from another thread's process end), which
    the corollary and source-level composition do not supply; and, for
    the mixed-level shared-library fixture, the checking wrapper's
-   combined mode (both checks, with all restore inputs, #236); and, for
+   combined mode (both checks, with all restore inputs, #236), and, for
+   any milestone 6 example carried into this milestone whose `lvcc`
+   references need load-time providers, the handoff that makes the
+   importer gate's resolution of the actual ordered load scope evidence
+   for the `lvcc` theorem's linking premise (a `[from verified_extern]`
+   request on #236); without it, such references are excluded at the
+   `lvcc` level; and, for
    the milestone 3 ByteArray map (whose `lean_alloc_sarray` keeps a
    panic-branch string literal), the compiler's verified string-literal
    lowering, which the `clang` exit does not need (it uses the

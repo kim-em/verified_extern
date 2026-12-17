@@ -19,8 +19,9 @@ refused unless they carry caller-safety evidence (the safety-only rule of
 [lean-ffi-proofs#9](https://github.com/kim-em/lean-ffi-proofs/pull/9), which owns it).
 
 The guarantee of a shipped image holds under the trust conditions of PLAN.md, *The trust story*
-(for example, that the running process resolves a clang-introduced `memset` call to the audited
-provider). Bindings with closure arguments are conditional too: their guarantee holds under stated
+(for example, that the running process resolves each external reference the audit checked, a
+clang-introduced `memset` call or an ordinary one, to the audited provider or one meeting the same
+contract). Bindings with closure arguments are conditional too: their guarantee holds under stated
 premises on the closure.
 
 **Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
