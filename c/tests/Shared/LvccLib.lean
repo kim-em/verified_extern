@@ -4,9 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
 
-/-! MUST FAIL (scripts/c-backend.sh) when it is linked as a shared library: `CRejectLvccShared:shared`
-and `Shared.LvccLib:dynlib` would export `vx_shared_lvcc`, whose visibility lean-cc cannot hide,
-so the `verified_extern.o` facet refuses those fetches. The library itself builds. -/
+/-! MUST FAIL (scripts/c-backend.sh) in an archive or a shared library: `CRejectLvccShared:static`,
+`:static.export` and `:shared`, and `Shared.LvccLib:dynlib`, would take `vx_shared_lvcc`, whose
+visibility lean-cc cannot hide, so the `verified_extern.o` facet refuses those fetches. The
+module's own facet, and the library's Lean build, succeed. -/
 
 namespace Shared.LvccLib
 

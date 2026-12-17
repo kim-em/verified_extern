@@ -35,7 +35,8 @@
 #   - for an `lvcc` unit, on a scratch copy of the difftest's request: an AST record changed after
 #     the facet checked it; a tampered record whose new digest the facet record is edited to give
 #     (lean-cc's own check refuses it); another unit's record for the object (a record that does not
-#     match its object); a lean-cc other than the one that compiled the unit; a facet record that
+#     match its object); a lean-cc other than the one that compiled the unit (with its own digest
+#     in the request, or with the recorded one, so that only the file's digest differs); a facet record that
 #     names `clang` for an `lvcc` binding (a compiler downgrade); a facet record whose unit digest
 #     alone is changed; and `-rdynamic` with an `lvcc` unit.
 # The attribute's and the facet's must-fail fixtures (among them a non-standard axiom, an
@@ -253,12 +254,14 @@ elif kind == "unitsha":
     rec["lvcc"]["unitSha256"] = ("1" if d[0] != "1" else "2") + d[1:]
 elif kind == "rdynamic":
     req["exeOnlyLinkArgs"] = ["-rdynamic"]
-elif kind == "leancc":
+elif kind == "leancc" or kind == "leanccbytes":
     copy = f"{tmp}/lean-cc"
     shutil.copyfile(req["leanCc"]["path"], copy)
     open(copy, "ab").write(b"\0")
     req["leanCc"]["path"] = copy
-    req["leanCc"]["sha256"] = sha(copy)
+    # `leanccbytes`: the request still claims the digest the facet recorded, so only the digest of
+    # the file on disk differs.
+    if kind == "leancc": req["leanCc"]["sha256"] = sha(copy)
 recFile = f"{tmp}/unit-{kind}.json"
 json.dump(rec, open(recFile, "w"))
 u["record"] = recFile
@@ -269,6 +272,7 @@ for spec in "changed:the AST record $tmp/mix.vcc.json of \`Examples.Mix\` does n
     "tampered:lean-cc refuses the AST record $tmp/mix.vcc.json for the unit object" \
     "mismatch:lean-cc refuses the AST record" \
     "leancc:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`" \
+    "leanccbytes:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`" \
     "unitsha:lean-cc's check of the AST record of \`Examples.Mix\` does not print the unit digest its facet recorded" \
     "downgrade:the manifest of \`Examples.Mix.mix\` selects the compiler \`lvcc\`, but the facet compiled the unit of \`Examples.Mix\` with \`clang\`" \
     "rdynamic:the link exports its symbols (\`-rdynamic\`, for \`supportInterpreter\`), but the unit of \`Examples.Mix\` is compiled by lean-cc"; do

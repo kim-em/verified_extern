@@ -61,7 +61,10 @@ On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c
   a macro such as `__PIE__` that the two compilers would predefine differently), and no builtin
   but the fixed-arithmetic ones both compilers agree on (`lvccBuiltins`: the byte swaps, the bit
   counts, the generic overflow builtins and `__builtin_unreachable`; not `__builtin_constant_p`,
-  which clang at `-O2` and lean-cc fold differently). The staged snapshot is passed as `./<name>`.
+  which clang at `-O2` and lean-cc fold differently); the unit may name such a builtin only to
+  call it, never declare or define it (clang would take the unit's declaration, lean-cc the
+  builtin), nor declare any other reserved name, which the gate's AST dump shows. The staged
+  snapshot is passed as `./<name>`.
   `lean-cc --check-ast-record` must accept the record for the object, whose producer digest must
   be the pinned file's. `unit.json` records the compiler, the pin, the record's digest, the
   post-intake unit's digest, the proof identity (`identity.json`, `AstRecord.identity`) and its
@@ -71,42 +74,59 @@ On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c
   snapshots, gate, compile, scans), and publishes the object with its record `unit.json` (and the
   AST record and identity) by renaming it to a directory named by the digest of that record, whose
   path Lake gets: a concurrent build cannot substitute a file, and a comment-only edit gets its
-  own record. The staged snapshot and the facet's declarations sit at paths their bytes give, so
+  own record. A publication is reused only if its object, record and identity still have the
+  digests its name and record give. The staged snapshot and the facet's declarations sit at
+  paths their bytes give (a directory named by a fixed-length digest of the name and bytes), so
   unchanged inputs give byte-identical objects, records, identities and traces (checked by
   building twice).
 - The pin: `c/lean-cc-rev`, built by `scripts/lean-cc-pin.sh` (at that commit's own toolchain,
   ignoring `ELAN_TOOLCHAIN`) into `c/.lake/lean-cc/<rev>/` with `pin.json` (`rev`, `tree`,
   `sha256`, `toolchain`, `version`); the facet runs that file only, after checking its digest (no
-  path or variable). The installer and its installation are a trusted provisioning boundary.
+  path or variable). The installer and its installation are a trusted provisioning boundary. The
+  one exception is the fixture library `CLvccPin`, whose modules alone read the fixed scratch root
+  `c/.lake/lean-cc-fixture/<rev>/`, so the wrong-pin fixtures never touch the live installation.
 - The image check (link audit) takes mixed images: each unit's compiler must be the one its
   bindings' manifests select, and an `lvcc` unit's record must still have its digest and pass the
   pinned `lean-cc`'s check again. Its level stays `clang`: image-checked at `lvcc` is milestone 8.
-- Dynamic exports: `lean-cc` cannot hide the verified symbols, so the facet `verified_extern.o`, a
-  check of each fetch of the unit object, refuses an `lvcc` unit fetched for a library's `:shared`,
-  a module's `:dynlib` (`precompileModules`), `:static.export`, a link with `supportInterpreter`,
-  or a link whose own `moreLinkArgs`/`weakLinkArgs` export symbols (`-rdynamic`, `-Wl,-E`, …); the
-  link diagnosis and the image check also refuse `supportInterpreter`/`-rdynamic`. Not covered: a
-  link outside Lake of the object or of its `:static` archive.
+- Dynamic exports: `lean-cc` cannot hide the verified symbols. The image check is the
+  authoritative refusal (`supportInterpreter`, `-rdynamic` and the like); the facet's guards on
+  each fetch of the unit object are best-effort. They admit only Lake's own link of an executable
+  without exported symbols (`linkInfo` without export, and no `moreLinkArgs`/`weakLinkArgs` that
+  export or may: `-rdynamic`, `-Wl,-E`, response files, `--config` files) and a direct build of
+  the facet; they refuse a library's `:static` (an archive cannot record how it will be linked:
+  `moreLinkObjs` can put it in an exporting link), `:static.export`, `:shared`, a module's
+  `:dynlib` (`precompileModules`) and anything else. So an `lvcc` unit lives in a library of its
+  own (`ExamplesLvcc`, `CAcceptLvcc`), never in one whose archive is built.
 - `--min-level lvcc` (the reader) accepts the `lvcc` bindings and refuses the `clang` ones.
 - Examples: `Examples.Mix` (phase 0's function, a file unit with a quoted include) and
-  `Examples.Rotl` (inline, with a `static` helper), linked by Lake's own PIE link with four clang
-  units into `c_examples_difftest` (six bindings, zero disagreements), which is image-checked,
-  replayed and run from its checked image. `Accept.LvccView` builds only if `lean-cc` compiles
-  clang's view (no host `<stdio.h>`, clang's `__PIE__` and `__OPTIMIZE__`); `Accept.LvccAt`, in
-  the file `@lvcc_at.c`, calls allowed builtins.
+  `Examples.Rotl` (inline, with a `static` helper), in the library `ExamplesLvcc`, linked by
+  Lake's own PIE link with four clang units into `c_examples_difftest` (six bindings, zero
+  disagreements), which is image-checked, replayed and run from its checked image. In
+  `CAcceptLvcc`, `Accept.LvccView` builds only if `lean-cc` compiles clang's view (no host
+  `<stdio.h>`, clang's `__PIE__` and `__OPTIMIZE__`); `Accept.LvccAt`, in the file `@lvcc_at.c`,
+  calls allowed builtins.
 - Must-fail: a unit outside `lean-cc`'s slices (a thread-local object, refused with `lean-cc`'s
   error naming it), a unit that includes `lean.h`, a unit naming a reserved identifier (`__PIE__`),
-  a unit calling `__builtin_constant_p`, one unit with two compilers, an `lvcc` binding in a
-  `supportInterpreter` executable, in an executable with its own `-rdynamic`, in a library's
-  `:shared` and in a module's `:dynlib`, the text anchor edited (another tag, another offset, a
-  second copy, a global one, another name at the function), a wrong pin (another digest, another
-  commit), an AST record changed after the facet, a tampered record with its digest updated,
-  another unit's record for the object, another `lean-cc`, an `lvcc` unit relabelled `clang`, a
-  changed unit digest alone, and `-rdynamic` with an `lvcc` unit at the image check.
+  a unit calling `__builtin_constant_p`, a unit declaring `__builtin_popcount`, a unit with an
+  unused local (the gate's `-Werror`), one unit with two compilers, an `lvcc` binding in a
+  `supportInterpreter` executable, in an executable with its own `-rdynamic` or `--config=` file,
+  in a library's `:shared`, `:static` and `:static.export` (both archives in one invocation, with
+  the unit's own facet still built) and in a module's `:dynlib`, the text anchor edited (another
+  tag, another offset, a second copy, a global one, another name at the function, another symbol
+  type, another section), a wrong pin in a scratch copy of the installation (another digest,
+  another commit), a publication with a damaged identity (not reused), an AST record changed
+  after the facet, a tampered record with its digest updated, another unit's record for the
+  object, another `lean-cc` (another path, and changed bytes under the recorded digest), an
+  `lvcc` unit relabelled `clang`, a changed unit digest alone, and `-rdynamic` with an `lvcc` unit
+  at the image check. A regression: a comment-only edit of a clang unit gives the same object
+  bytes under a new record and key, leaving the first publication intact.
 
 Not covered: nothing compares the record's proof identity with the unit a proof is about until
 the stand-ins give way to the frontend's elaborated unit and `C.CImplements`; and `lean-cc` has no
-PIC yet, so an `lvcc` unit is for executables (compiled with `-fno-pie`, linked into Lake's PIE).
+PIC yet, so an `lvcc` unit is for executables (compiled with `-fno-pie`, linked into Lake's PIE);
+and a link outside Lake of an `lvcc` object can export its symbols with nothing to refuse it but
+the image check, if it is run. The real fix is `lean-cc` supporting `-fvisibility=hidden`
+(decision 14, to request upstream if approved).
 
 ## Milestone 0: lean-cc into asm_extern
 

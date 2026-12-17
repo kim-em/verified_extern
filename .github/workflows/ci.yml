@@ -120,14 +120,15 @@ jobs:
       - name: Build the pinned lean-cc
         run: scripts/lean-cc-pin.sh
 
-      # `Examples:static` runs every example's `verified_extern.o` facet, not only those of the
-      # modules the two executables import.
+      # `Examples:static` runs every clang example's `verified_extern.o` facet, not only those of
+      # the modules the two executables import; the `lvcc` examples (`ExamplesLvcc`, whose units an
+      # archive may not take) run theirs through `c_examples_difftest`'s link.
       - name: Build the library, the tools and the examples
         working-directory: c
         run: |
           lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units \
             verified_extern_c_imagecheck verified_extern_c_replay \
-            Examples Examples:static c_examples_demo c_examples_difftest c_examples_unreferenced \
+            Examples ExamplesLvcc Examples:static c_examples_demo c_examples_difftest c_examples_unreferenced \
             c_examples_postponed \
             2>&1 | tee build.log
           ! grep -E '^warning:' build.log
