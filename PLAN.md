@@ -101,15 +101,25 @@ or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature: every value a Lean caller
 can pass is in its instance's domain (a small-only `Nat` is not), and the
-result's instance represents every output. The attribute and the reader
-both check all of this. The assembly backend keeps `asm_extern`'s own check, which
+result's instance represents every output. The representation must
+also be the one Lean actually uses at the final IR signature: the
+canonical `LeanRepr` instances of `lean-ffi-proofs` (built in, or
+derived from `ctorLayoutExt`), or an instance proved to agree with them,
+as `asm_extern` requires for its calling-convention instance. A
+nonstandard instance could be total and still read the caller's bytes
+differently. The spec must also permit no process end other than those
+`LeanFnSpec.of` permits (the out-of-memory panic). The attribute and the
+reader both check all of this. The assembly backend keeps `asm_extern`'s own check, which
 ties `Implements` to the prototype.
 
 **Verified symbols are reserved.** Across the full set of linked modules,
-no ordinary `@[extern]` or `@[export]` entry and no other
-`@[verified_extern]` may name a verified symbol. The reader audits every
-module, as `asm_extern`'s reader does for its namespace. A downstream
-module that declares the symbol with another signature fails the build.
+no ordinary `@[extern]` or `@[export]` entry, no inline `@[extern]`
+pattern, and no other `@[verified_extern]` may name a verified symbol. An
+inline pattern can mention the symbol without declaring an entry of that
+name, so inline patterns that mention a verified symbol are rejected in
+checked callers. The reader audits every module, as `asm_extern`'s
+reader does for its namespace. A downstream module that declares the
+symbol with another signature fails the build.
 
 **The backend registry.** An environment extension maps a statement's
 head constant to a backend: its checks, its manifest fields, and its
@@ -188,9 +198,12 @@ directories show, as `#asm_extern_info` does.
   documented. When the facet is missing, the facet itself never runs, so
   the diagnosis comes from an independent check, as `asm_extern`'s
   `facetcheck` does. It runs from this package on every executable the
-  image check links, and names the missing setup. A library-only build,
-  or a call within the same module, falls back to the ordinary linker
-  diagnostic for the missing symbol.
+  image check links, and names the missing setup. A library-only build
+  can succeed with the facet missing, since Lake may stop at Lean
+  artifacts or build a static archive without resolving symbols. The
+  omission is then reported only at a later link that needs the extern,
+  by the ordinary linker diagnostic for the missing symbol, as it is for
+  a call within the same module.
 - **Build levels**, as in asm_extern: *object-built* (`lake build`),
   *image-checked*, *replay-checked*.
 
@@ -206,8 +219,11 @@ directories show, as `#asm_extern_info` does.
   `moreLinkArgs`, which `asm_extern`'s configuration check requires to
   be empty. It then checks:
   - the link inputs: this driver owns the audit. It admits Lean's caller
-    objects, C objects only through their verified unit records, and
-    `asm_extern.o`. It then runs the backends' checks (`asm_extern`'s own
+    objects, C objects only through their verified unit records,
+    `asm_extern.o`, and an allowlist of the pinned toolchain's own
+    inputs: startup objects, the Lean runtime and the system libraries,
+    as `asm_extern` allows them. Allowlisted inputs are still audited:
+    none may define or reference a verified symbol. It then runs the backends' checks (`asm_extern`'s own
     link-input audit would refuse `verified_extern.o`, so it is not used
     for mixed images);
   - for C units: `lean-cc`'s standalone image check against their unit
@@ -234,10 +250,13 @@ directories show, as `#asm_extern_info` does.
 on generated inputs. Extended here:
 - object arguments of every supported type, built by Lean code, the
   runtime and compaction;
-- results compared against the prototype's with `==`, except floats,
-  which are compared by bits with a canonical expected NaN, as
-  `asm_extern` does; a type whose `BEq` does not capture the contract
-  names its comparator;
+- results compared with the bound spec's comparator. That is `==` by
+  default. Floats are compared by bits, except NaN results: a C
+  binding's spec permits the NaN payloads `lean-hardware-float`'s C view
+  allows, so any permitted NaN is accepted. The canonical expected NaN
+  applies only to assembly externs, whose `asm_extern` contract requires
+  it. A type whose `BEq` does not capture the contract names its
+  comparator;
 - after each call, an RC check in a counting build of the runtime. It
   checks `lean-ffi-proofs`' `RCBalanced` relation on the counts before
   and after, with that relation's cases: for surviving counted objects,
@@ -305,7 +324,9 @@ them this repository establishes and which remain assumptions.
     transports it to one common admitted environment
     (`LeanCImplements.transport`), so `toImage` applies to the linked
     program, not just to each unit alone;
-  - `StartupOK` for the linked units' static initialisers.
+  - `StartupOK` for the exact linked C unit list's static initialisers.
+    The image check requires this proof for the unit list it links, and
+    the replay inventory includes it.
 - **Assumptions:**
   - Lean's callers satisfy the top-level contract: valid objects and
     sound counts;
@@ -367,9 +388,13 @@ them this repository establishes and which remain assumptions.
      reader's support for foreign TLS (compiler milestone 9), because
      Lake's default executable link contains the Lean runtime's
      `PT_TLS`, even for a scalar extern; `lean-ffi-proofs` milestone 1's
-     `LeanFnSpec.of` and `LeanCImplements.transport`;
+     `LeanFnSpec.of` with its coverage proofs, `LeanCImplements.link`
+     and `.transport`, which lean-ffi-proofs#1 adds to that plan. These
+     are tracked as producer deliverables, and this milestone waits for
+     their publication;
      `lean-c-frontend` milestone 16 (`include_c`, the expected record,
-     and the typedef-name field that milestone 2 reads). Compiler
+     and the typedef-name field that milestone 2 reads). This milestone
+     also requires a checked `StartupOK` proof for the linked unit list. Compiler
      milestone 14 and frontend milestone 16 are proposed in
      kim-em/lean-verified-c-compiler#236 and kim-em/lean-c-frontend#188.
      `STATUS.md` lists each under `Waiting on` until its interface is
@@ -414,20 +439,37 @@ them this repository establishes and which remain assumptions.
    ones it imports (`linkDeps` is off): it loads them in import order,
    and symbols resolve across the loaded set. So the check models that
    load order and resolution, and every call to a verified symbol must
-   resolve to a checked image. Libraries are gated before Lake loads
-   them: both library link paths go through the compiler's checking link
-   wrapper (milestone 14), which checks a library before Lake sees it,
-   since `Module.fetchImportLibs` loads an imported module's library
-   while building the importer, before any separate check could run. Exit: a `precompileModules` package with a C extern,
+   resolve to a checked image. Lean loads plugins with `RTLD_GLOBAL`, so
+   a library loaded elsewhere in the process could affect resolution.
+   That no other loaded library defines a verified symbol is therefore a
+   premise of the shared-image guarantee, and the gate checks it over
+   the libraries Lake builds and loads for the package. Libraries are
+   gated before Lake loads them, since `Module.fetchImportLibs` loads an
+   imported module's library while building the importer, before any
+   separate check could run. Both library link paths go through the
+   compiler's checking link wrapper (milestone 14). As there, the
+   artifact's trace includes the checker and its inputs, and a library
+   reused locally or restored from the cache is checked again before it
+   is loaded. On the pinned Lake, the built-in module and library shared
+   facets both link through `buildLeanSharedLibSync`, which calls
+   `getLeanCc`, not a per-target wrapper, and a separate custom target
+   would not intercept imports. So a supported Lake hook for both paths
+   is an explicit dependency of this milestone: a Lake change, drafted
+   for the human, as for any upstream proposal. Exit: a `precompileModules` package with a C extern,
    image-checked as a shared library, a test in which a same-library
-   import loads the checked module library, and a mismatch test that
-   fails before the importer loads the library.
+   import loads the checked module library, and mismatch tests, on a
+   fresh link and on a cache hit, that fail before the importer loads
+   the library.
 7. **Threads, closures and thunks** (phase 5). Signatures with closures
    and thunks, and externs on multi-threaded objects. Needs:
    `lean-ffi-proofs` milestone 5 (the closure and thunk contracts, the
    relaxed-atomic RC change in a Lean release,
-   `lean-verified-c-compiler` milestone 10's concurrency theorem, and
-   its concurrent per-call image guarantee). Exit: an extern that
+   `lean-verified-c-compiler` milestone 10's concurrency theorem).
+   Milestone 10 promises a concurrency refinement theorem, not a
+   concurrent `CImplements.toImage`. So the concurrent per-call corollary,
+   covering Lean's relaxed RC operations, is a separate producer
+   deliverable (a `[from verified_extern]` request), and threaded
+   examples are not marked image-checked until it is published. Exit: an extern that
    applies a closure argument, an extern that forces a thunk, and an
    extern called from several threads on shared objects, each bound,
    image-checked and difftested.
