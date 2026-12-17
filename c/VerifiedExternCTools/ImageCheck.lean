@@ -22,9 +22,14 @@ does the rest (PLAN.md, *Merged image check and replay*):
    and the record holds those digests.
 1. **The unit objects.** Each linked `verified_extern.o` must have the SHA-256 its facet recorded
    (`unit.json`), and its record the verified symbols and the source hashes that the inventory
-   (the bindings of every linked module, as the reader accepted them) gives its module; it defines
-   no global symbol other than those, each once as a function, and refers to no verified symbol.
-   Every linked module with a C binding must have its unit object linked.
+   (the bindings of every linked module, as the reader accepted them) gives its module, and the
+   compiler (`clang` or `lvcc`) that the manifests of those bindings select; it defines no global
+   symbol other than those, each once as a function, and refers to no verified symbol. Every linked
+   module with a C binding must have its unit object linked. A link with `-rdynamic` may have no
+   `lvcc` unit (its symbols would be exported). For an `lvcc` unit (milestone 1b), its
+   AST record must have the digest the facet recorded, and the pinned `lean-cc` (named by the
+   request, with the digest the facet recorded) must accept it for the object again
+   (`--check-ast-record`), printing the unit digest the facet recorded.
 2. **The callers.** Each caller object is byte-identical to its checked recompilation (made by the
    script, which pins its SHA-256 in the request), defines no symbol with a verified prefix, and
    refers only to verified symbols of the inventory.
@@ -58,7 +63,9 @@ the outputs of an earlier run, so a run that fails leaves no image and no record
 
 At the `clang` level nothing ties an object's bytes to the proof: the guarantee is that the C is
 proved, and that the image links exactly the units the facet compiled from the proved C, and
-callers that Lean compiled from the checked modules.
+callers that Lean compiled from the checked modules. An `lvcc` unit's object is tied to its record's
+unit by `lean-cc`'s check; this image check is still the link audit only (the record's `level` is
+`clang`), and `lvcc` image-checked, which carries the proof to the linked bytes, is milestone 8.
 -/
 
 open Lean VerifiedExternC.Elf
@@ -106,10 +113,13 @@ structure Binding where
   spec : String
   specTypeHash : String
   sourceHashes : Array String
+  /-- The compiler its manifest selects (`clang` or `lvcc`). -/
+  compiler : String
 
 def Binding.toJson (b : Binding) : Json :=
   Json.mkObj [("module", b.module), ("decl", b.decl), ("symbol", b.symbol), ("spec", b.spec),
-    ("specTypeHash", b.specTypeHash), ("sourceHashes", Lean.toJson b.sourceHashes)]
+    ("specTypeHash", b.specTypeHash), ("sourceHashes", Lean.toJson b.sourceHashes),
+    ("compiler", b.compiler)]
 
 def readInventory (f : System.FilePath) : ExceptT String IO (Array Binding) := do
   let j ← parseFile "the inventory" f
@@ -122,7 +132,8 @@ def readInventory (f : System.FilePath) : ExceptT String IO (Array Binding) := d
       let spec ← r.getObjValAs? String "spec"
       let specTypeHash ← r.getObjValAs? String "specTypeHash"
       let sourceHashes ← us.mapM (·.getObjValAs? String "sourceHash")
-      return ({ module, decl, symbol, spec, specTypeHash, sourceHashes } : Binding)
+      let compiler ← r.getObjValAs? String "compiler"
+      return ({ module, decl, symbol, spec, specTypeHash, sourceHashes, compiler } : Binding)
 
 /-- The problem of an allowlisted input's symbols, if any: a symbol with a verified prefix. -/
 def symbolsProblem? (what : String) (f : File) : Option String :=
@@ -256,7 +267,12 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let symbols := bindings.map (·.symbol)
   -- 1. The unit objects, against their facet records and the inventory.
   let unitsJ ← lift "the request" do (← req.getObjVal? "units").getArr?
+  -- The pinned `lean-cc`, for `lvcc` units: the request names it, with its digest.
+  let leanCc? : Option (String × String) := (do
+    let l ← (req.getObjVal? "leanCc").toOption
+    return ((← (l.getObjValAs? String "path").toOption), ← (l.getObjValAs? String "sha256").toOption))
   let mut units : Array (String × String × String × Array String) := #[]
+  let mut unitInfo : Array (List (String × Json)) := #[]
   for u in unitsJ do
     let (m, o, r) ← lift "the request" do
       return ((← u.getObjValAs? String "module" : String),
@@ -268,8 +284,9 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
         (← rec_.getObjValAs? String "sha256" : String),
         (← rec_.getObjValAs? (Array String) "symbols"),
         ← (← (← rec_.getObjVal? "units").getArr?).mapM (·.getObjValAs? String "sourceHash"))
-    unless rschema == "verified_extern.c.unit-1" && rmod == m do
+    unless rschema == "verified_extern.c.unit-2" && rmod == m do
       fail s!"{r} is not the facet record of `{m}`"
+    let compiler ← lift s!"the facet record {r}" (rec_.getObjValAs? String "compiler")
     let sha ← sha256File o
     unless sha == rsha do
       fail s!"the unit object {o} of `{m}` does not have the SHA-256 its facet recorded ({rsha}; \
@@ -284,6 +301,41 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
       unless b.sourceHashes == rhashes do
         fail s!"the unit of `{b.decl}` has the source hashes {b.sourceHashes.toList} in its \
           manifest, but the facet compiled bytes with {rhashes.toList}"
+      unless b.compiler == compiler do
+        fail s!"the manifest of `{b.decl}` selects the compiler `{b.compiler}`, but the facet \
+          compiled the unit of `{m}` with `{compiler}`"
+    let mut info : List (String × Json) := [("compiler", (compiler : Json))]
+    if compiler == "lvcc" then
+      let (recFile, recSha, unitSha, lccSha) ← lift s!"the facet record {r}" do
+        let l ← rec_.getObjVal? "lvcc"
+        return ((← l.getObjValAs? String "record" : String),
+          (← l.getObjValAs? String "recordSha256" : String),
+          (← l.getObjValAs? String "unitSha256" : String),
+          (← (← l.getObjVal? "leanCc").getObjValAs? String "sha256" : String))
+      unless (← sha256File recFile) == recSha do
+        fail s!"the AST record {recFile} of `{m}` does not have the SHA-256 its facet recorded \
+          ({recSha}): it changed after the `verified_extern.o` facet checked it"
+      let some (lcc, lccReqSha) := leanCc?
+        | fail s!"`{m}` is compiled by lean-cc (`lvcc`), but the request names no `leanCc`"
+      unless lccReqSha == lccSha && (← sha256File lcc) == lccSha do
+        fail s!"the lean-cc {lcc} is not the one that compiled the unit of `{m}` (its facet \
+          recorded {lccSha})"
+      let xdg := dir / "lvcc-xdg"
+      IO.FS.createDirAll xdg
+      let lccEnv := #[("LC_ALL", some "C"), ("PATH", some "/usr/bin:/bin"),
+        ("XDG_CACHE_HOME", some xdg.toString)]
+      let chk ← IO.Process.output {
+        cmd := lcc, args := #[s!"--check-ast-record={recFile}", o], env := lccEnv,
+        inheritEnv := false }
+      unless chk.exitCode == 0 do
+        fail s!"lean-cc refuses the AST record {recFile} for the unit object {o} of `{m}`:\n\
+          {chk.stdout}{chk.stderr}"
+      unless (chk.stdout.splitOn s!"(unit SHA-256 {unitSha})").length == 2 do
+        fail s!"lean-cc's check of the AST record of `{m}` does not print the unit digest its \
+          facet recorded ({unitSha}): {chk.stdout}"
+      info := info ++ [("record", (recFile : Json)), ("recordSha256", recSha),
+        ("unitSha256", unitSha), ("leanCcSha256", lccSha)]
+    unitInfo := unitInfo.push info
     let f ← match read (← IO.FS.readBinFile o) with
       | .ok f => pure f
       | .error e => fail s!"the unit object {o} of `{m}` cannot be read: {e}"
@@ -344,6 +396,14 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let exeOnly ← lift "the request" (req.getObjValAs? (Array String) "exeOnlyLinkArgs")
   unless exeOnly == #[] || exeOnly == #["-rdynamic"] do
     fail s!"the executable's own link arguments are {exeOnly.toList}, not Lake's"
+  -- lean-cc cannot give the verified symbols hidden visibility, so `-rdynamic` would export them.
+  if exeOnly == #["-rdynamic"] then
+    let isLvcc (info : List (String × Json)) : Bool :=
+      match info.lookup "compiler" with | some (.str "lvcc") => true | _ => false
+    if let some ((m, _, _, _), _) := (units.zip unitInfo).find? (isLvcc ·.2) then
+      fail s!"the link exports its symbols (`-rdynamic`, for `supportInterpreter`), but the unit \
+        of `{m}` is compiled by lean-cc (`lvcc`), which cannot give its verified symbols hidden \
+        visibility"
   -- The toolchain's own link flags (Lake's `LeanInstall.ccLinkFlags` for its bundled `clang`),
   -- from the runtime this checker is linked with, which is the pinned toolchain's (checked above).
   let toolchainArgs := #["-L", (System.FilePath.mk sysroot / "lib" / "lean").toString] ++
@@ -462,8 +522,9 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     ("inputs", Json.arr <| ((inputs.zip hashes).zip kinds).map fun ((p, h), k) =>
       obj [("path", p), ("sha256", h), ("kind", k),
         ("members", Lean.toJson (members.getD p #[]))]),
-    ("units", Json.arr <| units.map fun (m, o, h, syms) =>
-      obj [("module", m), ("object", o), ("sha256", h), ("symbols", Lean.toJson syms)]),
+    ("units", Json.arr <| (units.zip unitInfo).map fun ((m, o, h, syms), info) =>
+      obj ([("module", (m : Json)), ("object", o), ("sha256", h), ("symbols", Lean.toJson syms)] ++
+        info)),
     ("callers", Json.arr <| callers.map fun (m, o, h, c) =>
       obj [("module", m), ("object", o), ("sha256", h), ("c", c)]),
     ("bindings", Json.arr (bindings.map (·.toJson))),

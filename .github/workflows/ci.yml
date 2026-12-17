@@ -107,14 +107,28 @@ jobs:
             | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      # `Examples:static` runs every example's `verified_extern.o` facet, not only those of the
-      # modules the two executables import.
+      # The `lvcc` compiler's pinned lean-cc (milestone 1b): built at the commit in c/lean-cc-rev
+      # by scripts/lean-cc-pin.sh, with that commit's own toolchain, into c/.lake/lean-cc, the one
+      # path the `verified_extern.o` facet reads (it checks the digest that pin.json records).
+      - name: Cache the pinned lean-cc
+        id: pinnedleancc
+        uses: actions/cache@v4
+        with:
+          path: c/.lake/lean-cc
+          key: pinned-lean-cc-${{ hashFiles('c/lean-cc-rev', 'scripts/lean-cc-pin.sh') }}
+
+      - name: Build the pinned lean-cc
+        run: scripts/lean-cc-pin.sh
+
+      # `Examples:static` runs every clang example's `verified_extern.o` facet, not only those of
+      # the modules the two executables import; the `lvcc` examples (`ExamplesLvcc`, whose units an
+      # archive may not take) run theirs through `c_examples_difftest`'s link.
       - name: Build the library, the tools and the examples
         working-directory: c
         run: |
           lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units \
             verified_extern_c_imagecheck verified_extern_c_replay \
-            Examples Examples:static c_examples_demo c_examples_difftest c_examples_unreferenced \
+            Examples ExamplesLvcc Examples:static c_examples_demo c_examples_difftest c_examples_unreferenced \
             c_examples_postponed \
             2>&1 | tee build.log
           ! grep -E '^warning:' build.log
