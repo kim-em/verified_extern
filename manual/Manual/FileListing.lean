@@ -8,7 +8,7 @@ import VersoManual
 
 Ported from `asm_extern`'s manual (`manual/Manual/FileListing.lean`), the C variant only.
 
-`` ```cFile "manual/Manual/double.c" (name := "double.c") `` shows a C file of the repository as a
+`` ```cFile "c/examples/Examples/fnv1a.c" (name := "fnv1a.c") `` shows a C file of the repository as a
 shaded box with the file's name on a tab above it, linked to the file on GitHub. The block's
 contents must be the file's: if they differ, the build fails and shows the file, so the manual
 cannot drift from it.
