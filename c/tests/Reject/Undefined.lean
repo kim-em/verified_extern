@@ -11,7 +11,7 @@ namespace Reject.Undefined
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "undefined.c"
+def unit := include_c "undefined.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_undefined" f.prototype := trivial
 

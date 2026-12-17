@@ -11,7 +11,7 @@ namespace Reject.ExtraGlobal
 
 def f.prototype (x : UInt64) : UInt64 := x * 3
 
-def unit : CFrontend.FrozenUnit := include_c "extra_global.c"
+def unit := include_c "extra_global.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_extra_global" f.prototype := trivial
 

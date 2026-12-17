@@ -10,7 +10,7 @@ namespace Reject.Lvcc
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "scalar.c"
+def unit := include_c "scalar.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar" f.prototype := trivial
 

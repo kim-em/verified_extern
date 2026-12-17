@@ -36,7 +36,7 @@ def siphash13.prototype (k0 k1 m : UInt64) : UInt64 :=
   let s := round (round (round { s with v2 := s.v2 ^^^ 0xff }))
   s.v0 ^^^ s.v1 ^^^ s.v2 ^^^ s.v3
 
-def unit : CFrontend.FrozenUnit := include_c "siphash13.c"
+def unit := include_c "siphash13.c"
 
 theorem siphash13.spec : LeanFFI.LeanCImplements [unit] "vx_siphash13" siphash13.prototype :=
   trivial

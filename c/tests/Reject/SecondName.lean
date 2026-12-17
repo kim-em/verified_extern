@@ -11,7 +11,7 @@ namespace Reject.SecondName
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "second_name.c"
+def unit := include_c "second_name.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_second_name" f.prototype := trivial
 

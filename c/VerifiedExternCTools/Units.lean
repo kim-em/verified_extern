@@ -5,12 +5,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedExternCTools.Common
 
 /-!
-# `verified_extern_c_units --setup <setup.json> <module> <out.json>`: a module's frozen units
+# `verified_extern_c_units --setup <setup.json> <module> <out.json>`: a module's C units
 
 Run by the `verified_extern.o` facet, after the reader (`verified_extern_c_read`) has accepted the
 module. It imports the module from the exact artifacts Lake fetched (`--setup`, `importExact`), and
 writes, for each C binding whose manifest the module itself holds, the symbol, the C prototype and
-the frozen unit (its constant in core's name encoding, its file and its source: the literal, so the
+the C unit (its constant in core's name encoding, its file and its source: the literal, so the
 facet compiles the bytes the statement is about). Each binding is first checked again here with the
 reader's own check and the C validator (`checkOne`, `cValidator`), so that everything written comes
 from a binding the reader accepts, in this very environment.
@@ -47,7 +47,7 @@ def main (args : List String) : IO UInt32 := do
       | .error e => IO.eprintln s!"verified_extern_c_units: {e}"; return 1
     let mut us := #[]
     for u in units do
-      match ← (runMeta env (frozenUnit u) |>.toBaseIO) with
+      match ← (runMeta env (unitRecord u) |>.toBaseIO) with
       | .ok c => us := us.push (Json.mkObj [("const", (nameToJson u).compress),
           ("name", u.toString), ("file", c.file), ("inline", c.inline),
           ("source", c.source)])

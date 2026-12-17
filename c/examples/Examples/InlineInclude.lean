@@ -13,7 +13,7 @@ namespace Examples.InlineInclude
 
 def triple.prototype (x : UInt64) : UInt64 := x * 3
 
-def unit : CFrontend.FrozenUnit := inline_c r#"
+def unit := inline_c r#"
 #include <stdint.h>
 #include "inline_include.h"
 

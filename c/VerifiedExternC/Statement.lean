@@ -16,8 +16,8 @@ public import VerifiedExtern.Manifest
 (`VerifiedExternC.Backend`, in the attribute) and by its validator (`cValidator`, in the reader,
 against the final environment):
 
-- `units` is a list literal of constants, each a **frozen unit**: a definition whose value is
-  literally `FrozenUnit.mk "file" "source" b`, with `b` the constant `false` (what
+- `units` is a list literal of constants, each a **C unit**: a definition whose value is
+  literally `CUnit.mk "file" "source" b`, with `b` the constant `false` (what
   `include_c "file"` writes) or `true` (what `inline_c "source"` writes, with an empty file), so
   the bytes compiled are the bytes the statement is about. Milestone 1 allows exactly one unit
   (PLAN.md, *The `verified_extern.o` facet*: one per module).
@@ -30,8 +30,8 @@ public section
 
 namespace VerifiedExternC
 
-/-- A frozen unit, as the statement names it. -/
-structure CUnit where
+/-- A C unit, as the statement names it: its constant and its recorded fields. -/
+structure UnitRecord where
   const : Name
   file : String
   source : String
@@ -40,13 +40,13 @@ structure CUnit where
 
 /-- The statement's parts. -/
 structure Statement where
-  units : Array CUnit
+  units : Array UnitRecord
   symbol : String
   /-- The Lean function the statement is about. -/
   fn : Expr
 
 /-- The source hash recorded in the manifest. STAND-IN for the frontend's AST hash: Lean's string
-hash of the frozen bytes, in hexadecimal. -/
+hash of the C unit's bytes, in hexadecimal. -/
 def sourceHash (source : String) : String :=
   String.ofList (Nat.toDigits 16 (hash source).toNat)
 
@@ -58,18 +58,18 @@ partial def listElems (e : Expr) : MetaM (Array Expr) := do
     return #[e.appFn!.appArg!] ++ (← listElems e.appArg!)
   throwError "the units must be a list literal, `[u]`, but they are{indentExpr e}"
 
-/-- The frozen unit `c`. -/
-def frozenUnit (c : Name) : MetaM CUnit := do
+/-- The C unit `c`. -/
+def unitRecord (c : Name) : MetaM UnitRecord := do
   let some (.defnInfo d) := (← getEnv).find? c
     | throwError "the unit `{c}` must be a definition by `include_c` or `inline_c`"
   match d.value.consumeMData.getAppFn, d.value.consumeMData.getAppArgs with
-  | .const ``CFrontend.FrozenUnit.mk _, #[.lit (.strVal file), .lit (.strVal source), .const b _] =>
+  | .const ``CFrontend.CUnit.mk _, #[.lit (.strVal file), .lit (.strVal source), .const b _] =>
     if b == ``Bool.false then return { const := c, file, source, inline := false }
     if b == ``Bool.true && file.isEmpty then return { const := c, file, source, inline := true }
     throwError "the unit `{c}` must be defined by `include_c \"…\"` or `inline_c \"…\"`, \
-      literally (a frozen unit), but its value is{indentExpr d.value}"
+      literally, but its value is{indentExpr d.value}"
   | _, _ => throwError "the unit `{c}` must be defined by `include_c \"…\"` or `inline_c \"…\"`, \
-      literally (a frozen unit), but its value is{indentExpr d.value}"
+      literally, but its value is{indentExpr d.value}"
 
 /-- Decode `LeanCImplements units sym f`. -/
 def Statement.decode (stmt : Expr) : MetaM Statement := do
@@ -81,7 +81,7 @@ def Statement.decode (stmt : Expr) : MetaM Statement := do
     let .const c _ := u.consumeMData
       | throwError "each unit must be a constant defined by `include_c` or `inline_c`, but one \
           is{indentExpr u}"
-    units := units.push (← frozenUnit c)
+    units := units.push (← unitRecord c)
   unless units.size == 1 do
     throwError "the statement names {units.size} units; milestone 1 allows exactly one"
   let .lit (.strVal symbol) ← whnf args[2]!

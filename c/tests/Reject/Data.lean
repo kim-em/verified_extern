@@ -11,7 +11,7 @@ namespace Reject.Data
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "data.c"
+def unit := include_c "data.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_data" f.prototype := trivial
 

@@ -12,7 +12,7 @@ namespace Examples.Double
 
 def double.prototype (x : UInt64) : UInt64 := x + x
 
-def unit : CFrontend.FrozenUnit := inline_c r#"
+def unit := inline_c r#"
 #include <stdint.h>
 
 uint64_t vx_double(uint64_t x) { return x + x; }

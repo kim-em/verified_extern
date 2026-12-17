@@ -11,7 +11,7 @@ namespace Reject.CallsVerified
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "calls_verified.c"
+def unit := include_c "calls_verified.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_calls_verified" f.prototype := trivial
 

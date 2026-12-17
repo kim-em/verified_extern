@@ -14,7 +14,7 @@ def fnv1a.prototype (w : UInt64) : UInt64 :=
   (List.range 8).foldl (init := 0xcbf29ce484222325) fun h i =>
     (h ^^^ ((w >>> (8 * i.toUInt64)) &&& 0xff)) * 0x100000001b3
 
-def unit : CFrontend.FrozenUnit := include_c "fnv1a.c"
+def unit := include_c "fnv1a.c"
 
 theorem fnv1a.spec : LeanFFI.LeanCImplements [unit] "vx_fnv1a_word" fnv1a.prototype := trivial
 

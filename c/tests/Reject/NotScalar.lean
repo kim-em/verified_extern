@@ -11,7 +11,7 @@ namespace Reject.NotScalar
 
 def f.prototype (b : @& ByteArray) : UInt64 := b.size.toUInt64
 
-def unit : CFrontend.FrozenUnit := include_c "scalar.c"
+def unit := include_c "scalar.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar" f.prototype := trivial
 

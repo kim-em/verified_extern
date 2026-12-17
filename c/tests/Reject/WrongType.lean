@@ -12,7 +12,7 @@ namespace Reject.WrongType
 
 def f.prototype (x : UInt64) : UInt64 := x + 1
 
-def unit : CFrontend.FrozenUnit := include_c "wrong_type.c"
+def unit := include_c "wrong_type.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_wrong_type" f.prototype := trivial
 

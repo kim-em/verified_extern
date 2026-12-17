@@ -11,7 +11,7 @@ namespace Reject.SetAlias
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "set_alias.c"
+def unit := include_c "set_alias.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_set_alias" f.prototype := trivial
 

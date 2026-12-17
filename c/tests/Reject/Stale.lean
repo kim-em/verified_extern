@@ -11,7 +11,7 @@ namespace Reject.Stale
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit :=
+def unit : CFrontend.CUnit :=
   ⟨"stale.c",
     "#include <stdint.h>\nuint64_t vx_reject_stale(uint64_t x) { return x; }\n", false⟩
 

@@ -12,7 +12,7 @@ namespace Reject.AsmLabel
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "asm_label.c"
+def unit := include_c "asm_label.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_asm_label" f.prototype := trivial
 

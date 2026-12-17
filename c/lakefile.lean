@@ -6,7 +6,7 @@ import Lake
 open Lake DSL System
 
 /-! The C backend (PLAN.md, *Components*): `VerifiedExternC`, its reader, and the
-`verified_extern.o` facet that compiles each module's frozen C unit with clang (the `clang`
+`verified_extern.o` facet that compiles each module's C unit with clang (the `clang`
 level, PLAN.md *Compilers and guarantee levels*).
 
 **Draft (decision 9 a):** built against stand-ins for the unpublished producers (`StandIn/`). -/
@@ -33,7 +33,7 @@ lean_exe verified_extern_c_read where
   root := `VerifiedExternCTools.Read
   supportInterpreter := true
 
-/-- The frozen units of a module, for the facet. -/
+/-- The C units of a module, for the facet. -/
 lean_exe verified_extern_c_units where
   root := `VerifiedExternCTools.Units
   supportInterpreter := true
@@ -47,12 +47,12 @@ For a module `M`, the facet:
    runs it, so it is never up to date);
 3. runs the C reader (`verified_extern_c_read`) on `M` and requires it to succeed; then
    `verified_extern_c_units` lists the C bindings whose manifests `M` holds, each checked again by
-   the reader's check, with their frozen unit. Both import `M` and its imports from the exact
+   the reader's check, with their C unit. Both import `M` and its imports from the exact
    artifacts Lake fetched for this build (`setup.json`, below);
-4. checks that the frozen bytes are the current bytes of the file the unit records, relative to
+4. checks that the unit's bytes, as recorded when `M` was elaborated, are the current bytes of the file the unit records, relative to
    `M`'s source directory (a stand-in for the frontend's header record), unless the unit is inline
-   (`inline_c`, recorded by the frozen unit's own flag);
-5. compiles the frozen bytes with the toolchain's clang at the pinned flags, in a cleared
+   (`inline_c`, recorded by the C unit's own flag);
+5. compiles those bytes with the toolchain's clang at the pinned flags, in a cleared
    environment (`toolEnv`), with the original file's directory (for an inline unit, `M`'s source
    directory) on the quoted-include path, after EmitC's declaration of each bound symbol
    (`-Wmissing-prototypes -Werror`), so a definition of another type, or of a symbol with no
@@ -402,7 +402,7 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
       | some (c, n, _, _) =>
         unless c == this.1 do
           error s!"verified_extern: `{mod.name}` binds symbols of the units `{n}` and \
-            `{this.2.1}`; milestone 1 allows one frozen unit per module"
+            `{this.2.1}`; milestone 1 allows one C unit per module"
     let mut quoteDirs := #[]
     match unit? with
     | none => IO.FS.writeFile cFile "/* no verified C unit */\n"
@@ -412,16 +412,16 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
       IO.FS.writeFile cFile source
       quoteDirs := #["-iquote", srcDir.toString]
     | some (_, n, some file, source) =>
-      -- 4. The frozen bytes are the file's (as asm_extern's `include_asm` guard requires).
+      -- 4. The recorded bytes are the file's (as asm_extern's `include_asm` guard requires).
       let orig := srcDir / file
       unless ← orig.pathExists do
-        error s!"verified_extern: the frozen unit `{n}` of `{mod.name}` records the file \
+        error s!"verified_extern: the C unit `{n}` of `{mod.name}` records the file \
           `{file}`, but `{orig}` does not exist; rebuild the module (`lake build {mod.name}`) \
           after restoring it, or fix the unit"
       unless (← IO.FS.readBinFile orig) == source.toUTF8 do
-        error s!"verified_extern: the frozen unit `{n}` of `{mod.name}` differs from its file \
-          `{orig}` on disk; rebuild the module (`lake build {mod.name}`) so that `include_c` \
-          freezes the file again"
+        error s!"verified_extern: the C unit `{n}` of `{mod.name}` differs from its file \
+          `{orig}` on disk (its bytes are those recorded when the module was elaborated); rebuild \
+          the module (`lake build {mod.name}`) so that `include_c` reads the file again"
       IO.FS.writeFile cFile source
       if let some d := orig.parent then quoteDirs := quoteDirs ++ #["-iquote", d.toString]
     let declsFile := dir / "decls.h"
@@ -461,7 +461,7 @@ by neither executable); and two inline units: doubling (`Examples.Double`) and t
 (`Examples.InlineInclude`, whose quoted include resolves next to its module). -/
 
 /-- The C files (`.c`, `.h`) under `rel`, traced by their paths relative to the package as well as
-their bytes, so that a rename re-elaborates the modules that freeze them (Lake's `input_dir` traces
+their bytes, so that a rename re-elaborates the modules that include them (Lake's `input_dir` traces
 the bytes only). -/
 def cSources (pkg : Package) (rel : FilePath) : FetchM (Job (Array FilePath)) := Job.async do
   let root := pkg.dir / rel
@@ -476,7 +476,7 @@ def cSources (pkg : Package) (rel : FilePath) : FetchM (Job (Array FilePath)) :=
     addTrace (← computeTrace p)
   return ps
 
-/-- The examples' C units: a change, or a rename, re-elaborates the modules that freeze them. -/
+/-- The examples' C units: a change, or a rename, re-elaborates the modules that include them. -/
 target example_sources pkg : Array FilePath := cSources pkg "examples/Examples"
 
 lean_lib Examples where

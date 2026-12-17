@@ -19,7 +19,7 @@ def xorshift64.prototype (x : UInt64) : UInt64 :=
   let x := x ^^^ (x >>> 7)
   x ^^^ (x <<< 17)
 
-def unit : CFrontend.FrozenUnit := include_c "xorshift.c"
+def unit := include_c "xorshift.c"
 
 theorem xorshift64.spec : LeanFFI.LeanCImplements [unit] "vx_xorshift64" xorshift64.prototype :=
   trivial

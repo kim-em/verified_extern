@@ -17,7 +17,7 @@
 #   `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
-#   symbol, a global name with whitespace, and a frozen literal whose file differs or is missing.
+#   symbol, a global name with whitespace, and a hand-written unit whose file differs or is missing.
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 cd "$(dirname "$0")/../c"
@@ -132,8 +132,8 @@ else
       "verified_extern: the C unit of \`Reject.Data\` defines \`vx_reject_data\` as a \`OBJECT\` symbol; a verified symbol must be a function (\`FUNC\`)" \
       "verified_extern: the C unit of \`Reject.CallsVerified\` refers to \`vx_fnv1a_word\`, in the verified prefix \`vx_\`" \
       "verified_extern: the C unit of \`Reject.Whitespace\` has the global or undefined symbol \`reject helper\`, which is not a C identifier" \
-      "verified_extern: the frozen unit \`Reject.Stale.unit\` of \`Reject.Stale\` differs from its file" \
-      "verified_extern: the frozen unit \`Reject.Missing.unit\` of \`Reject.Missing\` records the file \`missing.c\`, but" \
+      "verified_extern: the C unit \`Reject.Stale.unit\` of \`Reject.Stale\` differs from its file" \
+      "verified_extern: the C unit \`Reject.Missing.unit\` of \`Reject.Missing\` records the file \`missing.c\`, but" \
       ; do
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi

@@ -11,7 +11,7 @@ public import StandIn.CFrontend
 
 **Not for merging.** Decision 9 (a); see `StandIn.CFrontend`.
 
-The real `LeanFFI.LeanCImplements units sym spec` states that the symbol `sym` of the frozen
+The real `LeanFFI.LeanCImplements units sym spec` states that the symbol `sym` of the C
 `units`, in `lean-verified-c-compiler`'s C semantics (`C.CImplements`), implements the
 `LeanFnSpec` `spec` (`LeanFnSpec.of f.prototype`, with its ownership list and coverage proofs).
 This stand-in has the same head and argument order for the units and the symbol, takes the Lean
@@ -24,7 +24,7 @@ public section
 namespace LeanFFI
 
 /-- STAND-IN: states nothing. -/
-@[expose] def LeanCImplements {α : Sort _} (_units : List CFrontend.FrozenUnit) (_sym : String)
+@[expose] def LeanCImplements {α : Sort _} (_units : List CFrontend.CUnit) (_sym : String)
     (_f : α) : Prop := True
 
 end LeanFFI

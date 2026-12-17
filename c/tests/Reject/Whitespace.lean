@@ -11,7 +11,7 @@ namespace Reject.Whitespace
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit : CFrontend.FrozenUnit := include_c "whitespace.c"
+def unit := include_c "whitespace.c"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_whitespace" f.prototype := trivial
 
