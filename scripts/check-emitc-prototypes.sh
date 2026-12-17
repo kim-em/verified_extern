@@ -3,17 +3,15 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # Every `C prototype:` that a test expects `#extern_info` to print (Sig.cPrototype) must be,
-# verbatim, a line of the C file that Lean's compiler emitted for that test module: EmitC's own
-# declaration of the extern. Run after `lake build VerifiedExternTests` in core/.
+# verbatim, a line of a C file that Lean's compiler emitted for the tests: EmitC's own declaration
+# of the extern (in the module that declares it, or one that calls it). Run after `lake build VerifiedExternTests` in core/.
 set -eu
 cd "$(dirname "$0")/../core"
 n=0
 for f in tests/VerifiedExternTests/*.lean; do
-  m=$(basename "$f" .lean)
-  c=".lake/build/ir/VerifiedExternTests/$m.c"
   grep -o 'C prototype: .*' "$f" | sed 's/^C prototype: //' | while IFS= read -r p; do
-    if ! grep -qxF "$p" "$c"; then
-      echo "check-emitc-prototypes: \`$p\` (expected in $f) is not EmitC's declaration in $c" >&2
+    if ! cat .lake/build/ir/VerifiedExternTests/*.c | grep -qxF "$p"; then
+      echo "check-emitc-prototypes: \`$p\` (expected in $f) is not EmitC's declaration in any emitted C file" >&2
       exit 1
     fi
   done

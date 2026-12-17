@@ -14,7 +14,8 @@ A backend is the code that checks one kind of statement: `LeanFFI.LeanCImplement
 `core` knows no backend. A backend registers from an initializer of its module,
 
 ```
-meta initialize registerBackend { id := `LeanFFI.c, name := "c", head := ``LeanFFI.LeanCImplements, check := ... }
+meta initialize registerBackend { id := `LeanFFI.c, name := "c", head := ``LeanFFI.LeanCImplements,
+  module := `VerifiedExtern.C.Backend, check := ... }
 ```
 
 and `@[verified_extern spec]` dispatches on the head constant of `spec`'s statement. Initializers of
@@ -73,12 +74,18 @@ structure Backend where
   name : String
   /-- The head constant of the statements it checks. -/
   head : Name
+  /-- The module that registers it. The attribute uses it only where the environment imports this
+  module: the registry is per process, and a process can elaborate several environments. -/
+  module : Name
+  /-- A reserved symbol prefix that this backend owns and may use (`asm_extern_` for
+  `asm_extern`); no other backend may. -/
+  ownedPrefix : Option String := none
   /-- The backend's checks. They may add declarations (certificates) to the environment; on any
   error the attribute discards everything added. -/
   check : Request → MetaM Response
 
 instance : Inhabited Backend :=
-  ⟨{ id := .anonymous, name := "", head := .anonymous, check := fun _ => throwError "no backend" }⟩
+  ⟨{ id := .anonymous, name := "", head := .anonymous, module := .anonymous, check := fun _ => throwError "no backend" }⟩
 
 /-- The registry: head constant to backend. -/
 meta initialize backendsRef : IO.Ref (NameMap Backend) ← IO.mkRef {}

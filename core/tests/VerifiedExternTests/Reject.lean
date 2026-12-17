@@ -168,6 +168,31 @@ error: verified_extern: `VerifiedExternTests.Reject.premised.spec` is stated und
 #guard_msgs in
 @[verified_extern premised.spec] def premised := f.prototype
 
+-- A proof declared as a definition.
+set_option linter.defProp false in
+def defProof.spec : TestImpl "vx_defProof" "scalar" "scalar" f.prototype := trivial
+/--
+error: verified_extern: `VerifiedExternTests.Reject.defProof.spec` must be a theorem, but it is declared as a definition
+-/
+#guard_msgs in
+@[verified_extern defProof.spec] def defProof := f.prototype
+
+-- `@[macro_inline]` on the declaration.
+theorem inlined.spec : TestImpl "vx_inlined" "scalar" "scalar" f.prototype := trivial
+/--
+error: verified_extern: `VerifiedExternTests.Reject.inlined` has `@[macro_inline]`, which inlines it into its callers
+-/
+#guard_msgs in
+@[macro_inline, verified_extern inlined.spec] def inlined := f.prototype
+
+-- A declaration named like a boxed variant.
+theorem boxed.spec : TestImpl "vx_boxed" "scalar" "scalar" f.prototype := trivial
+/--
+error: verified_extern: `VerifiedExternTests.Reject.boxed._boxed` must not be named `_boxed`, the suffix of Lean's boxed variants
+-/
+#guard_msgs in
+@[verified_extern boxed.spec] def boxed._boxed := f.prototype
+
 -- A rejected declaration leaves nothing behind.
 run_meta do
   for n in [``sorried, ``axiomatic, ``size, ``second] do

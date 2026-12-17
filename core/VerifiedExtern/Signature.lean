@@ -7,6 +7,7 @@ module
 public import Lean.Compiler.LCNF.PhaseExt
 public import Lean.Compiler.LCNF.Types
 public import Lean.Compiler.ExternAttr
+public import Lean.Compiler.Options
 public import Lean.Data.Json
 
 /-!
@@ -189,9 +190,10 @@ end Sig
 
 /-- The IR signature of `decl` as the compiler gives it once `decl` is an extern with symbol
 `sym`: the registration is made and `decl` compiled in a scratch environment, which is then
-discarded. -/
+discarded. Compilation is not postponed there (`compiler.postponeCompile`), so that the signature
+exists. -/
 def irSignatureAsExtern (decl : Name) (sym : String) : CoreM (Option (Signature .impure)) :=
-  withoutModifyingEnv do
+  withoutModifyingEnv <| withOptions (Compiler.compiler.postponeCompile.set · false) do
     match externAttr.setParam (← getEnv) decl { entries := [.standard `all sym] } with
     | .ok env => setEnv env
     | .error e => throwError "verified_extern: {e}"

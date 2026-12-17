@@ -28,3 +28,13 @@ open VerifiedExtern.Hygiene
 -- Prefixes match exactly: these are user names.
 #guard symbolProblem? "leaner" == none
 #guard symbolProblem? "lfoo" == none
+#guard (symbolProblem? "run_main").isSome
+#guard (symbolProblem? "runtime_initialize_Foo").isSome
+#guard (symbolProblem? "meta_initialize_Foo").isSome
+#guard (symbolProblem? "LEAN_EXPORT").isSome
+#guard (symbolProblem? "bool").isSome
+#guard (symbolProblem? "NULL").isSome
+#guard (symbolProblem? "my_t").isSome
+-- A backend may use the reserved prefix it owns, and only that one.
+#guard symbolProblem? "asm_extern_foo" (owned := some "asm_extern_") == none
+#guard (symbolProblem? "lean_foo" (owned := some "asm_extern_")).isSome

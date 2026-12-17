@@ -24,7 +24,7 @@ public section
 namespace VerifiedExternTests
 
 /-- A statement with no content, for tests. -/
-def TestImpl {α : Sort _} (_sym _own _res : String) (_f : α) : Prop := True
+@[expose] def TestImpl {α : Sort _} (_sym _own _res : String) (_f : α) : Prop := True
 
 meta def strLit (e : Expr) : MetaM String := do
   match (← whnf e) with
@@ -35,6 +35,7 @@ meta def testBackend : Backend where
   id := `VerifiedExternTests.test
   name := "test"
   head := ``TestImpl
+  module := `VerifiedExternTests.TestBackend
   check req := do
     let args := req.stmt.getAppArgs
     let sym ← strLit args[1]!

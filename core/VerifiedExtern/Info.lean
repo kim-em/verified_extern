@@ -37,7 +37,7 @@ meta def infoText (m : Manifest) : String :=
 @[command_elab externInfo] meta def elabExternInfo : CommandElab := fun stx => do
   let decl ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo stx[1]
   let env ← getEnv
-  let some (.defnInfo { value := .lit (.strVal text), .. }) := env.find? (manifestName decl)
+  let some text := (manifestExt.getState env).find? decl
     | throwError "#extern_info: `{decl}` is not a `@[verified_extern]` declaration"
   match Manifest.parse text with
   | .ok m => logInfo (infoText m)

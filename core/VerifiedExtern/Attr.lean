@@ -20,6 +20,7 @@ public meta import Lean.Meta.Basic
 public meta import Lean.OriginalConstKind
 public meta import Lean.AddDecl
 public meta import Lean.Compiler.NoncomputableAttr
+public meta import Lean.Compiler.InlineAttrs
 
 /-!
 # `@[verified_extern spec]`
@@ -63,12 +64,14 @@ implementation that `spec` proves computes `f.prototype`, while the kernel still
 `LeanFFI.LeanCImplements` for C, `AsmExtern.Implements` for assembly. -/
 syntax (name := verified_extern) "verified_extern " ident : attr
 
-/-- The manifests added in each module, for in-Lean tools such as `#extern_info`. The build does
-not use it: the reader finds manifests by name. -/
-meta initialize manifestExt : SimplePersistentEnvExtension Name (Array Name) ←
+/-- The manifests added in each module, with their text, for in-Lean tools such as
+`#extern_info`, in modules that import the declaration but cannot see the private manifest
+definition. The build does not use it: the reader finds manifests by name. -/
+meta initialize manifestExt :
+    SimplePersistentEnvExtension (Name × String) (NameMap String) ←
   registerSimplePersistentEnvExtension {
-    addEntryFn := Array.push
-    addImportedFn := fun as => as.flatten
+    addEntryFn := fun m (d, t) => m.insert d t
+    addImportedFn := fun as => as.foldl (fun m es => es.foldl (fun m (d, t) => m.insert d t) m) {}
   }
 
 /-- The symbol of each verified extern in the environment, imported ones included. -/
@@ -136,8 +139,11 @@ meta def checkSpec (spec : Name) : MetaM Expr := do
   unless info.levelParams.isEmpty do fail m!"`{spec}` must not be universe polymorphic"
   unless ← isProp info.type do fail m!"`{spec}` must be a theorem, but its type is not a `Prop`"
   -- A theorem imported from a `module` can appear as an axiom; its original kind is recorded.
-  if info matches .axiomInfo _ then
+  match info with
+  | .thmInfo _ => pure ()
+  | .axiomInfo _ =>
     unless getOriginalConstKind? env spec matches some .thm do fail m!"`{spec}` is an axiom"
+  | _ => fail m!"`{spec}` must be a theorem, but it is declared as a definition"
   if debug.skipKernelTC.get (← getOptions) then
     fail m!"kernel checking is disabled (`debug.skipKernelTC`)"
   let axioms ← collectAxioms spec
@@ -152,6 +158,10 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
   -- 1. The declaration and its prototype.
   let some (.defnInfo info) := env.find? decl | fail m!"`{decl}` must be a definition"
   unless info.levelParams.isEmpty do fail m!"`{decl}` must not be universe polymorphic"
+  -- EmitC declares a function named `…._boxed` with more than `closureMaxArgs` parameters as
+  -- taking one `lean_object**`, which `Sig.cPrototype` does not describe.
+  if decl matches .str _ "_boxed" then
+    fail m!"`{decl}` must not be named `_boxed`, the suffix of Lean's boxed variants"
   let proto ← prototypeOf decl info.value
   let some protoInfo := env.find? proto | fail m!"unknown constant `{proto}`"
   unless protoInfo.levelParams.isEmpty do fail m!"the prototype `{proto}` must not be universe polymorphic"
@@ -173,16 +183,24 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
     | let heads ← registeredHeads
       fail m!"no backend is registered for `{head}`, the head of the statement of `{spec}`; \
         the registered heads are {heads}"
-  -- 4. Overrides.
+  unless env.getModuleIdx? backend.module |>.isSome do
+    fail m!"the backend `{backend.id}` for `{head}` is registered by `{backend.module}`, which \
+      this environment does not import"
+  -- 4. Overrides. `@[macro_inline]` would make callers run the prototype instead of the symbol.
   for (n, what) in [(proto, m!"the prototype `{proto}`"), (decl, m!"`{decl}`")] do
     if let some o := overrideOf? env n then
       fail m!"{what} has a compiler override ({o})"
+  if Compiler.hasMacroInlineAttribute env decl then
+    fail m!"`{decl}` has `@[macro_inline]`, which inlines it into its callers"
   -- 5. The IR signature.
   let some impure ← irSignatureAsExtern decl "vx_signature"
     | fail m!"the compiler gives `{decl}` no IR signature"
   let sig ← match Sig.ofImpure impure with
     | .ok s => pure s
     | .error e => fail m!"`{decl}` has an unsupported IR signature: {e}"
+  if platformPremise && System.Platform.numBits != 64 then
+    fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but this Lean reports \
+      `System.Platform.numBits = {System.Platform.numBits}`"
   if platformPremise && !sig.hasUSize then
     fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but the IR signature of \
       `{decl}` has no `USize` (`{sig.text}`); state it without the premise"
@@ -190,7 +208,7 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
   let resp ← backend.check { decl, spec, prototype := proto, stmt, platformPremise, sig }
   -- 7. The symbol.
   let sym := resp.symbol
-  if let some why := Hygiene.symbolProblem? sym then
+  if let some why := Hygiene.symbolProblem? sym backend.ownedPrefix then
     fail m!"the symbol `{sym}` is not allowed: {why}"
   if let some other := (symbolExt.getState (← getEnv)).get? sym then
     fail m!"the symbol `{sym}` is already bound to `{other}`"
@@ -214,7 +232,7 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
     name := mname, levelParams := [], type := mkConst ``String, value := mkStrLit m.render,
     hints := .opaque, safety := .safe })
   modifyEnv (addNoncomputable · mname)
-  modifyEnv (manifestExt.addEntry · mname)
+  modifyEnv (manifestExt.addEntry · (decl, m.render))
   modifyEnv (symbolExt.addEntry · (sym, decl))
   match externAttr.setParam (← getEnv) decl { entries := [.standard `all sym] } with
   | .ok env => setEnv env

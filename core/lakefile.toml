@@ -22,6 +22,13 @@ name = "verified_extern_read"
 root = "VerifiedExternTools.Read"
 supportInterpreter = true
 
+# The reader with the test backend's validator (scripts/reader-fixtures.sh).
+[[lean_exe]]
+name = "verified_extern_read_test"
+srcDir = "tests"
+root = "VerifiedExternTestReader"
+supportInterpreter = true
+
 # Modules the reader must reject (scripts/reader-fixtures.sh). Not part of the tests.
 [[lean_lib]]
 name = "ReaderFixtures"
