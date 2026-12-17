@@ -35,4 +35,15 @@ def i64sub.prototype (a b : Int64) (c : ISize) : Int64 := a - b + c.toInt64
 theorem i64sub.spec : TestImpl "vx_i64sub" "scalar,scalar,scalar" "scalar" i64sub.prototype :=
   trivial
 @[verified_extern i64sub.spec] def i64sub := i64sub.prototype
+-- An implicit scalar argument, which the generated call must still pass.
+def implicit.prototype {k : UInt64} (a : UInt64) : UInt64 := a ^^^ k
+theorem implicit.spec : TestImpl "vx_implicit" "scalar,scalar" "scalar" (@implicit.prototype) :=
+  trivial
+@[verified_extern implicit.spec] def implicit := @implicit.prototype
+
+-- A scalar type spelled as an `abbrev`.
+abbrev Word := UInt64
+def alias.prototype (a : Word) : Word := a >>> 3
+theorem alias.spec : TestImpl "vx_alias" "scalar" "scalar" alias.prototype := trivial
+@[verified_extern alias.spec] def alias := alias.prototype
 end DifftestFixtures.Scalars

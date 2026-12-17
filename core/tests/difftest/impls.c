@@ -41,12 +41,13 @@ lean_obj_res vx_push(lean_obj_arg a, lean_obj_arg n) {
 /* The prototype is `a * 3`; this is wrong at `a = 1`, one of the difftest's edge values. */
 uint64_t vx_wrong(uint64_t a) { return a == 1 ? 4 : a * 3; }
 
-/* DifftestFixtures/Scalars.lean. Signed arithmetic goes through unsigned, since Lean's wraps. */
+/* DifftestFixtures/Scalars.lean, with EmitC's types (signed Lean integers are C's unsigned ones,
+so the arithmetic wraps as Lean's does). */
 double vx_fmul2(double x) { return x * 2; }
 float vx_f32add(float a, float b) { return a + b; }
-int32_t vx_ineg(int32_t a) { return (int32_t)(0u - (uint32_t)a); }
+uint32_t vx_ineg(uint32_t a) { return 0u - a; }
 uint8_t vx_bxor(uint8_t a, uint8_t b) { return a != b; }
 uint32_t vx_cnext(uint32_t c, uint8_t k) { return c + k; }
-int64_t vx_i64sub(int64_t a, int64_t b, ptrdiff_t c) {
-  return (int64_t)((uint64_t)a - (uint64_t)b + (uint64_t)c);
-}
+uint64_t vx_i64sub(uint64_t a, uint64_t b, size_t c) { return a - b + c; }
+uint64_t vx_implicit(uint64_t k, uint64_t a) { return a ^ k; }
+uint64_t vx_alias(uint64_t a) { return a >> 3; }

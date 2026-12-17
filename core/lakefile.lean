@@ -51,6 +51,8 @@ target difftest_impls pkg : FilePath := do
   let lean ← getLeanInstall
   buildO (pkg.buildDir / "difftest" / "impls.o") src
     (#["-I", lean.includeDir.toString] ++ lean.ccFlags) #["-O2", "-Wall", "-Werror"] lean.cc
+    -- The toolchain, whose `lean.h` the object inlines, is part of its trace.
+    getLeanTrace
 
 /-- A binding whose implementation is wrong, which the difftest must catch. -/
 lean_lib DifftestFixtures where
