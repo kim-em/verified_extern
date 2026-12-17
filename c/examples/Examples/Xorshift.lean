@@ -7,8 +7,10 @@ import VerifiedExternC
 /-! One step of xorshift64, in C (`xorshift.c`, which includes `xorshift_shifts.h` by a quoted
 include), bound to its Lean definition.
 
-Imported by neither executable root: its `verified_extern.o` facet runs only because the library's
-static archive (`Examples:static`) requests every module's native facets (scripts/c-backend.sh).
+Imported by neither `c_examples_demo` nor `c_examples_difftest`: its `verified_extern.o` facet runs
+for them only because the library's static archive (`Examples:static`) requests every module's
+native facets (scripts/c-backend.sh). `c_examples_unreferenced` imports it without calling it, for
+the image check's link profile (scripts/c-image.sh).
 
 STAND-IN proof: `LeanCImplements` states nothing yet (decision 9 a). -/
 

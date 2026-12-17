@@ -9,18 +9,20 @@
 #   bindings; `Examples.Double` and `Examples.InlineInclude` are inline units, the second with a
 #   quoted include next to its module), the reader as the facet runs it, on the exact artifacts, on
 #   each example module and each executable root, and the library's static archive, which holds the
-#   object of `Examples.Xorshift`, a module neither root imports.
+#   object of `Examples.Xorshift`, a module neither of their roots imports.
 # - The facet's environment: `--no-build`, `LEAN_CC` and `CPATH` are refused.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
 #   write literally, an inline unit whose source is not a literal, a unit from another module, the
-#   `lvcc` compiler and a non-scalar signature; the `verified_extern.o` facet of the fixture library
-#   `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
+#   `lvcc` compiler, a non-scalar signature and a spec with a non-standard axiom; the
+#   `verified_extern.o` facet of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a hand-written unit whose file differs or is missing, a
 #   `#line` directive, a byte-order mark, the digraph `%:` (also split by a line continuation), a
-#   `#warning`, `__builtin_FILE`, `__TIME__`, and a `static` constructor; and a caller C flag
-#   outside the allowlist (`CRejectFlags`).
+#   `#warning`, `__builtin_FILE`, `__TIME__`, and a `static` constructor, and its reader refuses an
+#   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
+#   symbol (a later `@[extern "vx_fnv1a_word"]` of another type); and a caller C flag outside the
+#   allowlist (`CRejectFlags`). The image-level fixtures are scripts/c-image.sh's.
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
 #   that includes a sibling named `unit.c`, and `__FILE__` and `__BASE_FILE__` under the unit's name.
 # Exit status: 0 if every check passes, 1 otherwise.
@@ -135,6 +137,7 @@ expectLean InlineNotLiteral "the unit \`Reject.InlineNotLiteral.unit\` must be d
 expectLean CrossModule "c backend: the unit \`Examples.Fnv1a.unit\` is declared in another module; milestone 1's units must be declared in the binding's own module"
 expectLean Lvcc "c backend: the \`lvcc\` level is milestone 8"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
+expectLean Axiom "verified_extern: \`Reject.Axiom.double.spec\` depends on [Reject.Axiom.trustMe]; only \`propext\`, \`Classical.choice\` and \`Quot.sound\` are allowed"
 
 # The facet's must-fail fixtures: the library's native objects, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CRejectFacet:static 2>&1); then
@@ -160,11 +163,13 @@ else
       "verified_extern: the C unit of \`Reject.Whitespace\` has the global or undefined symbol \`reject helper\`, which is not a C identifier" \
       "verified_extern: the C unit \`Reject.Stale.unit\` of \`Reject.Stale\` differs from its file" \
       "verified_extern: the C unit \`Reject.Missing.unit\` of \`Reject.Missing\` records the file \`missing.c\`, but" \
+      "verified_extern_read: Examples.Fnv1a: \`Examples.Fnv1a.fnv1a\` is replaced by the \`@[csimp]\` lemma \`Reject.Override.fnv1a_eq_other\`" \
+      "verified_extern_read: Reject.OtherExtern: \`Reject.OtherExtern.fake\` has the extern entry \`vx_fnv1a_word\`, in a verified prefix, but is not a checked verified binding" \
       ; do
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning SplitDigraph BuiltinFile Time; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning SplitDigraph BuiltinFile Time Override OtherExtern; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done

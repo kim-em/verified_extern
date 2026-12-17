@@ -22,6 +22,31 @@ values (non-canonical NaN inputs, an assembly binding's canonical NaN result, a 
 exactly `0` or `1`) wait on the C backend's call shims.
 `docs/TRUST.md` (#4) is a first draft covering milestone 0 and the core.
 
+## The C backend, on stand-ins (draft, #12)
+
+Milestone 1's `c` part at the `clang` level, built ahead of its producers against the stand-ins in
+`c/StandIn/`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a guarantee.
+
+- The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
+  unit with the toolchain's clang at the pinned flags and records the object's digest
+  (`scripts/c-backend.sh`).
+- The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
+  omit `verified_extern.o` fails before the link, with the lakefile lines to add.
+- The link audit, `lake run verified_extern_imagecheck EXE`: the link in the checked profile
+  (`-z now`, `--no-gc-sections` last); every consumed input (archive members included) is a caller
+  object byte-identical to its recompilation, a unit object with the digest its facet recorded, or
+  an allowlisted toolchain input with no verified symbol; it writes the checked image and
+  `image.json`.
+- The replay, `lake run verified_extern_replay --image EXE`: the digests of the image, its inventory
+  and every artifact, then the kernel on each binding module's closure, in a fresh process.
+- `scripts/c-image.sh`: the examples image-checked, replayed and run from their checked images, and
+  the image-level must-fail fixtures (among them a changed unit object, a changed image, a missing
+  facet, and a spec proved from a theorem the kernel never checked).
+
+What remains for milestone 1 is to replace the stand-ins by the producers' interfaces (*Waiting
+on*): then the facet compiles the frontend's elaborated unit and revalidates its header record, the
+source hash becomes the AST hash, and the specs are real proofs.
+
 ## Milestone 0: lean-cc into asm_extern
 
 Complete, under PLAN.md's milestone-0 text (the fixture is the normalised assembly). Under the
