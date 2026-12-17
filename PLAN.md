@@ -410,7 +410,13 @@ source intake accepts (`lean-ffi-proofs`).
   are excluded from the trace it exports, and trusting clang includes
   trusting that the pinned libc's helpers perform exactly the stores the
   model has; milestone 4's allocation-complete trace claims are about
-  the source proof's contract-governed calls, not the clang image's. The guarantee: *the C is proved to compute the Lean definition*; that the
+  the source proof's contract-governed calls, not the clang image's.
+  That trust needs the generated helper references to reach those
+  helpers, so the link audit checks that each compiler-introduced helper
+  reference (`memset`, `memcpy`, `memmove`) resolves to the pinned libc's
+  definition, not to another definition in the link; in a loader scope
+  outside Lake (an `RTLD_GLOBAL` plugin, an embedding executable) that
+  resolution is a premise stated to embedding hosts. The guarantee: *the C is proved to compute the Lean definition*; that the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
   agreeing with clang's x86-64 target in sizes, alignment and
@@ -1008,9 +1014,10 @@ level for all of them.
      moved to Lean v4.38.0-rc1 while the compiler and `asm_extern` stay
      on v4.37.0, and the frontend and the compiler pin different
      revisions of `hardwarefloat`, which `asm_extern_replay` also checks
-     against its manifest, so a coordinated repin of the toolchain and
-     the shared Lake packages (`hardwarefloat` included), or a frontend
-     release on them, is also an explicit milestone 1 dependency. So is
+     against its manifest, so the compiler's move to v4.38.0-rc1
+     (kim-em/lean-verified-c-compiler#253, which also aligns the shared
+     Lake packages, `hardwarefloat` included) and `asm_extern`'s
+     (kim-em/asm_extern#121) are also explicit milestone 1 dependencies. So is
      `lean-ffi-proofs`' `FrozenUnits` witness taking the role-tagged
      occurrence list in its kernel-checked intake equality, not only a
      driver check.
@@ -1137,7 +1144,11 @@ level for all of them.
    that applies this repository's clang-level audit (link audit, caller
    checks and source gates) on each fresh link and restore; that mode is
    a `[from verified_extern]` request on #236 and a blocker of this
-   milestone at the `clang` level. A shared image that mixes the two
+   milestone at the `clang` level. #236 promises that mode, and the
+   visibility interop, inside its Lean-toolchain interop exit, which also
+   needs a checked PIE and a shared-library fixture; the request asks
+   for them to be usable separately, and until then this milestone waits
+   for that larger exit. A shared image that mixes the two
    levels needs both checks combined, on fresh links and restores; it
    is deferred to milestone 8, and this milestone rejects it. As there, the
    artifact's trace includes the checker and its inputs, and a library
@@ -1259,7 +1270,12 @@ level for all of them.
    trace outcome, for the externs of milestone 3 on, whose specs
    permit a process end (the scalar specs permit none); for threaded
    externs, the concurrent per-call corollary and the concurrent
-   composition (milestone 7). Exit: the milestone 1–7 examples at the
+   composition (milestone 7), and `lean-ffi-proofs` milestone 5's image
+   exit (allocator events attributed to the invocation, and its own
+   allocation failure told from another thread's process end), which
+   the corollary and source-level composition do not supply; and, for
+   the mixed-level shared-library fixture, the checking wrapper's
+   combined mode (both checks, with all restore inputs, #236). Exit: the milestone 1–7 examples at the
    `lvcc` level, image-checked and replayed, including a mixed image with
    one `clang` and one `lvcc` unit, and a mixed-level shared library
    that runs both checks before Lake loads it, on a fresh link and on a
