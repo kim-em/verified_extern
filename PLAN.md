@@ -367,8 +367,11 @@ directories show, as `#asm_extern_info` does.
   a call within the same module.
 - **Build levels**, as in asm_extern: *object-built* (`lake build`),
   *image-checked*, *replay-checked*. For a C unit at the `clang` level,
-  image-checked means the link audit and the caller checks only
-  (*Merged image check and replay*), not that the bytes are proved.
+  image-checked means the link audit, the caller checks and the
+  source-level certificate gates of *Compilers and guarantee levels*
+  (`StartupOK`, `StartupEstablishes`, invariant preservation and source
+  composition) only (*Merged image check and replay*), not that the
+  bytes are proved.
 
 ## Compilers and guarantee levels (decision 6d)
 
@@ -401,7 +404,13 @@ how far the guarantee reaches.
   alone can be vacuous (an undefined static initialiser sends source
   startup straight to `wrong`, with no waiting state), so the clang
   audit also requires the source-level `StartupOK` for the image's C
-  units, a C-level statement that needs no `lvcc` image theorem. At
+  units, a C-level statement that needs no `lvcc` image theorem.
+  `StartupOK` alone checks initialisers for a supplied memory, so the
+  audit also requires the source link's well-formedness (`L.WF`) and a
+  valid source startup (an initial memory of the linked units, as the
+  compiler's `openInit` takes), with `StartupOK` covering every start
+  the guarantee allows; that the live clang image starts in a
+  corresponding state is part of trusting clang and the loader. At
   this level no image area is constructed: `LeanCImplementsAll` holds
   for every admissible area, and that the loaded image's footprint is
   admissible is a stated premise, part of trusting clang and the
@@ -767,9 +776,11 @@ them this repository establishes and which remain assumptions.
     only a ban on overlapping calls into the C units: a Lean worker can
     change the count of an object the extern reads without entering any
     C unit, and the sequential proof cannot then establish the prefix
-    that a later concurrent-certified call relies on. Conflicting calls
-    of sequential-only entries also run on one thread or are ordered by
-    a happens-before edge: two such calls writing a private `static`
+    that a later concurrent-certified call relies on. Every conflict
+    involving a sequential-only entry, with another sequential-only
+    entry or with a concurrent-certified one, is also ordered by a
+    happens-before edge (or both run on one thread), unless the entries
+    are proved not to share conflicting state: two such calls writing a private `static`
     one after the other through a relaxed handoff still race, so
     non-overlap alone does not give the data-race-free premise. The
     safe-publication premise above applies to sequential-only entries in
@@ -807,7 +818,9 @@ them this repository establishes and which remain assumptions.
     (compiler milestone 14), which neither the caller audit nor the
     foreign-call contracts cover, so the image check rejects such a
     block in a bound unit unless its contract admits no callback into
-    the units;
+    the units, at both levels (at `clang` too, since conformance to a
+    contract that permits a callback does not establish the callback's
+    entry preconditions);
   - inline assembly conforms to its declared `AsmContract`: forbidding
     callbacks does not show that the instructions keep the contract's
     memory and control-flow effects, which the compiler treats as
@@ -824,6 +837,13 @@ design):
 - the milestone 1 PR (rounds 19 and 20): how the clang facet derives
   or verifies the effective settings from the actual invocation (that it
   does is required above);
+- the milestone 1 PR (round 22): the facet's refusal fixture injects the
+  error at the printer boundary, since the frontend's real refusals need
+  constructs the first-exit slice does not admit; an end-to-end refusal
+  fixture waits until intake admits one;
+- the milestone 1 PR (round 22): `STATUS.md`'s `Waiting on` lists PR
+  200's follow-up interfaces (persisted locator, public resolver and
+  revalidation, the checked AST-to-C operation) as well as PR 188's;
 - the milestone 1 PR (round 19): the independent image check passes
   Lake's module-to-source mapping to the frontend's sidecar resolver,
   and refuses when it is unavailable;
@@ -936,7 +956,10 @@ level for all of them.
      kim-em/lean-verified-c-compiler#236 and kim-em/lean-c-frontend#188
      (merged) with its follow-up kim-em/lean-c-frontend#200.
      `STATUS.md` lists each under `Waiting on` until its interface is
-     published, and this milestone waits for them.
+     published, and this milestone waits for them. Frontend `main` has
+     moved to Lean v4.38.0-rc1 while the compiler and `asm_extern` stay
+     on v4.37.0, so a coordinated repin (or a frontend release on the
+     shared toolchain) is also an explicit milestone 1 dependency.
    - Exit: SipHash-1-3 and FNV-1a on a word, in C, bound to Lean
      declarations, compiled by clang, link-audited and replayed; difftest with zero
      disagreements; a fixture for each check that must fail (wrong
@@ -1041,7 +1064,13 @@ level for all of them.
    gated before Lake loads them, since `Module.fetchImportLibs` loads an
    imported module's library while building the importer, before any
    separate check could run. Both library link paths go through the
-   compiler's checking link wrapper (milestone 14). As there, the
+   compiler's checking link wrapper (milestone 14). That wrapper's
+   standalone check reads `lean-cc` unit records, which clang facet
+   records are not, so at the `clang` level the wrapper runs in a mode
+   that applies this repository's clang-level audit (link audit, caller
+   checks and source gates) on each fresh link and restore; that mode is
+   a `[from verified_extern]` request on #236 and a blocker of this
+   milestone at the `clang` level. As there, the
    artifact's trace includes the checker and its inputs, and a library
    reused locally or restored from the cache is checked again before it
    is loaded. On the pinned Lake, the built-in module and library shared
