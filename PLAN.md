@@ -487,9 +487,10 @@ them this repository establishes and which remain assumptions.
     invariant and free none of them, and the extern touches RC fields
     only through those primitives. The concurrent compiler corollary
     does not extend the guarantee to arbitrary concurrent heap changes;
-  - closures passed to an extern do not re-enter a verified symbol when
-    applied, and reach no promise or `external` object, which the heap
-    model excludes: `lean-ffi-proofs`' conditional closure binding
+  - closures passed to an extern stay within the modelled operations
+    when applied: they do not re-enter a verified symbol, reach no
+    promise or `external` object, which the heap model excludes, force
+    no unforced thunk and wait on no task: `lean-ffi-proofs`' conditional closure binding
     (milestone 7). Its coverage is relative to these premises, which
     `docs/TRUST.md` states, until a producer result covers re-entry and
     those objects.
