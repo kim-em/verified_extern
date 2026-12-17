@@ -21,9 +21,11 @@ def testValidator : Validator where
     unless stmt.isAppOfArity `VerifiedExternTests.TestImpl 5 do
       throw s!"the spec `{m.spec}` of `{m.decl}` does not state `TestImpl`"
     let args := stmt.getAppArgs
-    let str (e : Expr) : ExceptT String IO String := match e.consumeMData with
+    -- The same decoding as the test backend's (`TestBackend.strLit`): the argument's `whnf`.
+    let str (e : Expr) : ExceptT String IO String := do
+      match ← (runMeta env (whnf e) : IO _) with
       | .lit (.strVal s) => pure s
-      | _ => throw s!"the spec `{m.spec}` of `{m.decl}` has a non-literal argument"
+      | _ => throw s!"the spec `{m.spec}` of `{m.decl}` has an argument that is not a string"
     let sym ← str args[1]!
     unless sym == m.symbol do
       throw s!"the spec `{m.spec}` states the symbol `{sym}`, but the manifest of `{m.decl}` records \

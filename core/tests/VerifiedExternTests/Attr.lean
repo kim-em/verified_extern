@@ -108,6 +108,12 @@ theorem width2.spec : Is64 → TestImpl "vx_width2" "scalar" "scalar" width2.pro
   fun _ => trivial
 @[verified_extern width2.spec] def width2 := width2.prototype
 
+-- A result class given by an `abbrev`: the backend and the reader's validator decode it alike.
+abbrev scalarClass : String := "scalar"
+def abbr.prototype (a : UInt64) : UInt64 := a * 5
+theorem abbr.spec : TestImpl "vx_abbr" "scalar" scalarClass abbr.prototype := trivial
+@[verified_extern abbr.spec] def abbr := abbr.prototype
+
 end VerifiedExternTests.Accept
 
 namespace VerifiedExternTests.Accept

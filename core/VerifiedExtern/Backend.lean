@@ -6,6 +6,7 @@ module
 
 public import VerifiedExtern.Signature
 public meta import Lean.Environment
+public meta import Lean.Elab.Command
 
 /-!
 # The backend registry
@@ -17,7 +18,13 @@ A backend is the code that checks one kind of statement: `LeanFFI.LeanCImplement
 ```
 meta initialize registerBackend { id := `LeanFFI.c, name := "c", head := ``LeanFFI.LeanCImplements,
   module := `VerifiedExtern.C.Backend, check := ... }
+verified_extern_backend LeanFFI.c for LeanFFI.LeanCImplements
 ```
+
+The command records the registration in the module's own `.olean` (`backendRegExt`); the attribute
+uses a backend only if the environment's artifact for its module recorded it, and the reader
+requires the same for each manifest's backend. The callback itself is per process, and one process
+can load two workspaces whose modules of the same name are different artifacts.
 
 and `@[verified_extern spec]` dispatches on the head constant of `spec`'s statement. Initializers of
 imported modules run when a module is elaborated, so the registry holds exactly the backends of
@@ -95,12 +102,34 @@ meta initialize backendsRef : IO.Ref (NameMap (List Backend)) ← IO.mkRef {}
 meta def registerBackend (b : Backend) : IO Unit :=
   backendsRef.modify fun m => m.insert b.head (b :: (m.find? b.head).getD [])
 
+/-- The registrations a module records, as `(id, head)`: the command `verified_extern_backend`. -/
+meta initialize backendRegExt : SimplePersistentEnvExtension (Name × Name) Unit ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun _ _ => ()
+    addImportedFn := fun _ => ()
+  }
+
+/-- `verified_extern_backend id for head` records, in this module, that it registers the backend
+`id` for statements with head `head` (with `meta initialize registerBackend`). -/
+syntax (name := backendCmd) "verified_extern_backend " ident " for " ident : command
+
+open Elab Command in
+@[command_elab backendCmd] meta def elabBackendCmd : CommandElab := fun stx => do
+  let head ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo stx[3]
+  modifyEnv (backendRegExt.addEntry · (stx[1].getId, head))
+
+/-- Whether `env`'s artifact for module `mod` records the registration of `id` for `head`. -/
+meta def registeredIn (env : Environment) (mod id head : Name) : Bool :=
+  match env.getModuleIdx? mod with
+  | some i => (backendRegExt.getModuleEntries env i).contains (id, head)
+  | none => false
+
 /-- The backends for statements with head `head` that `env` can see: those whose registering
-module it imports. Two of them is an error; the process may hold others, from environments that
+module it imports, in an artifact that records the registration. Two of them is an error; the process may hold others, from environments that
 imported other modules. -/
 meta def backendFor? (env : Environment) (head : Name) : IO (Except String (Option Backend)) := do
   let visible := (((← backendsRef.get).find? head).getD []).filter
-    (env.getModuleIdx? ·.module |>.isSome)
+    fun b => registeredIn env b.module b.id b.head
   return match visible with
     | [] => .ok none
     | [b] => .ok (some b)
@@ -109,6 +138,6 @@ meta def backendFor? (env : Environment) (head : Name) : IO (Except String (Opti
 /-- The head constants with a backend that `env` can see. -/
 meta def visibleHeads (env : Environment) : IO (List Name) := do
   return (← backendsRef.get).toList.filterMap fun (h, bs) =>
-    if bs.any (env.getModuleIdx? ·.module |>.isSome) then some h else none
+    if bs.any (fun b => registeredIn env b.module b.id b.head) then some h else none
 
 end VerifiedExtern

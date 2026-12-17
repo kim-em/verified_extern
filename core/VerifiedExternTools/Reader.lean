@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedExtern.Manifest
 import VerifiedExtern.Hygiene
 import VerifiedExtern.Premise
+import VerifiedExtern.Backend
+import Lean.Compiler.IR.CompilerM
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.CSimpAttr
@@ -47,12 +49,18 @@ after the attribute ran, in the same module or a later one:
    namespace (PLAN.md, *Verified symbols are reserved*):
    - every `standard` extern name and every export name is a single canonical C identifier, and
      begins with a verified prefix (`Hygiene.verifiedPrefixes`) only if it is a checked verified
-     binding;
-   - no `inline` extern pattern contains a verified prefix, or the hazardous syntax that could
-     name a symbol without spelling it (`inlineHazard?`).
+     binding (a prefix is matched at the start of the name);
+   - no `inline` extern pattern contains a verified prefix anywhere, or the hazardous syntax that
+     could name a symbol without spelling it, or a placeholder `#N` out of range or next to an
+     identifier character (`inlineHazard?`);
+   - no theorem states `@X = @g` or `@P = @g` for a verified `X` or its prototype `P`, other
+     than `@X = @P` and `@P = @X` (an equation lemma, harmless as a replacement). An
+     `attribute [local csimp]` leaves no entry in the module, but `@[csimp]` accepts only theorems
+     of exactly that form, so refusing the theorems refuses the local lemmas too. A local
+     `macro_inline` is not possible: Lean's `macro_inline` is global only, and only in the
+     declaration's own module, where the reader sees it (3).
 
-`@[local csimp]` lemmas leave no entry in the modules, so the reader cannot see them; they are
-proved equations, and the image check's recompilation of each caller covers the code they produce.
+The toolchain's modules are recognised by their `.olean`'s place under the sysroot, not by name.
 Whether the spec's proof was checked by the kernel is the replay's question, not the reader's: the
 reader trusts the `.olean` files it imports.
 -/
@@ -84,6 +92,7 @@ structure Validator where
 
 structure Checked where
   decl : Name
+  prototype : Name
   symbol : String
 
 /-- The `@[csimp]` replacements of every imported module, from the modules' stored entries (the
@@ -150,6 +159,11 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
     if let some why := platformPremiseProblem? m.signature.hasUSize then
       throw s!"the spec `{m.spec}` of `{x}` is stated under `System.Platform.numBits = 64`, but {why}"
   v.check env m stmt premised
+  let head := stmt.getAppFn.constName
+  unless (List.range env.header.moduleNames.size).any (fun i =>
+      (backendRegExt.getModuleEntries env i).contains (m.backend, head)) do
+    throw s!"no imported module records the registration of the backend `{m.backend}` for \
+      `{head}`, the head of the statement of `{m.spec}`"
   -- 5. The final IR signature.
   let some fs ← (runCore env (Compiler.LCNF.getImpureSignature? x) : IO _)
     | throw s!"`{x}` has no IR signature (it was not compiled)"
@@ -162,7 +176,7 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
   unless sig.cPrototype m.symbol == m.cPrototype do
     throw s!"the manifest of `{x}` records the C prototype `{m.cPrototype}`, but EmitC declares \
       `{sig.cPrototype m.symbol}`"
-  return { decl := x, symbol := m.symbol }
+  return { decl := x, prototype := m.prototype, symbol := m.symbol }
 
 /-- Substrings that an `inline` extern pattern outside the toolchain may not contain, as in
 `asm_extern`'s reader: preprocessor tokens and digraphs, line continuations, string and character
@@ -175,13 +189,29 @@ def inlineForbidden : Array (String × String) :=
     ("__declspec", "`__declspec`"), ("__extension__", "`__extension__`"),
     ("typeof", "`typeof`")]
 
-/-- Why the inline pattern `p` is not allowed, if it is not: a `#` that is not an argument
-placeholder `#N`, a forbidden substring, or unbalanced parentheses. -/
-def inlineHazard? (p : String) : Option String := Id.run do
+/-- Why the inline pattern `p`, of an extern with `arity` arguments, is not allowed, if it is not:
+a `#` that is not an argument placeholder `#N` with `1 ≤ N ≤ arity` (Lean's expansion substitutes
+nothing for an out-of-range placeholder, `expandExternPatternAux`), a placeholder next to an
+identifier character (which would paste the argument into a name), a forbidden substring, or
+unbalanced parentheses. -/
+def inlineHazard? (p : String) (arity : Nat) : Option String := Id.run do
   let cs := p.toList.toArray
-  for i in [0:cs.size] do
-    if cs[i]! == '#' && !(cs[i+1]?.any Char.isDigit) then
-      return some "`#` other than an argument placeholder `#N`"
+  let isIdent (c : Char) := c.isAlphanum || c == '_' || c == '$'
+  let mut i := 0
+  while i < cs.size do
+    if cs[i]! == '#' then
+      let mut j := i + 1
+      let mut n := 0
+      while j < cs.size && cs[j]!.isDigit do
+        n := 10 * n + (cs[j]!.toNat - '0'.toNat); j := j + 1
+      if j == i + 1 then return some "`#` other than an argument placeholder `#N`"
+      unless 1 ≤ n && n ≤ arity do
+        return some s!"the placeholder `#{n}` outside the {arity} arguments"
+      if (i > 0 && isIdent cs[i-1]!) || (j < cs.size && isIdent cs[j]!) then
+        return some s!"the placeholder `#{n}` next to an identifier character"
+      i := j
+    else
+      i := i + 1
   for (t, shown) in inlineForbidden do
     if (p.splitOn t).length > 1 then return some shown
   let mut depth : Int := 0
@@ -193,12 +223,28 @@ def inlineHazard? (p : String) : Option String := Id.run do
   if depth != 0 then return some "unbalanced parentheses"
   return none
 
-/-- The toolchain's modules, whose extern entries are Lean's own. -/
-def isToolchainModule (m : Name) : Bool :=
-  [`Init, `Std, `Lean, `Lake].contains m.getRoot
+/-- The toolchain's modules, whose extern entries are Lean's own: a module under `Init`, `Std`,
+`Lean` or `Lake` whose `.olean` is the toolchain's own (under the sysroot's `lib/lean`), not a
+workspace module of the same name found earlier on the search path. -/
+def isToolchainModule (libDir : System.FilePath) (m : Name) : IO Bool := do
+  unless [`Init, `Std, `Lean, `Lake].contains m.getRoot do return false
+  let olean ← findOLean m
+  let olean ← IO.FS.realPath olean
+  let libDir ← IO.FS.realPath libDir
+  return olean.toString.startsWith (libDir.toString ++ System.FilePath.pathSeparator.toString)
 
+/-- The verified prefix a C identifier begins with, if any. -/
+def verifiedPrefixOf? (s : String) : Option String :=
+  Hygiene.verifiedPrefixes.find? (s.startsWith ·)
+
+/-- A verified prefix that occurs anywhere in `s` (for inline C text), if any. -/
 def containsVerifiedPrefix (s : String) : Option String :=
   Hygiene.verifiedPrefixes.find? fun p => (s.splitOn p).length > 1
+
+/-- The arguments Lean's C emitter passes to an inline pattern of `n`: the parameters of its IR
+declaration. -/
+def inlineArity? (env : Environment) (n : Name) : Option Nat :=
+  (IR.findEnvDecl env n).map (·.params.size)
 
 def usage : String := "usage: <reader> <module>..."
 
@@ -206,7 +252,9 @@ def usage : String := "usage: <reader> <module>..."
 def main (validators : List Validator) (args : List String) : IO UInt32 := do
   if args.isEmpty || args.any (·.startsWith "-") then IO.eprintln usage; return 2
   let mods := args.map String.toName
-  initSearchPath (← findSysroot)
+  let sysroot ← findSysroot
+  initSearchPath sysroot
+  let libDir := sysroot / "lib" / "lean"
   let env ← importModules (mods.toArray.map ({ module := · })) {}
   let csimp := csimpEntries env
   let mut checked : Array Checked := #[]
@@ -229,9 +277,12 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
     bound := bound.insert c.symbol c.decl
   let fail (msg : String) : IO UInt32 := do
     IO.eprintln s!"verified_extern_read: {msg}"; return 1
+  -- Each verified declaration and its prototype, with the other one of the pair.
+  let partner : NameMap Name :=
+    checked.foldl (fun s c => (s.insert c.decl c.prototype).insert c.prototype c.decl) {}
   for h : idx in [0:env.header.moduleNames.size] do
     let mod := env.header.moduleNames[idx]
-    if isToolchainModule mod then continue
+    if ← isToolchainModule libDir mod then continue
     for n in env.header.moduleData[idx]!.constNames do
       if let some { entries := es } := getExternAttrData? env n then
         for e in es do
@@ -240,21 +291,34 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
             unless Hygiene.isCIdent sym do
               return ← fail s!"{mod}: `{n}` has the extern entry `\"{sym}\"`, which is not a \
                 single canonical C identifier"
-            if (containsVerifiedPrefix sym).isSome && bound.get? sym != some n then
+            if (verifiedPrefixOf? sym).isSome && bound.get? sym != some n then
               return ← fail s!"{mod}: `{n}` has the extern entry `{sym}`, in a verified prefix, \
                 but is not a checked verified binding"
           | .inline _ pat =>
             if let some p := containsVerifiedPrefix pat then
               return ← fail s!"{mod}: `{n}` has an inline extern pattern that contains the \
                 verified prefix `{p}`"
-            if let some why := inlineHazard? pat then
+            let some arity := inlineArity? env n
+              | return ← fail s!"{mod}: `{n}` has an inline extern pattern but no IR declaration"
+            if let some why := inlineHazard? pat arity then
               return ← fail s!"{mod}: `{n}` has an inline extern pattern with {why}"
           | _ => pure ()
+      -- A `@[csimp]` lemma for a verified declaration or its prototype, even one used only as
+      -- `attribute [local csimp]`, which leaves no entry: `@[csimp]` accepts only a theorem whose
+      -- statement is syntactically `@f = @g` (`isConstantReplacement?`), so every such theorem is
+      -- refused, except `@X = @P` and `@P = @X` (such as `X`'s equation lemma `X.eq_1`), which
+      -- replace one by the other: the prototype is the reference, and `X` is bound to it.
+      if let some ci := env.find? n then
+        if let some (_, .const f _, .const g _) := ci.type.eq? then
+          if (ci matches .thmInfo _ || ci matches .axiomInfo _) &&
+              (partner.find? f).any (· != g) then
+            return ← fail s!"{mod}: `{n}` states `@{f} = @{g}` for the verified declaration or \
+              prototype `{f}`, so it could be a `@[csimp]` lemma for it"
       if let some ex := getExportNameFor? env n then
         unless (match ex with | .str .anonymous s => Hygiene.isCIdent s | _ => false) do
           return ← fail s!"{mod}: `{n}` has the export name `{ex}`, which is not a single canonical \
             C identifier"
-        if let some p := containsVerifiedPrefix ex.toString then
+        if let some p := verifiedPrefixOf? ex.toString then
           return ← fail s!"{mod}: `{n}` is exported as `{ex}`, in the verified prefix `{p}`"
   IO.println s!"verified_extern_read: {checked.size} externs checked"
   return 0

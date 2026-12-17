@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternTests.TestBackend
 import VerifiedExternTests.Attr
+import VerifiedExternTests.UnrecordedBackend
 
 /-!
 # The attribute's shared checks, through the test backend: rejected declarations
@@ -59,6 +60,15 @@ error: verified_extern: no backend is registered for `True`, the head of the sta
 -/
 #guard_msgs in
 @[verified_extern noBackend.spec] def noBackend := f.prototype
+
+-- A backend whose callback is registered in this process, but whose module's artifact does not
+-- record the registration.
+theorem unrecorded.spec : UnrecordedImpl f.prototype := trivial
+/--
+error: verified_extern: no backend is registered for `VerifiedExternTests.UnrecordedImpl`, the head of the statement of `VerifiedExternTests.Reject.unrecorded.spec`; the registered heads are [VerifiedExternTests.TestImpl]
+-/
+#guard_msgs in
+@[verified_extern unrecorded.spec] def unrecorded := f.prototype
 
 -- A definition that is not a constant.
 theorem notConst.spec : TestImpl "vx_notConst" "scalar" "scalar" f.prototype := trivial

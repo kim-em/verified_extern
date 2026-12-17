@@ -51,4 +51,6 @@ meta def testBackend : Backend where
 
 meta initialize registerBackend testBackend
 
+verified_extern_backend VerifiedExternTests.test for VerifiedExternTests.TestImpl
+
 end VerifiedExternTests

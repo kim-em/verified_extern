@@ -35,3 +35,9 @@ supportInterpreter = true
 name = "ReaderFixtures"
 srcDir = "tests"
 globs = ["ReaderFixtures.+"]
+
+# A workspace module under the root `Lake`, which the reader must audit (scripts/reader-fixtures.sh).
+[[lean_lib]]
+name = "LakeRootFixture"
+srcDir = "tests"
+roots = ["Lake.VerifiedExternFixture"]
