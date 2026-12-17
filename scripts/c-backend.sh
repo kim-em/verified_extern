@@ -5,12 +5,14 @@
 # The C backend (c/), milestone 1 at the `clang` level, on stand-ins (decision 9 a). Run in c/ after
 # `lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units
 # Examples Examples:static c_examples_demo c_examples_difftest`.
-# - The examples: the known answers (`c_examples_demo`), the difftest with no disagreement, the
-#   reader on the three bindings and on each executable root, and the library's static archive,
+# - The examples: the known answers (`c_examples_demo`), the difftest with no disagreement (three
+#   bindings, one of them an inline unit, `Examples.Double`), the reader on the four bindings and on
+#   each executable root, and the library's static archive,
 #   which holds the object of `Examples.Xorshift`, a module neither root imports.
 # - The facet's own refusals: `--no-build` (a build is required) and `LEAN_CC` set.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
-#   write literally, the `lvcc` compiler and a non-scalar signature; the `verified_extern.o` facet
+#   write literally, an inline unit whose source is not a literal, the `lvcc` compiler and a
+#   non-scalar signature; the `verified_extern.o` facet
 #   of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's
 #   prototype, an extra global definition, a unit without the bound symbol, an alias in the source
 #   (`__attribute__((alias))`), a second name at the bound symbol's address (`.set`), a data symbol,
@@ -21,34 +23,37 @@ set -euo pipefail
 cd "$(dirname "$0")/../c"
 fails=0
 fail() { echo "c-backend: $*" >&2; fails=$((fails + 1)); }
-has() { printf '%s\n' "$1" | grep -qF -- "$2"; }
+has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
 
 # The examples.
 if out=$(.lake/build/bin/c_examples_demo 2>&1); then echo "c-backend: c_examples_demo: $out"
 else fail "c_examples_demo failed:"; printf '%s\n' "$out" >&2; fi
 out=$(.lake/build/bin/c_examples_difftest 2>&1) || fail "c_examples_difftest failed"
 printf '%s\n' "$out"
-has "$out" "verified_extern_difftest: 2 bindings, 0 with disagreements" ||
-  fail "c_examples_difftest did not report 2 bindings with 0 disagreements"
+has "$out" "verified_extern_difftest: 3 bindings, 0 with disagreements" ||
+  fail "c_examples_difftest did not report 3 bindings with 0 disagreements"
 creader() { lake env .lake/build/bin/verified_extern_c_read "$@" 2>&1; }
-out=$(creader Examples.SipHash Examples.Fnv1a Examples.Xorshift) || fail "the reader rejected the examples"
+out=$(creader Examples.SipHash Examples.Fnv1a Examples.Xorshift Examples.Double) || fail "the reader rejected the examples"
 printf '%s\n' "$out"
 for want in "Examples.SipHash.siphash13 as vx_siphash13: ok" "Examples.Fnv1a.fnv1a as vx_fnv1a_word: ok" \
-    "Examples.Xorshift.xorshift64 as vx_xorshift64: ok" "verified_extern_read: 3 externs checked"; do
+    "Examples.Xorshift.xorshift64 as vx_xorshift64: ok" "Examples.Double.double as vx_double: ok" \
+    "verified_extern_read: 4 externs checked"; do
   has "$out" "$want" || fail "the reader did not report \`$want\`"
 done
 # Each executable root, with its imports: an extern entry of the root itself is checked too.
-for root in ExamplesDemo ExamplesDifftest; do
+for spec in ExamplesDemo:2 ExamplesDifftest:3; do
+  root=${spec%:*}; n=${spec#*:}
   if out=$(creader "$root"); then
-    has "$out" "verified_extern_read: 2 externs checked" ||
-      fail "the reader on $root did not check 2 externs:"$'\n'"$out"
+    has "$out" "verified_extern_read: $n externs checked" ||
+      fail "the reader on $root did not check $n externs:"$'\n'"$out"
     echo "c-backend: the reader accepts $root"
   else
     fail "the reader rejected $root:"; printf '%s\n' "$out" >&2
   fi
 done
 # The static archive holds every module's object, including that of a module neither root imports.
-if nm -A .lake/build/lib/libverified__extern__c_Examples.a | grep -qE ' T vx_xorshift64$'; then
+syms=$(nm -A .lake/build/lib/libverified__extern__c_Examples.a)
+if printf '%s\n' "$syms" | grep -E ' T vx_xorshift64$' >/dev/null; then
   echo "c-backend: Examples:static holds the object of Examples.Xorshift"
 else
   fail "Examples:static does not define vx_xorshift64"
@@ -88,7 +93,8 @@ expectLean() {
   fi
   echo "c-backend: tests/Reject/$f.lean: rejected as expected"
 }
-expectLean NotLiteral "the unit \`Reject.NotLiteral.unit\` must be defined by \`include_c \"…\"\`, literally"
+expectLean NotLiteral "the unit \`Reject.NotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
+expectLean InlineNotLiteral "the unit \`Reject.InlineNotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
 expectLean Lvcc "c backend: the \`lvcc\` level is milestone 8"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
 

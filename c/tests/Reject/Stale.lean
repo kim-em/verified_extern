@@ -13,7 +13,7 @@ def f.prototype (x : UInt64) : UInt64 := x
 
 def unit : CFrontend.FrozenUnit :=
   ⟨"stale.c",
-    "#include <stdint.h>\nuint64_t vx_reject_stale(uint64_t x) { return x; }\n"⟩
+    "#include <stdint.h>\nuint64_t vx_reject_stale(uint64_t x) { return x; }\n", false⟩
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_stale" f.prototype := trivial
 

@@ -50,9 +50,11 @@ For a module `M`, the facet:
    the reader's check, with their frozen unit. Both import `M` and its imports from the exact
    artifacts Lake fetched for this build (`setup.json`, below);
 4. checks that the frozen bytes are the current bytes of the file the unit records, relative to
-   `M`'s source directory (a stand-in for the frontend's header record);
+   `M`'s source directory (a stand-in for the frontend's header record), unless the unit is inline
+   (`inline_c`, recorded by the frozen unit's own flag);
 5. compiles the frozen bytes with the toolchain's clang at the pinned flags, with the original
-   file's directory on the quoted-include path, after EmitC's declaration of each bound symbol
+   file's directory (for an inline unit, `M`'s source directory) on the quoted-include path,
+   after EmitC's declaration of each bound symbol
    (`-Wmissing-prototypes -Werror`), so a definition of another type, or of a symbol with no
    declaration, fails the build;
 6. reads the object's symbol table (`readelf`, strictly: a line it cannot parse fails) and requires
@@ -273,15 +275,21 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     let cFile := dir / "src" / "unit.c"
     let mut syms := #[]
     let mut decls := "#include <lean/lean.h>\n"
-    -- The unit: its constant (core's encoding), its name, its file and its source.
-    let mut unit? : Option (String × String × String × String) := none
+    -- The unit: its constant (core's encoding), its name, its file (`none` if inline) and its
+    -- source.
+    let mut unit? : Option (String × String × Option String × String) := none
     for r in recs do
       let sym ← field r "symbol"
       syms := syms.push sym
       decls := decls ++ (← field r "cPrototype") ++ "\n"
       let us := (r.getObjValAs? (Array Lean.Json) "units").toOption.getD #[]
       let some u := us[0]? | error s!"verified_extern: `{sym}` names no unit"
-      let this := (← field u "const", ← field u "name", ← field u "file", ← field u "source")
+      let inline ← match u.getObjValAs? Bool "inline" with
+        | .ok b => pure b
+        | .error _ => error s!"verified_extern: {unitsFile}: a unit has no `inline`"
+      let file ← field u "file"
+      let this := (← field u "const", ← field u "name", if inline then none else some file,
+        ← field u "source")
       match unit? with
       | none => unit? := some this
       | some (c, n, _, _) =>
@@ -291,7 +299,12 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     let mut quoteDirs := #[]
     match unit? with
     | none => IO.FS.writeFile cFile "/* no verified C unit */\n"
-    | some (_, n, file, source) =>
+    | some (_, _, none, source) =>
+      -- An inline unit (`inline_c`, recorded by the constructor's flag, not by its file name) has
+      -- no file to compare; its quoted includes resolve relative to the module's directory.
+      IO.FS.writeFile cFile source
+      quoteDirs := #["-iquote", srcDir.toString]
+    | some (_, n, some file, source) =>
       -- 4. The frozen bytes are the file's (as asm_extern's `include_asm` guard requires).
       let orig := srcDir / file
       unless ← orig.pathExists do
@@ -310,7 +323,8 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     -- freestanding headers only, `-nostdinc`), as Lake compiles the Lean-generated callers; then
     -- the pinned flags. The unit is compiled from `dir`, by a relative path, so that the object's
     -- file symbol does not depend on the build directory; `unit.c` is alone in `src/`, so a quoted
-    -- include finds the files next to the original (`-iquote`), not the facet's own.
+    -- include finds the files next to the original (`-iquote`), or next to the module for an
+    -- inline unit, not the facet's own.
     let ccArgs := #["-c", "-o", "verified_extern.o", "src/unit.c",
       "-I", lean.includeDir.toString] ++ quoteDirs ++
       lean.ccFlags ++ #["-include", declsFile.toString,
@@ -327,7 +341,10 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
       s!"verified_extern object of {mod.name}, by {version}")
     return oFile
 
-/-! ## Examples (milestone 1's exit): SipHash-1-3 and FNV-1a on a word -/
+/-! ## Examples
+
+Milestone 1's exit, SipHash-1-3 and FNV-1a on a word; and xorshift64 (`Examples.Xorshift`, imported
+by neither executable) and doubling, an inline unit (`Examples.Double`). -/
 
 /-- The C files (`.c`, `.h`) under `rel`, traced by their paths relative to the package as well as
 their bytes, so that a rename re-elaborates the modules that freeze them (Lake's `input_dir` traces
@@ -367,7 +384,7 @@ lean_exe c_examples_difftest where
 
 Each module of `CRejectFacet` is accepted by the attribute but must fail its `verified_extern.o`
 facet. Not part of any default target. The attribute's must-fail fixtures (`Reject.NotLiteral`,
-`Reject.Lvcc`, `Reject.NotScalar`) are elaborated by the script alone. -/
+`Reject.InlineNotLiteral`, `Reject.Lvcc`, `Reject.NotScalar`) are elaborated by the script alone. -/
 
 target reject_sources pkg : Array FilePath := cSources pkg "tests/Reject"
 

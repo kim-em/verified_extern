@@ -12,14 +12,15 @@ public import VerifiedExtern.Manifest
 /-!
 # Reading a C backend statement
 
-`LeanFFI.LeanCImplements units sym f`, decoded the same way by the backend (`VerifiedExternC.Backend`,
-in the attribute) and by its validator (`VerifiedExternCTools.Read`, in the reader, against the final
-environment):
+`LeanFFI.LeanCImplements units sym f`, decoded the same way by the backend
+(`VerifiedExternC.Backend`, in the attribute) and by its validator (`cValidator`, in the reader,
+against the final environment):
 
 - `units` is a list literal of constants, each a **frozen unit**: a definition whose value is
-  literally `FrozenUnit.mk "file" "source"` (what `include_c` writes), so the bytes compiled are
-  the bytes the statement is about. Milestone 1 allows exactly one unit (PLAN.md, *The
-  `verified_extern.o` facet*: one per module).
+  literally `FrozenUnit.mk "file" "source" b`, with `b` the constant `false` (what
+  `include_c "file"` writes) or `true` (what `inline_c "source"` writes, with an empty file), so
+  the bytes compiled are the bytes the statement is about. Milestone 1 allows exactly one unit
+  (PLAN.md, *The `verified_extern.o` facet*: one per module).
 - `sym` reduces to a string literal.
 -/
 
@@ -34,6 +35,8 @@ structure CUnit where
   const : Name
   file : String
   source : String
+  /-- Written by `inline_c`: there is no file to compare the source with. -/
+  inline : Bool
 
 /-- The statement's parts. -/
 structure Statement where
@@ -58,12 +61,15 @@ partial def listElems (e : Expr) : MetaM (Array Expr) := do
 /-- The frozen unit `c`. -/
 def frozenUnit (c : Name) : MetaM CUnit := do
   let some (.defnInfo d) := (← getEnv).find? c
-    | throwError "the unit `{c}` must be a definition by `include_c`"
+    | throwError "the unit `{c}` must be a definition by `include_c` or `inline_c`"
   match d.value.consumeMData.getAppFn, d.value.consumeMData.getAppArgs with
-  | .const ``CFrontend.FrozenUnit.mk _, #[.lit (.strVal file), .lit (.strVal source)] =>
-    return { const := c, file, source }
-  | _, _ => throwError "the unit `{c}` must be defined by `include_c \"…\"`, literally (a frozen \
-      unit), but its value is{indentExpr d.value}"
+  | .const ``CFrontend.FrozenUnit.mk _, #[.lit (.strVal file), .lit (.strVal source), .const b _] =>
+    if b == ``Bool.false then return { const := c, file, source, inline := false }
+    if b == ``Bool.true && file.isEmpty then return { const := c, file, source, inline := true }
+    throwError "the unit `{c}` must be defined by `include_c \"…\"` or `inline_c \"…\"`, \
+      literally (a frozen unit), but its value is{indentExpr d.value}"
+  | _, _ => throwError "the unit `{c}` must be defined by `include_c \"…\"` or `inline_c \"…\"`, \
+      literally (a frozen unit), but its value is{indentExpr d.value}"
 
 /-- Decode `LeanCImplements units sym f`. -/
 def Statement.decode (stmt : Expr) : MetaM Statement := do
@@ -73,7 +79,8 @@ def Statement.decode (stmt : Expr) : MetaM Statement := do
   let mut units := #[]
   for u in ← listElems args[1]! do
     let .const c _ := u.consumeMData
-      | throwError "each unit must be a constant defined by `include_c`, but one is{indentExpr u}"
+      | throwError "each unit must be a constant defined by `include_c` or `inline_c`, but one \
+          is{indentExpr u}"
     units := units.push (← frozenUnit c)
   unless units.size == 1 do
     throwError "the statement names {units.size} units; milestone 1 allows exactly one"
@@ -95,10 +102,11 @@ def scalarOnly (sig : Sig) : Except String Unit := do
       milestone 3"
 
 /-- The manifest fields of the units: their constants (in core's lossless name encoding,
-`nameToJson`), files and source hashes. -/
+`nameToJson`), files, whether each is inline (`inline_c`), and source hashes. -/
 def Statement.fields (s : Statement) : List (String × Json) :=
   [("units", Json.arr (s.units.map (nameToJson ·.const))),
    ("files", Json.arr (s.units.map (Json.str ·.file))),
+   ("inline", Json.arr (s.units.map (Json.bool ·.inline))),
    ("sourceHashes", Json.arr (s.units.map (Json.str <| sourceHash ·.source)))]
 
 end VerifiedExternC

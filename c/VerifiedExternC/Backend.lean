@@ -13,14 +13,15 @@ public import VerifiedExternC.Statement
 # The C backend
 
 `@[verified_extern spec]` with `spec : LeanFFI.LeanCImplements [u] "vx_f" f` binds `f` to the
-symbol `vx_f` of the frozen unit `u` (`include_c`). The backend's checks, on top of the shared
-ones (`VerifiedExtern.Attr`):
+symbol `vx_f` of the frozen unit `u` (`include_c` or `inline_c`). The backend's checks, on top of
+the shared ones (`VerifiedExtern.Attr`):
 - the statement decodes (`Statement.decode`): one frozen unit, a literal symbol;
 - the statement is about `f`;
 - `f`'s signature is all scalars (milestone 1; objects are milestones 2–4);
 - the compiler is `clang` (the default); `lvcc` is milestone 8.
 
-The manifest records the unit's constant, file and source hash. The `verified_extern.o` facet
+The manifest records the unit's constant, file, whether it is inline, and source hash. The
+`verified_extern.o` facet
 (`c/lakefile.lean`) compiles the unit's frozen bytes with clang.
 -/
 
