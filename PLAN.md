@@ -639,6 +639,11 @@ them this repository establishes and which remain assumptions.
     a build-time check;
   - the environment (Lean's runtime and the host) makes progress on its
     own work and keeps its contracts;
+  - for bindings that use floating point, the compiler's
+    floating-point environment premise: a live caller enters with the
+    default rounding mode and no flush-to-zero, which Kraken does not
+    model, so neither AbiMatch nor the environment contracts catch it
+    (`lean-ffi-proofs` lists the same premise);
   - stack exhaustion stays a possible witnessed fault, unless a
     stack-bound certificate is proved;
   - no other thread acts during a call. The proofs are sequential. An
@@ -670,8 +675,12 @@ them this repository establishes and which remain assumptions.
     only a ban on overlapping calls into the C units: a Lean worker can
     change the count of an object the extern reads without entering any
     C unit, and the sequential proof cannot then establish the prefix
-    that a later concurrent-certified call relies on. That is a premise
-    stated to users. A process end initiated by another
+    that a later concurrent-certified call relies on. Conflicting calls
+    of sequential-only entries also run on one thread or are ordered by
+    a happens-before edge: two such calls writing a private `static`
+    one after the other through a relaxed handoff still race, so
+    non-overlap alone does not give the data-race-free premise. That is
+    a premise stated to users. A process end initiated by another
     thread (its allocation failing) is an environment outcome, not one
     of the bound call's `ends`, and the concurrent image theorem must
     distinguish the two (`lean-ffi-proofs` milestone 5's request);
