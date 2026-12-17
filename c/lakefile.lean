@@ -5,9 +5,14 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Lake
 open Lake DSL System
 
-/-! The C backend (PLAN.md, *Components*): `VerifiedExternC`, its reader, and the
+/-! The C backend (PLAN.md, *Components*): `VerifiedExternC`, its reader, the
 `verified_extern.o` facet that compiles each module's C unit with clang (the `clang`
-level, PLAN.md *Compilers and guarantee levels*).
+level, PLAN.md *Compilers and guarantee levels*), the missing-facet diagnosis, the link audit
+(`lake run verified_extern_imagecheck EXE`) and the kernel replay
+(`lake run verified_extern_replay --image EXE`). The build levels are `asm_extern`'s: a binding is
+*object-built* after `lake build`, *image-checked* once its executable passes the image check, and
+*replay-checked* once that image passes the replay. At the `clang` level, image-checked means the
+link audit and the caller checks only, not that the object's bytes are proved.
 
 **Draft (decision 9 a):** built against stand-ins for the unpublished producers (`StandIn/`). -/
 
@@ -77,10 +82,13 @@ For a module `M`, the facet:
 7. scans that snapshot (`sourceProblem?`), and the raw bytes of the unit and of every header outside
    the toolchain (`lexProblem?`): no line directive (so clang's line markers say which file each
    line came from), no `asm` (so no assembler label), no pragma, no source-location builtin, and
-   no attribute that aliases, weakens or renames a symbol or runs code at startup.
+   no attribute that aliases, weakens or renames a symbol or runs code at startup;
+8. writes the record `unit.json`: the object's SHA-256, its verified symbols, and the source hash
+   of the bytes it compiled (computed from those bytes, the stand-in for the AST hash).
 
 Milestone 1 allows one unit per module (Lake's `nativeFacets` gives one file per facet). A module
-with no C binding gets an empty object. Nothing is cached as evidence.
+with no C binding gets an empty object. Nothing is cached as evidence: the record (step 8 below)
+describes the object of this build only.
 
 A consumer declares the facet, adds it to its library's native facets, and makes the library's
 C files (`include_c`'s, and every header a unit includes) Lake inputs of its modules with a `needs`
@@ -101,7 +109,12 @@ lean_lib MyLib where
 
 (`cSources` is this lakefile's; a consumer copies it, or uses an `input_file` per C file, which
 traces bytes but not paths.) Every package's, library's and executable's `moreLeancArgs` in the
-workspace must be in `leancAllowlist`, and their `weakLeancArgs` empty.
+workspace must be in `leancAllowlist`, and their `weakLeancArgs` empty. An executable whose root
+module has C bindings lists the facet in its own `nativeFacets` in the same way. A library or
+executable that omits it fails at the link, before the linker runs, with these lines
+(*The missing-facet diagnosis*). The facet writes, beside the object, the record `unit.json` that
+the image check reads: the object's SHA-256, its verified symbols, and the source hash of the bytes
+it compiled.
 -/
 
 /-- The pinned clang flags of the `clang` level. -/
@@ -1203,7 +1216,10 @@ script verified_extern_imagecheck (args) do
 3. runs `verified_extern_c_replay` on every module with C bindings in the inventory, each in a
    fresh process (`VerifiedExternCTools/Replay.lean`), on exactly those artifacts;
 4. writes `replay.json` beside the image record, with the digests of the image, the image record
-   and each module's replay record, and the status `replay-checked`. -/
+   and each module's replay record, and the status `replay-checked`.
+
+`--image EXE --record FILE` replays the image record `FILE` instead of the image check's own, for a
+copy of the image check's directory (the image's path in the record is relative to it). -/
 
 /-- The fields of the image record of `exe` that the replay needs, once every digest is checked:
 the setup and inventory files, and the modules with bindings. -/
