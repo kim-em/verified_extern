@@ -51,8 +51,10 @@ These could wrongly accept.
   It runs no initializer of the modules it reads. A `@[local csimp]` lemma leaves no entry, so the
   reader cannot see it. It is a proved equation, and the image check's recompilation of callers
   covers the code it produces.
-- **Extern-name hygiene** (`core/VerifiedExtern/Hygiene.lean`): the list of C keywords and of the
-  names that Lean, its runtime and `asm_extern` generate.
+- **Extern-name hygiene** (`core/VerifiedExtern/Hygiene.lean`): the verified prefixes (`vx_`,
+  `asm_extern_`), each owned by one backend, which no ordinary extern, export or inline pattern
+  outside the toolchain may use, and the lists of C keywords and of the names that Lean and its
+  runtime generate.
 
 ## Trusted: Lean
 
