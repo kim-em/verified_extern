@@ -98,8 +98,11 @@ the C additions):
 function with the right ownership. For the C backend, its `LeanFnSpec`
 must be `LeanFnSpec.of f.prototype` (lean-ffi-proofs, *The statement*),
 or a spec proved to imply it, whose `Pre` holds for every list of
-arguments that represent Lean values. The attribute and the reader both
-check this. The assembly backend keeps `asm_extern`'s own check, which
+arguments that represent Lean values. It also needs lean-ffi-proofs'
+coverage proof for the actual Lean signature: every value a Lean caller
+can pass is in its instance's domain (a small-only `Nat` is not), and the
+result's instance represents every output. The attribute and the reader
+both check all of this. The assembly backend keeps `asm_extern`'s own check, which
 ties `Implements` to the prototype.
 
 **Verified symbols are reserved.** Across the full set of linked modules,
@@ -194,11 +197,14 @@ directories show, as `#asm_extern_info` does.
 ## Merged image check and replay
 
 - **`lake run verified_extern_imagecheck <target>`** performs the link
-  itself (as Lake would, with `lld` and the toolchain's sysroot) with
-  `-Wl,-z,now` added, because `lean-cc`'s PIE check refuses lazy
-  binding. The flag belongs to this driver's own link profile, not to
-  the consumer's `moreLinkArgs`, which `asm_extern`'s configuration
-  check requires to be empty. It then checks:
+  itself, as Lake would, with `lld` and the toolchain's sysroot, in the
+  checked link profile of `lean-verified-c-compiler` milestone 14. That
+  profile adds `-Wl,-z,now`, because `lean-cc`'s PIE check refuses lazy
+  binding, and `-Wl,--no-gc-sections`, because the theorem places every
+  compiled section, so that no certified entry is discarded. These
+  flags belong to this driver's own link profile, not to the consumer's
+  `moreLinkArgs`, which `asm_extern`'s configuration check requires to
+  be empty. It then checks:
   - the link inputs: this driver owns the audit. It admits Lean's caller
     objects, C objects only through their verified unit records, and
     `asm_extern.o`. It then runs the backends' checks (`asm_extern`'s own
@@ -234,8 +240,12 @@ on generated inputs. Extended here:
   names its comparator;
 - after each call, an RC check in a counting build of the runtime. It
   checks `lean-ffi-proofs`' `RCBalanced` relation on the counts before
-  and after: each count changes by the change in in-heap references,
-  minus consumed, plus produced, for the spec's ownership. So an owned
+  and after, with that relation's cases: for surviving counted objects,
+  each count changes by the change in in-heap references, minus
+  consumed, plus produced, for the spec's ownership; persistent objects
+  and the two sticky thresholds follow the model's exceptions. Fixtures
+  cover an owned result that returns a persistent child and a sticky
+  count. So an owned
   argument may be released or transferred to the result, a child freed
   with its parent may lose a count, and a borrowed object's child may
   gain one for an owned result. Nothing leaks.
@@ -290,8 +300,12 @@ them this repository establishes and which remain assumptions.
     (the reader and the audit);
   - each call's ownership and C prototype match the proof;
   - source safety from a matching start: Lean calls in only to admitted
-    symbols, each with a proof, and `lean-ffi-proofs` transports every
-    proof to one common admitted environment.
+    symbols, each with a proof. `lean-ffi-proofs` lifts every proof to
+    the image's complete C unit list (`LeanCImplements.link`) and
+    transports it to one common admitted environment
+    (`LeanCImplements.transport`), so `toImage` applies to the linked
+    program, not just to each unit alone;
+  - `StartupOK` for the linked units' static initialisers.
 - **Assumptions:**
   - Lean's callers satisfy the top-level contract: valid objects and
     sound counts;
@@ -332,7 +346,13 @@ them this repository establishes and which remain assumptions.
    `[from verified_extern]` request asks `lean-cc` for an
    `include_asm`-compatible mode with a path-independent tag. It tests
    whether `lean-cc`'s output passes `include_asm`'s filter and profile.
-   CI starts here. Exit: it builds, passes `asm_extern`'s image check, and
+   The directives and the tag may not be all: the first experiment
+   (verified_extern#2) found that `lean-cc`'s output also has indirect
+   local jumps and register-addressed spill stores, which the profile
+   refuses. So the export also rewrites those, or the fixture is a
+   function that avoids them. The proof and the image check cover the
+   normalized assembly, not the unedited `lean-cc -S` output. CI starts
+   here. Exit: it builds, passes `asm_extern`'s image check, and
    CI regenerates the assembly byte-identically. Its proof breaks when
    `lean-cc`'s code generation changes, which is expected.
 1. **The attribute and the C backend, scalars** (phase 1).
@@ -390,9 +410,18 @@ them this repository establishes and which remain assumptions.
    (`Module.fetchImportLibs`), and links them against other module
    libraries. So the check covers every module library Lake builds for
    the package, with its dependency images, not just the library as a
-   whole. Exit: a `precompileModules` package with a C extern,
-   image-checked as a shared library, and a test in which a
-   same-library import loads the checked module library.
+   whole. On Linux, Lake does not link a module library against the
+   ones it imports (`linkDeps` is off): it loads them in import order,
+   and symbols resolve across the loaded set. So the check models that
+   load order and resolution, and every call to a verified symbol must
+   resolve to a checked image. Libraries are gated before Lake loads
+   them: both library link paths go through the compiler's checking link
+   wrapper (milestone 14), which checks a library before Lake sees it,
+   since `Module.fetchImportLibs` loads an imported module's library
+   while building the importer, before any separate check could run. Exit: a `precompileModules` package with a C extern,
+   image-checked as a shared library, a test in which a same-library
+   import loads the checked module library, and a mismatch test that
+   fails before the importer loads the library.
 7. **Threads, closures and thunks** (phase 5). Signatures with closures
    and thunks, and externs on multi-threaded objects. Needs:
    `lean-ffi-proofs` milestone 5 (the closure and thunk contracts, the
