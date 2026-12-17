@@ -1,0 +1,68 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VersoManual
+import VerifiedExternC
+import Manual.CSource
+
+open Verso.Genre Manual
+open Verso.Genre.Manual.InlineLean
+open Manual.CSource
+
+-- The spec's statement is wider than Verso's default of 60 columns.
+set_option verso.code.warnLineLength 100
+
+#doc (Manual) "A first example" =>
+%%%
+tag := "first-example"
+file := "first-example"
+%%%
+
+The smallest example is a function that doubles a {name}`UInt64`.
+The C is the file `double.c`, next to the Lean file:
+
+```cSource "double.c"
+#include <stdint.h>
+
+uint64_t vx_double(uint64_t x) { return x + x; }
+```
+
+```lean -show
+namespace Manual.FirstExample
+```
+
+```lean
+def double.prototype (x : UInt64) : UInt64 := x + x
+
+def unit : CFrontend.FrozenUnit := include_c "double.c"
+
+theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_double" double.prototype := trivial
+
+@[verified_extern double.spec] def double := double.prototype
+```
+
+The example has four declarations:
+
+ 1. the _prototype_, an ordinary Lean function that says what {name}`double` means;
+ 2. the _unit_, the C file `double.c`, frozen into a Lean value by `include_c`;
+ 3. the _spec_, a theorem that the C function `vx_double` of the unit computes the prototype;
+ 4. the _attribute_, which defines {name}`double` as the prototype and binds `vx_double` as its
+    compiled code.
+
+The kernel sees {lean}`double = double.prototype`.
+The compiled program calls `vx_double`, which the build compiles with clang from the frozen bytes
+of the unit.
+
+```lean -show
+end Manual.FirstExample
+```
+
+*The proof is a placeholder.*
+Here {name}`LeanFFI.LeanCImplements` is a stand-in that states nothing, so `trivial` proves it.
+It will be replaced when
+[lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs) publishes `LeanCImplements` and
+[lean-verified-c-compiler](https://github.com/kim-em/lean-verified-c-compiler) publishes its
+C-level `CImplements`.
+Until then this example checks the plumbing, not the C.
+This manual tracks a draft of the C backend.
