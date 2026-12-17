@@ -270,7 +270,11 @@ directories show, as `#asm_extern_info` does.
   host headers too, for example glibc's `<math.h>`, which `lean.h`
   includes in C when Clang's elementwise builtins are unavailable. On a
   host whose headers differ, rebuilding the module that uses `include_c`
-  fails with an error naming the file. The pinned profile includes
+  fails with an error naming the file. Hashing detects drift but does
+  not supply the expected bytes, so from milestone 2, when fixtures
+  freeze `lean.h`, the fixture builds take the pinned transitive header
+  tree (`<math.h>` and what it reaches, from a pinned package fetched by
+  hash) as the compiler's fixtures do, a prerequisite of milestone 2. The pinned profile includes
   `-DNDEBUG` at elaboration, since a flag given only when generating the
   object cannot change a frozen AST. For the same reason a unit whose
   entries use `LEAN_EXPORT` gets `-DLEAN_EXPORTING` in its pinned
@@ -317,7 +321,8 @@ directories show, as `#asm_extern_info` does.
   printer joins the trusted base of the `clang` level. A unit that
   `--emit=c` refuses (its two refusals) is not compilable at this level.
   The clang facet records the AST hash, the frozen occurrence-keyed
-  `systemFiles` set, the post-intake digest, the effective source-model
+  `systemFiles` set, the complete role-tagged occurrence list its intake
+  used (compared with the proof-derived list), the post-intake digest, the effective source-model
   settings (derived or verified from the actual clang invocation, which
   is mandatory: copying them from the manifest would compare the proof
   with the expected settings twice), the frontend and clang versions and
@@ -719,7 +724,9 @@ them this repository establishes and which remain assumptions.
     toolchain's own C compiler, not `lean-cc`, so nothing here proves
     that relation; it rests on that compiler following the SysV ABI for
     the checked prototype, a trusted premise that `docs/TRUST.md`
-    states. For a narrow result (`UInt8`, `UInt16`, `Bool`) the caller
+    states. For a narrow result (any final EmitC result type narrower
+    than 32 bits: `UInt8`, `UInt16`, `Int8`, `Int16`, `Bool`, and enums
+    lowered to 8 or 16 bits) the caller
     compiled by clang can rely on its extension to 32 bits, which the
     compiler's theorem does not observe (it sees the result-width bits,
     `docs/PROFILE.md` there), so at the `lvcc` level such signatures are
@@ -1055,7 +1062,11 @@ level for all of them.
    allocator events and an allocation-complete trace on normal return,
    not only for `ends` (compiler milestone 14's first exit; a `[from
    verified_extern]` request on #236), since the `reuses` proof needs
-   it. Only its transfer to the image waits for milestone 8. At the `lvcc` level (milestone 8), the image-checked
+   it. Only its transfer to the image waits for milestone 8. Since that
+   trace excludes temporaries a foreign call allocates and frees
+   internally, a path claimed allocation-free also needs every reachable
+   contract to report transient allocations or rule them out, at both
+   levels. At the `lvcc` level (milestone 8), the image-checked
    no-allocation claim of `reuses` also needs the successful-return form of `CImplements.toImage` to
    carry the call's allocator events (an allocate-and-free pair leaves
    the same final heap and allocation view as an in-place call), a
@@ -1074,14 +1085,16 @@ level for all of them.
    image check accepts both kinds of objects in one image. `asm_extern`
    moves to `lean-verified-c-compiler`'s Kraken pin, once that pin has
    `asm_extern`'s Kraken changes (*Ground rules*). `asm_extern`'s
-   `Implements` guarantees only the low bits of a narrow result
-   (`UInt8`, `UInt16`, `Bool`), on which a clang-built caller can rely
+   `Implements` guarantees only the low bits of a narrow result (by
+   the final EmitC result type, as for C), on which a clang-built caller can rely
    as extended to 32 bits, so narrow-result assembly bindings are
    refused until `asm_extern` checks the extension or an ABI adapter
    provides it (a `[from verified_extern]` request). Exit: one executable
    with an assembly extern and a C extern,
    image-checked and replayed; `asm_extern`'s test suite passes
-   unchanged.
+   unchanged except for narrow-result fixtures such as `isZero` (a
+   `Bool` written only to `%al`), which an ABI adapter keeps or which
+   are updated to extend their result.
 6. **Shared objects** (phase 5). Externs in shared libraries for
    `precompileModules`. At the `lvcc` level (milestone 8) this needs
    `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared
@@ -1248,7 +1261,9 @@ level for all of them.
    externs, the concurrent per-call corollary and the concurrent
    composition (milestone 7). Exit: the milestone 1–7 examples at the
    `lvcc` level, image-checked and replayed, including a mixed image with
-   one `clang` and one `lvcc` unit; the reader's minimum-level policy
+   one `clang` and one `lvcc` unit, and a mixed-level shared library
+   that runs both checks before Lake loads it, on a fresh link and on a
+   restore; the reader's minimum-level policy
    refuses a `clang` unit in a target that requires `lvcc`.
 
 ## Definition of done
