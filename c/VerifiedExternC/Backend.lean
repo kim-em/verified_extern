@@ -6,8 +6,8 @@ module
 
 public import VerifiedExtern
 public meta import VerifiedExtern
-public meta import VerifiedExtern.C.Statement
-public import VerifiedExtern.C.Statement
+public meta import VerifiedExternC.Statement
+public import VerifiedExternC.Statement
 
 /-!
 # The C backend
@@ -28,13 +28,13 @@ open Lean Meta VerifiedExtern
 
 public section
 
-namespace VerifiedExtern.C
+namespace VerifiedExternC
 
 meta def backend : Backend where
-  id := `VerifiedExtern.C.c
+  id := `VerifiedExternC.c
   name := "c"
   head := ``LeanFFI.LeanCImplements
-  module := `VerifiedExtern.C.Backend
+  module := `VerifiedExternC.Backend
   token := ""
   symbolPrefix := symbolPrefix
   compilers := [`clang, `lvcc]
@@ -49,8 +49,8 @@ meta def backend : Backend where
     unless compiler == `clang do throwError "c backend: unknown compiler `{compiler}`"
     return { symbol := s.symbol, compiler? := some compiler, fields := s.fields }
 
-verified_extern_backend VerifiedExtern.C.c for LeanFFI.LeanCImplements
+verified_extern_backend VerifiedExternC.c for LeanFFI.LeanCImplements
 
-meta initialize registerBackend { backend with token := VerifiedExtern.C.c.registrationToken }
+meta initialize registerBackend { backend with token := VerifiedExternC.c.registrationToken }
 
-end VerifiedExtern.C
+end VerifiedExternC

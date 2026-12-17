@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Lake
 open Lake DSL System
 
-/-! The C backend (PLAN.md, *Components*): `VerifiedExtern.C`, its reader, and the
+/-! The C backend (PLAN.md, *Components*): `VerifiedExternC`, its reader, and the
 `verified_extern.o` facet that compiles each module's frozen C unit with clang (the `clang`
 level, PLAN.md *Compilers and guarantee levels*).
 
@@ -22,8 +22,8 @@ lean_lib StandIn where
   globs := #[.submodules `StandIn]
 
 @[default_target] lean_lib VerifiedExternC where
-  roots := #[`VerifiedExtern.C]
-  globs := #[.andSubmodules `VerifiedExtern.C]
+  roots := #[`VerifiedExternC]
+  globs := #[.andSubmodules `VerifiedExternC]
 
 lean_lib VerifiedExternCTools where
   globs := #[.submodules `VerifiedExternCTools]
@@ -66,7 +66,7 @@ def pinnedFlags : Array String := #["-O2", "-DNDEBUG", "-fPIC", "-std=c11"]
 
 /-- The C backend's package. -/
 def cPackage : FetchM Package := do
-  let some p := (← getWorkspace).findPackage? `verified_extern_c
+  let some p := (← getWorkspace).findPackageByName? `verified_extern_c
     | error "verified_extern: the package `verified_extern_c` is not in the workspace"
   return p
 
@@ -125,8 +125,12 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     | some (_, _, source) => IO.FS.writeFile cFile source
     let declsFile := dir / "decls.h"
     IO.FS.writeFile declsFile decls
+    -- The toolchain's `lean.h` and its own C flags (`lean.ccFlags`: its sysroot, and its
+    -- freestanding headers only, `-nostdinc`), as Lake compiles the Lean-generated callers; then
+    -- the pinned flags.
     proc { cmd := lean.cc.toString, args := #["-c", "-o", oFile.toString, cFile.toString,
-      "-I", lean.includeDir.toString, "-include", declsFile.toString,
+      "-I", lean.includeDir.toString] ++
+      lean.ccFlags ++ #["-include", declsFile.toString,
       "-Wall", "-Wmissing-prototypes", "-Werror"] ++ pinnedFlags } (quiet := true)
     -- Every global definition of the object is one of the unit's verified symbols, and each of
     -- them is defined.
@@ -166,3 +170,20 @@ lean_exe c_examples_demo where
 lean_exe c_examples_difftest where
   srcDir := "examples"
   root := `ExamplesDifftest
+
+/-! ## Must-fail fixtures (scripts/c-backend.sh)
+
+Each module of `CRejectFacet` is accepted by the attribute but must fail its `verified_extern.o`
+facet. Not part of any default target. The attribute's must-fail fixtures (`Reject.NotLiteral`,
+`Reject.Lvcc`, `Reject.NotScalar`) are elaborated by the script alone. -/
+
+input_dir reject_sources where
+  path := "tests/Reject"
+  filter := .extension (.mem #["c"])
+
+lean_lib CRejectFacet where
+  srcDir := "tests"
+  roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined]
+  needs := #[reject_sources]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

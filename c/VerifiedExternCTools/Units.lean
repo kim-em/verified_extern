@@ -13,7 +13,7 @@ EmitC's) and the frozen unit's constant, file and source (the literal, so the fa
 bytes the statement is about). It checks nothing else: the reader does.
 -/
 
-open Lean VerifiedExtern VerifiedExtern.Reader VerifiedExtern.C
+open Lean VerifiedExtern VerifiedExtern.Reader VerifiedExternC
 
 def main (args : List String) : IO UInt32 := do
   let [modS, out] := args
@@ -40,7 +40,7 @@ def main (args : List String) : IO UInt32 := do
       match ← (runMeta env (frozenUnit u) |>.toBaseIO) with
       | .ok c => us := us.push (Json.mkObj [("const", u.toString), ("file", c.file),
           ("source", c.source)])
-      | .error e => IO.eprintln s!"verified_extern_c_units: `{m.decl}`: {← e.toMessageData.toString}"; return 1
+      | .error e => IO.eprintln s!"verified_extern_c_units: `{m.decl}`: {e}"; return 1
     recs := recs.push <| Json.mkObj [("decl", m.decl.toString), ("symbol", m.symbol),
       ("cPrototype", m.cPrototype), ("units", Json.arr us)]
   IO.FS.writeFile out ((Json.arr recs).compress ++ "\n")

@@ -4,4 +4,4 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import VerifiedExtern.C.Backend
+public import VerifiedExternC.Backend

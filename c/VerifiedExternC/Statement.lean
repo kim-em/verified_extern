@@ -11,8 +11,8 @@ public import VerifiedExtern.Signature
 /-!
 # Reading a C backend statement
 
-`LeanFFI.LeanCImplements units sym f`, decoded the same way by the backend (`VerifiedExtern.C.Backend`,
-in the attribute) and by its validator (`VerifiedExtern.C.Read`, in the reader, against the final
+`LeanFFI.LeanCImplements units sym f`, decoded the same way by the backend (`VerifiedExternC.Backend`,
+in the attribute) and by its validator (`VerifiedExternCTools.Read`, in the reader, against the final
 environment):
 
 - `units` is a list literal of constants, each a **frozen unit**: a definition whose value is
@@ -22,11 +22,11 @@ environment):
 - `sym` reduces to a string literal.
 -/
 
-open Lean Meta
+open Lean Meta VerifiedExtern
 
 public section
 
-namespace VerifiedExtern.C
+namespace VerifiedExternC
 
 /-- A frozen unit, as the statement names it. -/
 structure CUnit where
@@ -99,4 +99,4 @@ def Statement.fields (s : Statement) : List (String × Json) :=
    ("files", Json.arr (s.units.map (Json.str ·.file))),
    ("sourceHashes", Json.arr (s.units.map (Json.str <| sourceHash ·.source)))]
 
-end VerifiedExtern.C
+end VerifiedExternC

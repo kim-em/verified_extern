@@ -13,11 +13,11 @@ symbol, the units with their files and source hashes, the declaration, the scala
 the compiler (`clang`).
 -/
 
-open Lean Meta VerifiedExtern VerifiedExtern.Reader VerifiedExtern.C
+open Lean Meta VerifiedExtern VerifiedExtern.Reader VerifiedExternC
 
 def cValidator : Validator where
   id := backendId
-  symbolPrefix := VerifiedExtern.C.symbolPrefix
+  symbolPrefix := VerifiedExternC.symbolPrefix
   check env m stmt _ := do
     let s ← match ← (runMeta env (Statement.decode stmt) |>.toBaseIO) with
       | .ok s => pure s

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedExtern.C
+import VerifiedExternC
 
 /-! FNV-1a of the eight bytes of a word, in C (`fnv1a.c`), bound to its Lean definition.
 

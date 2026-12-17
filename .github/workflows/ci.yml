@@ -88,6 +88,41 @@ jobs:
           test "$rc" -eq 1
           grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
 
+  # The C backend (c/), milestone 1 at the `clang` level, on stand-ins for the unpublished
+  # producers (decision 9 a): the library, the tools, the examples bound to clang-compiled C, and
+  # the must-fail fixtures.
+  c:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build the library, the tools and the examples
+        working-directory: c
+        run: |
+          lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units \
+            Examples c_examples_demo c_examples_difftest 2>&1 | tee build.log
+          ! grep -E '^warning:' build.log
+
+      # The examples' known answers, difftest and reader; each must-fail fixture fails as expected.
+      - name: Examples and must-fail fixtures
+        run: scripts/c-backend.sh
+
+      # Every declaration's axioms, overrides and extern entries. Each executable's root defines
+      # `main`, so the tools and the two example mains are audited apart.
+      - name: Semantic audit
+        run: |
+          scripts/semantic-audit.sh c --src . --src examples --prefix vx_ VerifiedExternC Examples
+          scripts/semantic-audit.sh c StandIn VerifiedExternCTools.Common VerifiedExternCTools.Read
+          scripts/semantic-audit.sh c VerifiedExternCTools.Units
+          scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesDemo
+          scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesDifftest
+
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:
     runs-on: ubuntu-24.04

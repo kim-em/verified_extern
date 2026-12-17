@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedExtern.C
+import VerifiedExternC
 
 /-! SipHash-1-3 of one word, in C (`siphash13.c`), bound to its Lean definition.
 
