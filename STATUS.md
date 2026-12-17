@@ -65,6 +65,8 @@ lists them; each stays here until its interface is published.
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 8 (`lvcc` shared libraries) | not started |
 | `lean-verified-c-compiler` milestone 14's visibility interop and checking link wrapper (with its clang-audit mode) | milestone 6 (`clang` exit) | proposed, kim-em/lean-verified-c-compiler#236 |
 | Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |
-| `lean-ffi-proofs` milestone 5: the closure and thunk contracts, the relaxed-atomic RC change in a Lean release, the compiler's milestone-10 concurrency theorem | milestone 7 | planning only |
-| The concurrent per-call corollary covering Lean's relaxed RC operations (a `[from verified_extern]` request) | milestone 7 | not requested yet |
+| `lean-ffi-proofs` milestone 5's source-level exit: the closure and thunk contracts, the relaxed-atomic RC change in a Lean release, the compiler's milestone-10 concurrency theorem | milestone 7 | planning only |
+| `lean-ffi-proofs` milestone 5's image-level exit | milestone 8 (threaded `lvcc` examples) | planning only |
+| The concurrent per-call corollary covering Lean's relaxed RC operations (a `[from verified_extern]` request) | milestone 8 (threaded `lvcc` examples) | not requested yet |
+| The compiler's intake exception for the bundled `<stddef.h>`'s `max_align_t`, if the pinned header root supplies `<stddef.h>` | milestone 8 | listed in kim-em/lean-verified-c-compiler#236 for its fixtures |
 | The per-invocation difftest harness, instrumenting RC operations inlined into the frozen units | milestone 7 | this repository, after milestone 4 |

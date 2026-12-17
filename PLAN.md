@@ -285,7 +285,12 @@ directories show, as `#asm_extern_info` does.
   and so is the built-in preprocessor accepting the toolchain's bundled
   Clang header root that `lean-ffi-proofs`' profile pins for
   `<stdatomic.h>` (kim-em/lean-c-frontend#213), or a compatible
-  alternate profile. The pinned profile includes
+  alternate profile. If that root also supplies `<stddef.h>`, milestone
+  8's full frozen-AST intake needs the compiler's intake exception for
+  the bundled `max_align_t` spelling (today's matches GCC's only;
+  compiler #236 requires it only for its own fixtures when they use
+  that root), a milestone 8 prerequisite; otherwise the profile names a
+  compatible `<stddef.h>` provider. The pinned profile includes
   `-DNDEBUG` at elaboration, since a flag given only when generating the
   object cannot change a frozen AST. For the same reason a unit whose
   entries use `LEAN_EXPORT` gets `-DLEAN_EXPORTING` in its pinned
@@ -587,7 +592,11 @@ The selector:
   used. Ship that copy.
 - **`lake run verified_extern_replay --image <target>`** re-runs Lean's
   kernel on each certificate's closure, including the `VerifiedCCSpec`
-  and `lean-ffi-proofs` definitions it mentions, in a fresh process per
+  and `lean-ffi-proofs` definitions it mentions, and on the clang
+  audit's source-gate proofs (`StartupOK`, `L.WF`, the valid source
+  startup and the composition proofs, recorded in `image.json` as
+  replay roots directly or through a merged certificate, since a
+  per-entry certificate does not depend on them), in a fresh process per
   module, and checks the axioms again. It first verifies the image digest
   and the inventory in `image.json`, and replays exactly those artifacts,
   as `asm_extern`'s image replay does. A rebuild cannot then mark an old
@@ -692,8 +701,11 @@ elaboration, and clang as *Compilers and guarantee levels* lists.
 
 At the `lvcc` level, for an image-checked build, it adds: *and `lean-cc`'s
 correctness theorem carries that proof to the bytes linked into the
-executable*, so the C semantics, the frontend's elaboration and the
-compiler leave the trusted base, which then holds the components above,
+executable*, so the C semantics, the compiler and the frontend's
+elaboration for the theorem about the frozen AST leave the trusted base
+(elaboration stays trusted, at both levels, wherever the guarantee is
+stated about the handwritten source: no level proves that the C
+elaborates to the intended AST), which then holds the components above,
 `lean-ffi-proofs`' trusted definitions and
 `lean-verified-c-compiler`'s trusted base. The *Assumptions* below that
 concern Lean's runtime, the host and concurrency (callers' validity,
@@ -897,8 +909,14 @@ them this repository establishes and which remain assumptions.
     thread (its allocation failing) is an environment outcome, not one
     of the bound call's `ends`, and the concurrent image theorem must
     distinguish the two (`lean-ffi-proofs` milestone 5's request);
+  - the runtime's own effects in `lean_apply_*` before dispatch
+    (freeing the input closure or incrementing its captures) and a
+    partial application's allocation of a new closure, with its
+    out-of-memory end, are `lean-ffi-proofs` milestone 5's `lean_apply_*`
+    contracts, not premises on the supplied closure, and the binding
+    covers only the application cases those contracts model;
   - closures passed to an extern compute the Lean functions they
-    represent (`lean_apply_*` only dispatches to the stored code, and a
+    represent (once applied, `lean_apply_*` dispatches to the stored code, and a
     closure calling an ordinary `@[extern]` could return a wrong value
     while meeting every other premise), meet the runtime effect contract
     a call would (RC balance, frame, allocation lifetime and permitted
@@ -1067,11 +1085,13 @@ level for all of them.
      on v4.37.0, and the frontend and the compiler pin different
      revisions of `hardwarefloat`, which `asm_extern_replay` also checks
      against its manifest, so the compiler's move to v4.38.0-rc1
-     (kim-em/lean-verified-c-compiler#253, which also aligns the shared
-     Lake packages, `hardwarefloat` included) is also an explicit
+     (kim-em/lean-verified-c-compiler#253, which moves the compiler's
+     `hardwarefloat` pin to frontend `main`'s) is also an explicit
      milestone 1 dependency, with the lvcc CFrontend repin PR (to be
      opened), which moves the compiler's `CFrontend` pin to the
-     milestone 16 frontend API (#253 keeps it at `82abe900`, and Lake
+     milestone 16 frontend API, its acceptance including the same
+     resolved `hardwarefloat` revision as the frontend revision it
+     consumes (#253 keeps it at `82abe900`, and Lake
      loads one revision of a package). `asm_extern`'s move
      (kim-em/asm_extern#121) is a dependency of the builds that load
      `asm_extern`, from milestone 5; milestone 1 links only C units. So is
@@ -1278,6 +1298,9 @@ level for all of them.
    first closure contracts exclude callbacks that re-enter a verified
    symbol, so bindings with closure or thunk arguments carry that
    premise (*The trust story*) until a producer result covers re-entry.
+   A closure binding covers only the application cases milestone 5's
+   `lean_apply_*` contracts model, whose effects before dispatch are
+   theirs, not the supplied closure's (*The trust story*).
    Threaded ownership checks need the per-invocation harness
    (*Difftest*), and that harness is a dependency of this milestone.
    Most RC operations are inlined from `lean.h` into the frozen C units,
