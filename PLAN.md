@@ -156,7 +156,10 @@ arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every
 supported ABI argument tuple a Lean caller can pass, with its reachable
 runtime heap, satisfies the bound theorem's entry predicates, `DecodesC`
-included (block extent and pointer provenance). A logical domain is not
+included (block extent and pointer provenance), and the scalar
+admission condition the producers state: every parameter has a legal
+placement after the `callIn`'s operations (compiler #236), discharged
+by that coverage proof for live calls or stated as a premise. A logical domain is not
 enough: Lean has one logical NaN, but the entry predicate must accept
 every NaN encoding a caller can pass. So no value a caller can pass is
 outside the domain (a small-only `Nat` is), and the
@@ -337,7 +340,12 @@ directories show, as `#asm_extern_info` does.
   unit record is `lvcc`'s. The audit also compares the recorded
   frontend, printer, clang version and flags with the approved profile
   before accepting an object, so a restored object built under an
-  older pin is refused even when its record agrees with it.
+  older pin is refused even when its record agrees with it. A restored
+  object's record is not evidence that the object came from the proved
+  AST, so the restore gate recompiles the printed post-intake AST at the
+  pinned profile and compares the object's digest before Lake can load
+  it; that clang's output at pinned flags is reproducible is part of
+  trusting clang.
   The objects join the library's native facets. Lake's `nativeFacets`
   gives one file per registered facet, so milestone 1 allows one frozen
   C unit per module, and the facet's file is that unit's object. More
@@ -800,10 +808,12 @@ them this repository establishes and which remain assumptions.
     stack-bound certificate is proved;
   - at entry, at both levels and for sequential certificates too, the
     MT count premise of `lean-ffi-proofs`' trust table: a live MT
-    (non-sticky) object's logical count equals its outstanding
-    references corrected by the signed ledger of in-flight transfers and
-    deletions, and, separately, a sticky count's pending adjustments
-    stay within the sticky headroom bound (a sequential call can start while another
+    object's logical count, the drop-only band from
+    `LEAN_RC_STICKY_DROP` included (a drop in flight can move a count back
+    out of it), equals its outstanding references corrected by the
+    signed ledger of in-flight transfers and deletions, and, separately,
+    a fully frozen count's (`LEAN_RC_STICKY`) pending adjustments stay
+    within the sticky headroom bound (a sequential call can start while another
     thread is paused mid-transfer);
   - no other thread acts during a call. The proofs are sequential. An
     argument tagged multi-threaded is covered, but concurrent
@@ -1305,7 +1315,10 @@ level for all of them.
    them, so milestone 1's source-only startup check at one placement
    does not discharge it); the image-side
    trace outcome, for the externs of milestone 3 on, whose specs
-   permit a process end (the scalar specs permit none); for threaded
+   permit a process end (the scalar specs permit none), and its
+   successful-return form carrying allocator events, without which
+   the exit ships `xorInto` with correctness but not its proved
+   no-allocation guarantee (milestone 4's interim binding); for threaded
    externs, the concurrent per-call corollary and the concurrent
    composition (milestone 7), and `lean-ffi-proofs` milestone 5's image
    exit (allocator events attributed to the invocation, and its own
