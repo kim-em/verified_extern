@@ -86,9 +86,22 @@ disassembler and GNU `as`), the image check and replay, `lld` and the dynamic lo
 ## Waiting for the C backend
 
 The plan's further entries: the freeze check and the code that reads the frozen literal from a
-compiled module, the `verified_extern.o` facet, the merged image check and replay drivers, and
-which premises of `CImplements.toImage` this repository establishes and which stay assumptions
-(PLAN PR #1).
+compiled module, the `verified_extern.o` facet, the merged image check and replay drivers.
+
+The C backend has two levels (PLAN.md, *Compilers and guarantee levels*), with one proof
+(`LeanCImplements`, in `lean-verified-c-compiler`'s C semantics) and different trusted bases:
+
+| Trusted | `clang` level | `lvcc` level |
+|---|---|---|
+| clang at the pinned flags, on a program the proof shows free of undefined behaviour | yes | no |
+| the C semantics agreeing with clang's x86-64 target (sizes, alignment, implementation-defined behaviour) | yes | no (`toImage`) |
+| clang reading the program the frontend elaborated; the frontend's elaboration | yes | no (`toImage`) |
+| `lean.h`'s inline functions, as compiled into the unit | by clang | no (proved, compiled by `lean-cc`) |
+| `lean-verified-c-compiler`'s trusted base, the loader, `lld` | no compiler theorem used | yes |
+| the premises of `CImplements.toImage` that this repository cannot establish | not applicable | yes, listed with the C backend |
+
+The manifest records each symbol's level, and the reader can require a minimum level for a
+target, so a `clang` unit cannot pass for an `lvcc` one.
 
 ## The audits
 
