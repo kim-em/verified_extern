@@ -1,0 +1,20 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedExternC
+
+/-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): `calls_verified.c` calls another
+verified symbol, `vx_fnv1a_word`, under a declaration of its own. -/
+
+namespace Reject.CallsVerified
+
+def f.prototype (x : UInt64) : UInt64 := x
+
+def unit : CFrontend.FrozenUnit := include_c "calls_verified.c"
+
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_calls_verified" f.prototype := trivial
+
+@[verified_extern f.spec] def f := f.prototype
+
+end Reject.CallsVerified

@@ -7,6 +7,7 @@ module
 public import StandIn.LeanFFI
 public import Lean.Meta.Basic
 public import VerifiedExtern.Signature
+public import VerifiedExtern.Manifest
 
 /-!
 # Reading a C backend statement
@@ -93,9 +94,10 @@ def scalarOnly (sig : Sig) : Except String Unit := do
     throw s!"the result is `{sig.resultOwn}`; the C backend takes scalar signatures only until \
       milestone 3"
 
-/-- The manifest fields of the units: their constants, files and source hashes. -/
+/-- The manifest fields of the units: their constants (in core's lossless name encoding,
+`nameToJson`), files and source hashes. -/
 def Statement.fields (s : Statement) : List (String × Json) :=
-  [("units", Json.arr (s.units.map (Json.str ·.const.toString))),
+  [("units", Json.arr (s.units.map (nameToJson ·.const))),
    ("files", Json.arr (s.units.map (Json.str ·.file))),
    ("sourceHashes", Json.arr (s.units.map (Json.str <| sourceHash ·.source)))]
 

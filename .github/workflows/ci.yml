@@ -102,11 +102,13 @@ jobs:
             | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
+      # `Examples:static` runs every example's `verified_extern.o` facet, not only those of the
+      # modules the two executables import.
       - name: Build the library, the tools and the examples
         working-directory: c
         run: |
           lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units \
-            Examples c_examples_demo c_examples_difftest 2>&1 | tee build.log
+            Examples Examples:static c_examples_demo c_examples_difftest 2>&1 | tee build.log
           ! grep -E '^warning:' build.log
 
       # The examples' known answers, difftest and reader; each must-fail fixture fails as expected.

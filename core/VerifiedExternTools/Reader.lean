@@ -21,17 +21,17 @@ import Lean.Meta.Basic
 # The reader
 
 ```
-<reader> <module>...
+<reader> [--min-level clang|lvcc] [--setup <setup.json>] <module>...
 ```
 
 A reader executable is `VerifiedExtern.Reader.main` with the validators of the backends it knows
-(`Validator`). Each backend package builds one for its backends; `core`'s own
-`verified_extern_read` knows none, and the tests' knows the test backend. It imports the modules
-(from the search path, `LEAN_PATH`), at the private level and without running any of their
-initializers, and checks every verified extern in the imported environment, the given modules'
-imports included, against the final environment, independently of the attribute (PLAN.md, *IR
-signatures*, *The reader*). The checks are on the compiled modules, so they see what was added
-after the attribute ran, in the same module or a later one:
+(`Validator`). Each backend package builds one for its backends; `core`'s own `verified_extern_read`
+knows none, and the tests' knows the test backend. It imports the modules (from the search path,
+`LEAN_PATH`, or from the exact files a `--setup` file names: `importExact`), at the private level
+and without running any of their initializers, and checks every verified extern in the imported
+environment, the given modules' imports included, against the final environment, independently of
+the attribute (PLAN.md, *IR signatures*, *The reader*). The checks are on the compiled modules, so
+they see what was added after the attribute ran, in the same module or a later one:
 1. every manifest `X._vx_manifest` is a string literal definition that parses, and records `X`, the
    module that declares it, and a backend whose validator the reader has;
 2. `X` is a definition whose value is the manifest's prototype up to eta, not named `…._boxed`,
@@ -227,9 +227,12 @@ def inlineHazard? (p : String) (arity : Nat) : Option String := Id.run do
 /-- The toolchain's modules, whose extern entries are Lean's own: a module under `Init`, `Std`,
 `Lean` or `Lake` whose `.olean` is the toolchain's own (under the sysroot's `lib/lean`), not a
 workspace module of the same name found earlier on the search path. -/
-def isToolchainModule (libDir : System.FilePath) (m : Name) : IO Bool := do
+def isToolchainModule (libDir : System.FilePath) (m : Name)
+    (arts : NameMap ImportArtifacts := {}) : IO Bool := do
   unless [`Init, `Std, `Lean, `Lake].contains m.getRoot do return false
-  let olean ← findOLean m
+  let olean ← match (arts.find? m).bind (·.olean?) with
+    | some f => pure f
+    | none => findOLean m
   let olean ← IO.FS.realPath olean
   let libDir ← IO.FS.realPath libDir
   return olean.toString.startsWith (libDir.toString ++ System.FilePath.pathSeparator.toString)
@@ -253,7 +256,27 @@ def compilerRank? : Name → Option Nat
   | `lvcc => some 2
   | _ => none
 
-def usage : String := "usage: <reader> [--min-level clang|lvcc] <module>..."
+def usage : String :=
+  "usage: <reader> [--min-level clang|lvcc] [--setup <setup.json>] <module>..."
+
+/-- Import `mods` at the private level. With `arts` (from `--setup`), Lean reads each module that
+`arts` names from exactly the files given there, not from the search path; every other module it
+loads must then be the toolchain's own (`isToolchainModule`). A build tool such as Lake passes
+the artifacts it fetched for this build, which, with its artifact cache, may exist only in the
+cache, or differ from a stale copy that `LEAN_PATH` would find. -/
+def importExact (mods : Array Name) (arts : NameMap ImportArtifacts) (libDir : System.FilePath) :
+    ExceptT String IO Environment := do
+  let env ← importModules (mods.map ({ module := · })) {} (arts := arts)
+  unless arts.isEmpty do
+    for m in env.header.moduleNames do
+      unless arts.contains m || (← isToolchainModule libDir m) do
+        throw s!"the module `{m}` was loaded from the search path, not from the artifacts the \
+          build passed (--setup)"
+  return env
+
+/-- The import artifacts of a module setup file (`lean --setup`'s format, `Lean.ModuleSetup`). -/
+def loadSetupArts (file : System.FilePath) : IO (NameMap ImportArtifacts) :=
+  return (← ModuleSetup.load file).importArts
 
 /-- The reader, with the given validators. -/
 def main (validators : List Validator) (args : List String) : IO UInt32 := do
@@ -264,12 +287,21 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
     | _ => (none, args)
   if let some r := required? then
     if (compilerRank? r).isNone then IO.eprintln usage; return 2
+  -- `--setup F`: import from the artifacts that `F` names (`importExact`).
+  let (setup?, args) := match args with
+    | "--setup" :: f :: rest => (some f, rest)
+    | _ => (none, args)
   if args.isEmpty || args.any (·.startsWith "-") then IO.eprintln usage; return 2
   let mods := args.map String.toName
   let sysroot ← findSysroot
   initSearchPath sysroot
   let libDir := sysroot / "lib" / "lean"
-  let env ← importModules (mods.toArray.map ({ module := · })) {}
+  let arts ← match setup? with
+    | some f => loadSetupArts f
+    | none => pure {}
+  let env ← match ← (importExact mods.toArray arts libDir).run with
+    | .ok env => pure env
+    | .error e => IO.eprintln s!"verified_extern_read: {e}"; return 1
   let csimp := csimpEntries env
   let mut checked : Array Checked := #[]
   -- Every module of the environment: the given ones and everything they import.
@@ -304,7 +336,7 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
     checked.foldl (fun s c => (s.insert c.decl c.prototype).insert c.prototype c.decl) {}
   for h : idx in [0:env.header.moduleNames.size] do
     let mod := env.header.moduleNames[idx]
-    if ← isToolchainModule libDir mod then continue
+    if ← isToolchainModule libDir mod arts then continue
     for n in env.header.moduleData[idx]!.constNames do
       if let some { entries := es } := getExternAttrData? env n then
         for e in es do

@@ -5,7 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedExternTools.Reader
 import VerifiedExternC.Statement
 
-/-! What the C backend's validator and unit lister share. -/
+/-! What the C backend's reader (`verified_extern_c_read`) and unit lister
+(`verified_extern_c_units`) share: the validator and the manifest's unit names. -/
 
 open Lean Meta VerifiedExtern VerifiedExtern.Reader
 
@@ -14,19 +15,36 @@ namespace VerifiedExternC
 /-- The backend's id (`VerifiedExternC.backend`). -/
 def backendId : Name := `VerifiedExternC.c
 
-/-- The manifest `mname`'s text, if it is a string literal definition. -/
-def manifestText? (env : Environment) (mname : Name) : Option String :=
-  match env.find? mname with
-  | some (.defnInfo { type := .const ``String [], value := .lit (.strVal t), levelParams := [], .. }) =>
-    some t
-  | _ => none
-
-/-- The manifest's unit constants (`Statement.fields`). -/
+/-- The manifest's unit constants (`Statement.fields`, core's `nameFromJson?`). -/
 def manifestUnits (m : Manifest) : Except String (Array Name) := do
   let some (_, .arr us) := m.backendFields.find? (·.1 == "units")
     | throw s!"the manifest of `{m.decl}` records no units"
-  us.mapM fun
-    | .str s => pure s.toName
-    | _ => throw s!"the manifest of `{m.decl}` records a unit that is not a name"
+  us.mapM fun u => match nameFromJson? u with
+    | .ok n => pure n
+    | .error e => throw s!"the manifest of `{m.decl}` records a unit that is not a name: {e}"
+
+/-- The C backend's validator. It re-derives the binding from the spec's statement in the final
+environment (`Statement.decode`, as the backend does in the attribute) and compares it with the
+manifest: the symbol, the units with their files and source hashes, the declaration, the scalar
+signature and the compiler (`clang`). -/
+def cValidator : Validator where
+  id := backendId
+  symbolPrefix := VerifiedExternC.symbolPrefix
+  check env m stmt _ := do
+    let s ← match ← (runMeta env (Statement.decode stmt) |>.toBaseIO) with
+      | .ok s => pure s
+      | .error e => throw s!"the spec `{m.spec}` of `{m.decl}`: {e}"
+    unless s.symbol == m.symbol do
+      throw s!"the spec `{m.spec}` states the symbol `{s.symbol}`, but the manifest of `{m.decl}` \
+        records `{m.symbol}`"
+    for (k, v) in s.fields do
+      unless m.backendFields.lookup k == some v do
+        throw s!"the spec `{m.spec}` gives the {k} {v.compress}, but the manifest of `{m.decl}` \
+          records {(m.backendFields.lookup k).map (·.compress)}"
+    if let .error e := scalarOnly m.signature then throw s!"`{m.decl}`: {e}"
+    unless m.compiler == some `clang do
+      throw s!"`{m.decl}` records the compiler {m.compiler}; the C backend builds with `clang` only"
+    let ok ← (runMeta env (withTransparency .all <| isDefEq s.fn (mkConst m.decl)) : IO _)
+    unless ok do throw s!"the spec `{m.spec}` is not about `{m.decl}`"
 
 end VerifiedExternC
