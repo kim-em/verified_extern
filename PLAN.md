@@ -158,10 +158,10 @@ supported ABI argument tuple a Lean caller can pass, with its reachable
 runtime heap, satisfies the bound theorem's entry predicates, `DecodesC`
 included (block extent and pointer provenance), and the scalar
 admission condition the producers state: every parameter has a legal
-placement after the `callIn`'s operations (compiler #236), which an
-unconditional binding's coverage proof discharges for live calls; a
-binding that leaves it unproved is conditional, and that premise is
-recorded and reported. A logical domain is not
+placement after the `callIn`'s operations (compiler #236), which the
+binding's coverage proof discharges for live calls; the scalar
+milestones require that proof, so this is not a ground for a
+conditional binding. A logical domain is not
 enough: Lean has one logical NaN, but the entry predicate must accept
 every NaN encoding a caller can pass. So no value a caller can pass is
 outside the domain (a small-only `Nat` is), and the
@@ -281,7 +281,11 @@ directories show, as `#asm_extern_info` does.
   not supply the expected bytes, so from milestone 2, when fixtures
   freeze `lean.h`, the fixture builds take the pinned transitive header
   tree (`<math.h>` and what it reaches, from a pinned package fetched by
-  hash) as the compiler's fixtures do, a prerequisite of milestone 2. The pinned profile includes
+  hash) as the compiler's fixtures do, a prerequisite of milestone 2,
+  and so is the built-in preprocessor accepting the toolchain's bundled
+  Clang header root that `lean-ffi-proofs`' profile pins for
+  `<stdatomic.h>` (kim-em/lean-c-frontend#213), or a compatible
+  alternate profile. The pinned profile includes
   `-DNDEBUG` at elaboration, since a flag given only when generating the
   object cannot change a frozen AST. For the same reason a unit whose
   entries use `LEAN_EXPORT` gets `-DLEAN_EXPORTING` in its pinned
@@ -462,8 +466,9 @@ source intake accepts (`lean-ffi-proofs`).
   `StartupOK` alone checks initialisers for a supplied memory, so the
   audit also requires the source link's well-formedness (`L.WF`) and a
   valid source startup (an initial memory of the linked units, as the
-  compiler's `openInit` takes), with `StartupOK` covering every start
-  the guarantee allows; that the live clang image starts in a
+  compiler's `openInit` takes), with the `StartupOK` proof ranging over
+  every source start the guarantee allows (every placement of the
+  linked units' statics, not one witness); that the live clang image starts in a
   corresponding state is part of trusting clang and the loader. At
   this level no image area is constructed: `LeanCImplementsAll` holds
   for every admissible area, and that the loaded image's footprint is
@@ -979,6 +984,7 @@ design):
   | Consumer milestone | Needs |
   |---|---|
   | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising mixed-role header intake, wait on `lean-c-frontend` 16 |
+  | `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements) | nothing from another repository |
   | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
 
 ## Milestones
@@ -1049,12 +1055,13 @@ level for all of them.
      revisions of `hardwarefloat`, which `asm_extern_replay` also checks
      against its manifest, so the compiler's move to v4.38.0-rc1
      (kim-em/lean-verified-c-compiler#253, which also aligns the shared
-     Lake packages, `hardwarefloat` included) and `asm_extern`'s
-     (kim-em/asm_extern#121) are also explicit milestone 1 dependencies,
-     with a compiler revision that supports and pins the milestone 16
-     frontend API (#253 keeps the compiler's `CFrontend` pin, and Lake
-     loads one revision of a package, so that migration is a separate
-     compiler change and a dependency of its own). So is
+     Lake packages, `hardwarefloat` included) is also an explicit
+     milestone 1 dependency, with the lvcc CFrontend repin PR (to be
+     opened), which moves the compiler's `CFrontend` pin to the
+     milestone 16 frontend API (#253 keeps it at `82abe900`, and Lake
+     loads one revision of a package). `asm_extern`'s move
+     (kim-em/asm_extern#121) is a dependency of the builds that load
+     `asm_extern`, from milestone 5; milestone 1 links only C units. So is
      `lean-ffi-proofs`' `FrozenUnits` witness taking the role-tagged
      occurrence list in its kernel-checked intake equality, not only a
      driver check.
@@ -1187,7 +1194,11 @@ level for all of them.
    that applies this repository's clang-level audit (link audit, caller
    checks and source gates) on each fresh link and restore; that mode is
    a `[from verified_extern]` request on #236 and a blocker of this
-   milestone at the `clang` level. #236 promises that mode, and the
+   milestone at the `clang` level. On a cache restore the inputs
+   passing the audit does not show that the restored library was linked
+   from them, so the restore gate relinks from the verified inputs and
+   compares the result with the restored library before Lake loads it.
+   #236 promises that mode, and the
    visibility interop, inside its Lean-toolchain interop exit, which also
    needs a checked PIE and a shared-library fixture; the request asks
    for them to be usable separately, and until then this milestone waits
@@ -1318,8 +1329,9 @@ level for all of them.
    `.transport`, keeping the area quantifier (lean-ffi-proofs#1); a
    checked `StartupOK` proof for the linked unit list at every initial
    memory matching an `ImageStart` (`toImage`'s premise quantifies over
-   them, so milestone 1's source-only startup check at one placement
-   does not discharge it); the image-side
+   them; milestone 1's source-level proof ranges over source starts,
+   and its correspondence to every image placement is this milestone's
+   obligation); the image-side
    trace outcome, for the externs of milestone 3 on, whose specs
    permit a process end (the scalar specs permit none), and its
    successful-return form carrying allocator events, without which

@@ -58,7 +58,9 @@ lists them; each stays here until its interface is published.
 | `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
 | `lean-c-frontend` milestone 16, the #200 follow-up: the persisted sidecar locator, the public resolver and revalidation, the checked AST-to-C operation, the role-tagged occurrence list | milestone 1 | proposed, kim-em/lean-c-frontend#200 |
 | `lean-verified-c-compiler` milestone 14's first exit: occurrence-aware slice intake | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
-| The shared toolchain v4.38.0-rc1 (frontend `main` is on it): the compiler's move, kim-em/lean-verified-c-compiler#253 (which also aligns `hardwarefloat` and the other shared Lake packages), and `asm_extern`'s, kim-em/asm_extern#121 | milestone 1 | open PRs |
+| The shared toolchain v4.38.0-rc1 (frontend `main` is on it): the compiler's move, kim-em/lean-verified-c-compiler#253 (which also aligns `hardwarefloat` and the other shared Lake packages) | milestone 1 | open PR |
+| The lvcc CFrontend repin PR (to be opened): the compiler's `CFrontend` pin moved to the milestone 16 frontend API (#253 keeps it at `82abe900`) | milestone 1 | queued after #253 and frontend milestone 16 |
+| `asm_extern`'s move to v4.38.0-rc1, kim-em/asm_extern#121 | milestone 5 | open PR |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 8 (`lvcc` shared libraries) | not started |
 | `lean-verified-c-compiler` milestone 14's visibility interop and checking link wrapper (with its clang-audit mode) | milestone 6 (`clang` exit) | proposed, kim-em/lean-verified-c-compiler#236 |
