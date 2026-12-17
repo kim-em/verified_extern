@@ -1,38 +1,55 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # The forbidden-construct audit (PLAN.md, *Ground rules*): no `sorry`, `admit`, `axiom`,
 # project `@[extern]`, `@[implemented_by]` or native evaluation in this repository's Lean sources.
 # Axioms of theorems are checked by `#print axioms` under `#guard_msgs` in the builds.
-# The one exception is the attribute's must-fail fixtures, which contain these on purpose.
-# Attributes are matched as syntax in any position of `@[...]` or `attribute [...]`, but not
-# inside backticks (documentation and messages). A file that cannot be read fails the audit.
-set -eu
+# The exceptions are the must-fail fixtures of the attribute and the reader, which contain these on
+# purpose. Each file is scanned whole (`perl -0777`), so an attribute list may span lines; matches
+# inside backticks (documentation and messages) are ignored. Exit status: 0 clean, 1 a forbidden
+# construct, 2 an error (a file that cannot be read, or `git ls-files` failing).
+set -euo pipefail
 cd "$(dirname "$0")/.."
-exempt='core/tests/VerifiedExternTests/Reject.lean'
-pat='\bsorry\b|\badmit\b|^\s*(private\s+|protected\s+|noncomputable\s+)?axiom\b'
-pat="$pat"'|(^|[^`])@\[[^]`]*\b(extern|implemented_by)\b|\battribute\s*\[[^]]*\b(extern|implemented_by)\b'
-pat="$pat"'|native_decide|\+native\b|\bofReduceBool\b|\bofReduceNat\b|\bLean\.trustCompiler\b'
+exempt='^core/tests/VerifiedExternTests/Reject\.lean$|^core/tests/ReaderFixtures/'
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
-git ls-files -z --cached --others --exclude-standard -- '*.lean' |
-  tr '\0' '\n' | grep -v '/\.lake/' | grep -vxF "$exempt" > "$list" || true
+if ! git ls-files -z --cached --others --exclude-standard -- '*.lean' > "$list"; then
+  echo "audit: git ls-files failed" >&2; exit 2
+fi
+scan='
+  my $f = $ARGV[0];
+  open(my $h, "<", $f) or exit 2;
+  local $/; my $s = <$h>; close $h;
+  my $bad = 0;
+  my @pats = (
+    qr/\bsorry\b/, qr/\badmit\b/,
+    qr/^[ \t]*(?:(?:private|protected|noncomputable|unsafe)\s+)*axiom\b/m,
+    qr/(?<!`)@\[[^\]`]*\b(?:extern|implemented_by)\b/s,
+    qr/(?<!`)\battribute\s*\[[^\]`]*\b(?:extern|implemented_by)\b/s,
+    qr/native_decide/, qr/\+native\b/, qr/\bnative\s*:=\s*true\b/,
+    qr/\bofReduceBool\b/, qr/\bofReduceNat\b/, qr/\bLean\.trustCompiler\b/);
+  for my $p (@pats) {
+    while ($s =~ /$p/g) {
+      my $line = 1 + (substr($s, 0, $-[0]) =~ tr/\n//);
+      print "$f:$line: forbidden: $&\n"; $bad = 1;
+    }
+  }
+  exit $bad;'
 n=0
 bad=0
-while IFS= read -r f; do
+while IFS= read -r -d '' f; do
+  case "$f" in */.lake/*) continue ;; esac
+  if [[ "$f" =~ $exempt ]]; then continue; fi
   n=$((n + 1))
-  if [ ! -r "$f" ]; then echo "audit: cannot read $f" >&2; exit 2; fi
   set +e
-  grep -nE -- "$pat" "$f" | sed "s|^|$f:|"
-  rc=$?
-  grep -qE -- "$pat" "$f"
+  perl -e "$scan" "$f"
   rc=$?
   set -e
   case $rc in
-    0) bad=1 ;;
-    1) ;;
-    *) echo "audit: grep failed on $f" >&2; exit 2 ;;
+    0) ;;
+    1) bad=1 ;;
+    *) echo "audit: cannot read $f" >&2; exit 2 ;;
   esac
 done < "$list"
 if [ "$bad" -ne 0 ]; then echo "audit: forbidden construct (above)" >&2; exit 1; fi

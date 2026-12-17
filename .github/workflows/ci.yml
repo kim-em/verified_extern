@@ -50,7 +50,7 @@ jobs:
       - name: Build
         working-directory: phase0
         run: |
-          lake build 2>&1 | tee build.log
+          lake build Phase0 phase0_demo 2>&1 | tee build.log
           if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
             echo "::error::unexpected warnings in the build"
             exit 1
@@ -90,6 +90,11 @@ jobs:
       # mix.s is lean-cc's output, unedited, and mix.normalised.s is normalise.sh's rewrite of it.
       - name: Regenerate the assembly byte-identically
         run: |
+          for f in phase0/Phase0/mix.s phase0/Phase0/mix.normalised.s; do
+            git cat-file -e "HEAD:$f" || { echo "::error::$f is not committed"; exit 1; }
+          done
           LEAN_CC="$PWD/lean-cc/lean-cc" phase0/Phase0/regenerate.sh
           phase0/Phase0/normalise.sh
-          git diff --exit-code -- phase0/Phase0/mix.s phase0/Phase0/mix.normalised.s
+          for f in phase0/Phase0/mix.s phase0/Phase0/mix.normalised.s; do
+            git show "HEAD:$f" | cmp - "$f" || { echo "::error::$f does not regenerate byte-identically"; exit 1; }
+          done
