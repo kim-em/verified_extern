@@ -159,6 +159,15 @@ error: verified_extern: `VerifiedExternTests.Reject.onlyProof` has an unsupporte
 #guard_msgs in
 @[verified_extern onlyProof.spec] def onlyProof := onlyProof.prototype
 
+-- The platform premise on a signature without `USize`.
+theorem premised.spec : System.Platform.numBits = 64 →
+    TestImpl "vx_premised" "scalar" "scalar" f.prototype := fun _ => trivial
+/--
+error: verified_extern: `VerifiedExternTests.Reject.premised.spec` is stated under `System.Platform.numBits = 64`, but the IR signature of `VerifiedExternTests.Reject.premised` has no `USize` (`(UInt64, owned) → UInt64`); state it without the premise
+-/
+#guard_msgs in
+@[verified_extern premised.spec] def premised := f.prototype
+
 -- A rejected declaration leaves nothing behind.
 run_meta do
   for n in [``sorried, ``axiomatic, ``size, ``second] do

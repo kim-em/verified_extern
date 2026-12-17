@@ -42,9 +42,12 @@ structure Request where
   spec : Name
   /-- `f`'s prototype `P` (`def f := P`). -/
   prototype : Name
-  /-- The spec's statement, with metavariables instantiated and metadata removed. Its head is
-  the backend's key. -/
+  /-- The spec's statement, with metavariables instantiated and metadata removed, and without the
+  platform premise. Its head is the backend's key. -/
   stmt : Expr
+  /-- Whether the spec is stated under `System.Platform.numBits = 64 → …`, which the attribute has
+  stripped; it is accepted only for a signature with `USize` (`USize` or `ISize` in Lean). -/
+  platformPremise : Bool
   /-- `f`'s IR signature, classified. -/
   sig : Sig
 

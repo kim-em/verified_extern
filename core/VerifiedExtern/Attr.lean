@@ -34,7 +34,9 @@ The checks shared by every backend (PLAN.md, *The attribute*), in order:
    (decision Q-G a);
 2. `spec` is a theorem (not an axiom, and not universe polymorphic), kernel checking is not
    disabled, and `spec` depends only on `propext`, `Classical.choice` and `Quot.sound`;
-3. the head of `spec`'s statement is the head constant of a registered backend (`Backend`);
+3. the head of `spec`'s statement is the head constant of a registered backend (`Backend`),
+   after the premise `System.Platform.numBits = 64 → …` is stripped, which is accepted only when
+   the IR signature has `USize` (as `asm_extern` accepts it for `USize` and `ISize`);
 4. neither `f` nor `P` has `@[implemented_by]`, `@[extern]`, `@[export]` or a `@[csimp]` lemma
    visible here (a later module can still add one; the reader re-checks);
 5. `f`'s IR signature, as the compiler gives it once `f` is an extern, is classified
@@ -98,6 +100,11 @@ meta def Manifest.withFault (m : Manifest) : String → Manifest
   | "backend" => { m with backend := `Other.backend }
   | _ => m
 
+/-- `System.Platform.numBits = 64`. -/
+meta def platformPremiseType : Expr :=
+  mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits)
+    (mkNatLit 64)
+
 /-- The three axioms a spec may use. -/
 meta def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -153,6 +160,12 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
       {indentExpr info.type}"
   -- 2. The spec.
   let stmt ← checkSpec spec
+  -- The platform premise `System.Platform.numBits = 64 → …` (as `asm_extern` accepts it).
+  let (platformPremise, stmt) ← match stmt with
+    | .forallE _ a b _ =>
+      if !b.hasLooseBVars && (← isDefEq a platformPremiseType) then pure (true, b.consumeMData)
+      else pure (false, stmt)
+    | _ => pure (false, stmt)
   -- 3. The backend.
   let some head := stmt.getAppFn.constName?
     | fail m!"the statement of `{spec}` is not an application of a constant:{indentExpr stmt}"
@@ -170,8 +183,11 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
   let sig ← match Sig.ofImpure impure with
     | .ok s => pure s
     | .error e => fail m!"`{decl}` has an unsupported IR signature: {e}"
+  if platformPremise && !sig.hasUSize then
+    fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but the IR signature of \
+      `{decl}` has no `USize` (`{sig.text}`); state it without the premise"
   -- 6. The backend's checks.
-  let resp ← backend.check { decl, spec, prototype := proto, stmt, sig }
+  let resp ← backend.check { decl, spec, prototype := proto, stmt, platformPremise, sig }
   -- 7. The symbol.
   let sym := resp.symbol
   if let some why := Hygiene.symbolProblem? sym then

@@ -84,3 +84,16 @@ run_meta do
   unless getExternNameFor (← getEnv) `c ``sub == some "vx_sub" do throwError "not an extern"
 
 end VerifiedExternTests.Accept
+
+namespace VerifiedExternTests.Accept
+
+/-- The platform premise is stripped before dispatch, for a signature with `USize`. -/
+def width.prototype (a : USize) (b : ISize) : USize := a + b.toUSize
+theorem width.spec : System.Platform.numBits = 64 →
+    TestImpl "vx_width" "scalar,scalar" "scalar" width.prototype := fun _ => trivial
+@[verified_extern width.spec] def width := width.prototype
+
+run_meta do
+  unless getExternNameFor (← getEnv) `c ``width == some "vx_width" do throwError "not an extern"
+
+end VerifiedExternTests.Accept

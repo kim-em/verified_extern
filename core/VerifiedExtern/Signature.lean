@@ -147,6 +147,9 @@ def ofImpure (s : Signature .impure) : Except String Sig := do
     throw "its result is erased"
   return { params := ps, result }
 
+/-- Whether a parameter or the result is `USize` (`USize` or `ISize` in Lean). -/
+def hasUSize (s : Sig) : Bool := s.result == .usize || s.params.any (·.ty == .usize)
+
 /-- The ownership list. -/
 def own (s : Sig) : Array Own := s.params.map (·.own)
 
