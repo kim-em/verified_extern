@@ -19,16 +19,18 @@ case $cc in
 esac
 cd "$(dirname "$0")"
 dir=/tmp/verified_extern-phase0
-if [ -e "$dir.lock" ] && [ ! -w "$dir.lock" ]; then
+# The lock is opened for appending (never truncated), and must then be this user's own file.
+exec 9>>"$dir.lock"
+if [ -L "$dir.lock" ] || [ ! -O "$dir.lock" ]; then
   echo "regenerate.sh: $dir.lock belongs to another user; remove it or run as that user" >&2; exit 1
 fi
-exec 9>"$dir.lock"
 flock 9
 if [ -e "$dir" ] && [ ! -O "$dir" ]; then
   echo "regenerate.sh: $dir belongs to another user; remove it or run as that user" >&2; exit 1
 fi
 rm -rf "$dir"
-mkdir -p "$dir"
+# Created exclusively (`mkdir` without `-p` fails if it exists) and private to this user.
+mkdir -m 700 "$dir"
 cp mix.c "$dir/mix.c"
 tmp=$(mktemp mix.s.XXXXXX)
 trap 'rm -f "$tmp"' EXIT

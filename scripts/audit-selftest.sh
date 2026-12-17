@@ -10,14 +10,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/scripts"
-cp "$here/audit.sh" "$tmp/scripts/audit.sh"
+cp "$here/audit.sh" "$here/audit-scan.pl" "$here/audit-exempt" "$tmp/scripts/"
+# The scratch repository must not inherit the caller's (`GIT_DIR`, `GIT_INDEX_FILE`, …).
+unset $(git rev-parse --local-env-vars)
 git -C "$tmp" init -q
 f="$tmp/"$'-c audit self\ntest.lean'
 run() { set +e; "$tmp/scripts/audit.sh" >/dev/null 2>&1; local rc=$?; set -e; echo "$rc"; }
 fails=0
 clean=('def x := 1' $'/-- Rejects `@[extern]`, `sorry` and `axiom`. -/\ndef x := 1'
   '-- sorry, axiom y : False, attribute [extern "a"] x' 'def s := "a -- b"' $'def c := \'"\'\ndef d := 2'
-  "def x' := 1")
+  "def x' := 1" 'def m := "never sorry here"' $'@[deprecated "use ] instead" (since := "2026-01-01")]\ndef y := 1'
+  $'def r := r#"a " /- b"#\ndef z := 2' 'def nat := Nat.add' "def g (f' : Nat) := f'")
 for t in "${clean[@]}"; do
   printf '%s\n' "$t" > "$f"
   rc=$(run); if [ "$rc" -ne 0 ]; then echo "audit-selftest: status $rc, not 0, for clean: $t" >&2; fails=1; fi
@@ -29,7 +32,9 @@ cases=('theorem x : True := sorry' 'theorem x : True := by admit' 'axiom y : Fal
   'attribute /- FFI -/ [extern "a"] x' 'attribute [implemented_by g] x'
   'example : 1 = 1 := by native_decide' 'example : 1 = 1 := by decide +native'
   'example : 1 = 1 := by decide (native := true)' 'example : 1 = 1 := by decide (native := Bool.true)'
-  $'def c := \'"\'\ntheorem x : True := sorry')
+  $'def c := \'"\'\ntheorem x : True := sorry' 'public axiom y : False' 'set_option pp.all true in axiom y : False'
+  'example : 1 = 1 := by decide +«native»' $'@[deprecated "]" (since := "2026-01-01"), extern "a"] def x := 1'
+  $'def r := r#"a " /- b"#\ntheorem x : True := sorry' 'def m := s!"{sorry}"' 'theorem x : True := «sorry»')
 for t in "${cases[@]}"; do
   printf '%s\n' "$t" > "$f"
   rc=$(run); if [ "$rc" -ne 1 ]; then echo "audit-selftest: status $rc, not 1, for: $t" >&2; fails=1; fi

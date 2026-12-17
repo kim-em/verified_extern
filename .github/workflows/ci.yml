@@ -56,6 +56,16 @@ jobs:
             exit 1
           fi
 
+      # Every declaration's axioms, overrides and extern entries; the must-fail fixture fails it.
+      - name: Semantic audit
+        run: |
+          scripts/semantic-audit.sh phase0 Phase0 Main
+          set +e
+          (cd phase0 && lake env lean --run ../scripts/AxiomAudit.lean Phase0 -- Phase0.Rejected) 2>&1 | tee reject.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 1 ] && grep -qF '`mixRaw` depends on [sorryAx]' reject.log
+
       # The bound extern: run, image-checked, replay-checked, and the checked image run.
       - name: Image check and replay
         working-directory: phase0
