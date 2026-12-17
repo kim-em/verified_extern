@@ -378,8 +378,9 @@ how far the guarantee reaches.
   requirement the facet checks. Where the C semantics defines more than
   ISO C with no matching flag (it ignores `restrict`, whose promise
   clang exploits; `lean-verified-c-compiler` milestone 14 lists each
-  such place), the attribute rejects units that use the construct. The
-  guarantee: *the C is proved to compute the Lean definition*; that the
+  such place), the attribute rejects units that use the construct.
+  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Here the consumer is this facet, and it pins
+  such a profile. The guarantee: *the C is proved to compute the Lean definition*; that the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
   agreeing with clang's x86-64 target in sizes, alignment and
@@ -389,7 +390,15 @@ how far the guarantee reaches.
   invariant is real: `StartupEstablishes` for the image's C units (the
   units' startup establishes `Inv`) and every admitted entry's
   preservation of the one common `Inv`, replayed with the proofs; a
-  theorem with `Inv := fun _ => False` binds nothing. These are C-level
+  theorem with `Inv := fun _ => False` binds nothing. `StartupEstablishes`
+  alone can be vacuous (an undefined static initialiser sends source
+  startup straight to `wrong`, with no waiting state), so the clang
+  audit also requires the source-level `StartupOK` for the image's C
+  units, a C-level statement that needs no `lvcc` image theorem. At
+  this level no image area is constructed: `LeanCImplementsAll` holds
+  for every admissible area, and that the loaded image's footprint is
+  admissible is a stated premise, part of trusting clang and the
+  loader. These are C-level
   statements and need no `toImage`. It needs `C.CImplements`,
   `CallInTotal` and `c_exec` from `lean-verified-c-compiler` milestone
   14's first exit, in its invariant-relative form, not `toImage`, the image
@@ -576,8 +585,14 @@ correctness theorem carries that proof to the bytes linked into the
 executable*, so the C semantics, the frontend's elaboration and the
 compiler leave the trusted base, which then holds the components above,
 `lean-ffi-proofs`' trusted definitions and
-`lean-verified-c-compiler`'s trusted base. The rest of this section is
-about the `lvcc` level.
+`lean-verified-c-compiler`'s trusted base. The *Assumptions* below that
+concern Lean's runtime, the host and concurrency (callers' validity,
+`LEAN_ABORT_ON_NONLINEAR`, the environment's progress and contracts, the
+floating-point environment, no interference during a sequential call,
+quiescence and safe publication, and the closure premises) apply at
+both levels; the rest of this section, the premises of `toImage` and what
+the image check establishes, is about the `lvcc` level. `README.md`'s
+guarantee points to that split.
 
 `CImplements.toImage` has premises, and `docs/TRUST.md` says which of
 them this repository establishes and which remain assumptions.
@@ -610,7 +625,12 @@ them this repository establishes and which remain assumptions.
     certificate names `Inv`, the image check requires each bound
     theorem to use it, and the replay inventory includes the
     preservation and startup proofs;
-  - in a mixed image, the theorem's unit list is the `lvcc` units only:
+  - in a mixed image, the theorem's unit list is the `lvcc` units only.
+    The mixed-image exit is limited to units called independently: a
+    direct call between a clang unit and an `lvcc` unit is rejected until
+    a checked contract and termination bridge for it exists, since
+    `LeanCImplements.link` excludes independently proved units that
+    reach each other's symbols:
     `LinkedFrom` cannot be established for a clang object from its
     digest, so the clang units are foreign code to that theorem, with
     the checked boundary conditions of any foreign component (placed in
@@ -762,6 +782,18 @@ them this repository establishes and which remain assumptions.
 
 **Open for the implementing PRs** (implementation decisions, not
 design):
+- the milestone 1 PR (round 19): the clang facet derives or verifies
+  the effective source-model settings from the actual clang invocation,
+  rather than copying the manifest's;
+- the milestone 1 PR (round 19): the independent image check passes
+  Lake's module-to-source mapping to the frontend's sidecar resolver,
+  and refuses when it is unavailable;
+- the milestone 2 PR (round 19): `STATUS.md` rows for the two
+  borrowed-object compiler blockers (read-only foreign storage,
+  image-resident objects), apart from the proofs;
+- the milestone 7 PR (round 19): *Compilers and guarantee levels* says
+  that changing compilers keeps the certificate, while a concurrent
+  guarantee needs the concurrent head;
 - the milestone 1 PR: compiler issue #239 (milestone 14's first exit)
   still describes the plain `CImplements` interface; it is brought up
   to the invariant-aware and trace-aware forms milestone 1 needs, and
@@ -853,7 +885,12 @@ level for all of them.
      (`ends` as a predicate on the invocation's trace, and a
      `CallInTotal` that carries it; a hard dependency, with no
      fallback) and the invariant-aware `C.CImplementsFrom` and
-     `StartupEstablishes`; `lean-c-frontend` milestone 16 (`include_c`,
+     `StartupEstablishes`, and occurrence-aware slice intake (the
+     occurrence-keyed `systemFiles` that `FrozenUnits` needs; the
+     current slice classifies by file path), which the first exit must
+     include rather than the later compile-AST work (a `[from
+     verified_extern]` request on #236); a source-level `StartupOK`
+     proof for the image's C units; `lean-c-frontend` milestone 16 (`include_c`,
      the expected record, and the typedef-name field that milestone 2
      reads). The image-level needs are milestone 8's. Compiler
      milestone 14 and frontend milestone 16 are proposed in
