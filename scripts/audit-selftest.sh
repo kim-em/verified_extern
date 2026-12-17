@@ -20,7 +20,8 @@ fails=0
 clean=('def x := 1' $'/-- Rejects `@[extern]`, `sorry` and `axiom`. -/\ndef x := 1'
   '-- sorry, axiom y : False, attribute [extern "a"] x' 'def s := "a -- b"' $'def c := \'"\'\ndef d := 2'
   "def x' := 1" 'def m := "never sorry here"' $'@[deprecated "use ] instead" (since := "2026-01-01")]\ndef y := 1'
-  $'def r := r#"a " /- b"#\ndef z := 2' 'def nat := Nat.add' "def g (f' : Nat) := f'")
+  $'def r := r#"a " /- b"#\ndef z := 2' 'def nat := Nat.add' "def g (f' : Nat) := f'"
+  'def text := "{native}"' 'def text := s!"{/- native -/ 1}"' 'def Toolchain.native := true' 'def t := s!"a {"b"} c"')
 for t in "${clean[@]}"; do
   printf '%s\n' "$t" > "$f"
   rc=$(run); if [ "$rc" -ne 0 ]; then echo "audit-selftest: status $rc, not 0, for clean: $t" >&2; fails=1; fi
@@ -34,7 +35,9 @@ cases=('theorem x : True := sorry' 'theorem x : True := by admit' 'axiom y : Fal
   'example : 1 = 1 := by decide (native := true)' 'example : 1 = 1 := by decide (native := Bool.true)'
   $'def c := \'"\'\ntheorem x : True := sorry' 'public axiom y : False' 'set_option pp.all true in axiom y : False'
   'example : 1 = 1 := by decide +«native»' $'@[deprecated "]" (since := "2026-01-01"), extern "a"] def x := 1'
-  $'def r := r#"a " /- b"#\ntheorem x : True := sorry' 'def m := s!"{sorry}"' 'theorem x : True := «sorry»')
+  $'def r := r#"a " /- b"#\ntheorem x : True := sorry' 'def m := s!"{sorry}"' 'theorem x : True := «sorry»'
+  'example : 1 = 1 := by decide (config := { native := true })' 'example : 1 = 1 := by decide -native'
+  $'def m := s!"{1 /- -/}"\ntheorem x : True := sorry')
 for t in "${cases[@]}"; do
   printf '%s\n' "$t" > "$f"
   rc=$(run); if [ "$rc" -ne 1 ]; then echo "audit-selftest: status $rc, not 1, for: $t" >&2; fails=1; fi

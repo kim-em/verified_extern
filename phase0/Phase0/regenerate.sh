@@ -19,9 +19,14 @@ case $cc in
 esac
 cd "$(dirname "$0")"
 dir=/tmp/verified_extern-phase0
-# The lock is opened for appending (never truncated), and must then be this user's own file.
+# The lock must be absent or a regular file of this user's (not a link, nor a FIFO, whose open
+# would block) before it is opened for appending (never truncated), and still be one after.
+lockok() { [ ! -L "$dir.lock" ] && [ -f "$dir.lock" ] && [ -O "$dir.lock" ]; }
+if [ -e "$dir.lock" ] || [ -L "$dir.lock" ]; then
+  lockok || { echo "regenerate.sh: $dir.lock is not this user's regular file; remove it" >&2; exit 1; }
+fi
 exec 9>>"$dir.lock"
-if [ -L "$dir.lock" ] || [ ! -O "$dir.lock" ]; then
+if ! lockok; then
   echo "regenerate.sh: $dir.lock belongs to another user; remove it or run as that user" >&2; exit 1
 fi
 flock 9

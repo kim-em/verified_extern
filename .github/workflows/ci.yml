@@ -59,7 +59,7 @@ jobs:
       # Every declaration's axioms, overrides and extern entries; the must-fail fixture fails it.
       - name: Semantic audit
         run: |
-          scripts/semantic-audit.sh phase0 Phase0 Main
+          scripts/semantic-audit.sh phase0 --prefix asm_extern_ Phase0 Main
           set +e
           (cd phase0 && lake env lean --run ../scripts/AxiomAudit.lean Phase0 -- Phase0.Rejected) 2>&1 | tee reject.log
           rc=${PIPESTATUS[0]}
