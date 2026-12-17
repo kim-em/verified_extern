@@ -1,0 +1,21 @@
+# verified_extern
+
+`@[verified_extern spec]` binds a Lean declaration to a foreign implementation that is proved to
+compute it. A Lake build then compiles exactly the proved implementation and checks the linked
+image. There are two backends: C proved with
+[lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs)' `LeanCImplements` and compiled by
+`lean-cc`, and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
+
+**Status: planning.** There is no code yet. See [PLAN.md](PLAN.md).
+
+Sibling repositories:
+- [lean-ffi-proofs](https://github.com/kim-em/lean-ffi-proofs): Lean's object model, the RC
+  discipline, the runtime contracts and the proof tools.
+- [lean-verified-c-compiler](https://github.com/kim-em/lean-verified-c-compiler): `lean-cc`, a
+  verified C compiler.
+- [lean-c-frontend](https://github.com/kim-em/lean-c-frontend): C preprocessing, parsing and
+  elaboration, and `include_c`.
+- [asm_extern](https://github.com/kim-em/asm_extern): verified assembly behind `@[extern]`,
+  which registers as a backend here.
+
+Licensed under the Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
