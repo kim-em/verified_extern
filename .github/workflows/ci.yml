@@ -45,6 +45,12 @@ jobs:
       - name: C prototypes against EmitC
         run: scripts/check-emitc-prototypes.sh
 
+      # Each scalar binding agrees with its prototype, and a wrong one is caught.
+      - name: Scalar difftest
+        run: |
+          (cd core && lake build verified_extern_difftest_test verified_extern_difftest_wrong verified_extern_read_test)
+          scripts/difftest.sh
+
       # The reader accepts the tests' externs and rejects each of its fixtures.
       - name: Reader and its fixtures
         run: |
@@ -64,6 +70,10 @@ jobs:
           # (scripts/reader-fixtures.sh).
           scripts/semantic-audit.sh core --src tests --prefix vx_ VerifiedExternTests | tee audit-tests.log
           grep -qE '^semantic-audit: .* VerifiedExternTests\.Attr( |$)' audit-tests.log
+          # The difftest's fixtures and mains; each main defines `main`, so they are audited apart.
+          scripts/semantic-audit.sh core --src tests --prefix vx_ DifftestFixtures DifftestMain | tee audit-dt.log
+          grep -qE '^semantic-audit: .* DifftestFixtures\.Wrong( |$)' audit-dt.log
+          scripts/semantic-audit.sh core --src tests --prefix vx_ DifftestWrongMain
           set +e
           (cd core && lake env lean --run ../scripts/AxiomAudit.lean ReaderFixtures -- ReaderFixtures.FakeCtorIdx) 2>&1 | tee fake.log
           rc=${PIPESTATUS[0]}

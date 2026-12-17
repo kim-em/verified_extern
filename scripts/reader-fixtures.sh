@@ -24,7 +24,7 @@ printf '%s\n' "$out" | grep -qE "^verified_extern_read: VerifiedExternTests.Attr
 printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.ModDef: VerifiedExternTests.ModDef.dbl as vx_dbl: ok" ||
   { echo "reader-fixtures: the imported VerifiedExternTests.ModDef.dbl was not checked" >&2; fails=$((fails + 1)); }
 printf '%s\n' "$out" | grep -qxF "verified_extern_read: 13 externs checked" ||
-  { echo "reader-fixtures: expected 9 externs checked" >&2; fails=$((fails + 1)); }
+  { echo "reader-fixtures: expected 13 externs checked" >&2; fails=$((fails + 1)); }
 if ! out=$(read ReaderFixtures.MidPrefix 2>&1); then
   echo "reader-fixtures: ReaderFixtures.MidPrefix was rejected:" >&2; printf '%s\n' "$out" >&2
   fails=$((fails + 1))
