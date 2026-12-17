@@ -58,7 +58,7 @@ lists them; each stays here until its interface is published.
 | `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
 | `lean-c-frontend` milestone 16, the #200 follow-up: the persisted sidecar locator, the public resolver and revalidation, the checked AST-to-C operation, the role-tagged occurrence list | milestone 1 | proposed, kim-em/lean-c-frontend#200 |
 | `lean-verified-c-compiler` milestone 14's first exit: occurrence-aware slice intake | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
-| A shared Lean toolchain: frontend `main` is on v4.38.0-rc1, the compiler and `asm_extern` on v4.37.0; a coordinated repin or a frontend release on the shared toolchain | milestone 1 | not started |
+| A shared Lean toolchain and shared Lake packages: frontend `main` is on v4.38.0-rc1, the compiler and `asm_extern` on v4.37.0; and the frontend and compiler pin different `hardwarefloat` revisions; a coordinated repin of the toolchain and shared Lake packages, or a frontend release on them | milestone 1 | not started |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 6 | not started |
 | Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |

@@ -121,7 +121,9 @@ function with the right ownership. For the C backend it has
 `lean-ffi-proofs`' area-quantified form, `LeanCImplementsAll`: it is
 checked before linking, when the image area does not exist yet, so it
 holds for every admissible area, and the binder instantiates it with the
-area it constructs from the linked image (*The trust story*); `link` and
+area it constructs from the linked image at the `lvcc` level (*The
+trust story*; at `clang` it stays quantified, with the footprint's
+admissibility a premise); `link` and
 `transport` keep the quantifier. The attribute accepts that form and,
 from milestone 7, the concurrent head that `lean-ffi-proofs` milestone
 5 publishes next to it and this package's registry registers (over the
@@ -321,7 +323,10 @@ directories show, as `#asm_extern_info` does.
   with the expected settings twice), the frontend and clang versions and
   flags, and the object's digest, so the audit's input comparisons below
   apply at both levels; only the comparison with `lean-cc`'s returned
-  unit record is `lvcc`'s.
+  unit record is `lvcc`'s. The audit also compares the recorded
+  frontend, printer, clang version and flags with the approved profile
+  before accepting an object, so a restored object built under an
+  older pin is refused even when its record agrees with it.
   The objects join the library's native facets. Lake's `nativeFacets`
   gives one file per registered facet, so milestone 1 allows one frozen
   C unit per module, and the facet's file is that unit's object. More
@@ -504,7 +509,12 @@ The selector:
     the post-intake digest with the proof's unit identity too, and the
     complete role-tagged occurrence list likewise (a user inclusion
     that leaves no AST node is not in the system subset, and intake
-    rejects a header with both roles from it). The
+    rejects a header with both roles from it). At the `lvcc` level the
+    driver passes those proof-derived inputs (the exact AST, occurrence
+    data and settings the proof names) to the standalone checker, which
+    compares them canonically; the digest is only a lookup key, and an
+    object and record agreeing with each other do not establish that
+    equality. The
     reader extracts the source-model settings from the bound theorem
     (`LeanCImplements`' configuration argument) and the driver compares
     them with the manifest and with the effective ones in the unit
@@ -811,9 +821,12 @@ them this repository establishes and which remain assumptions.
     `wrong` even on one thread), so a concurrent image with a
     sequential-only entry is covered only through a checked lift of that
     entry's sequential proof to the concurrent semantics, or concurrent
-    safety evidence for it (`lean-ffi-proofs` milestone 5). The
-    safe-publication premise above applies to sequential-only entries in
-    a concurrent image too (a `ByteArray` handed over through a relaxed
+    safety evidence for it (`lean-ffi-proofs` milestone 5), and
+    milestone 8's image check rejects a mixed-certificate image without
+    it. The
+    safe-publication premise above applies whenever an entry reads
+    state handed off from another thread, in an image with only
+    sequential certificates as well as in a concurrent one (a `ByteArray` handed over through a relaxed
     store before a sequential-only call, with no overlap, is still a
     race without the happens-before edge). That is a premise stated to
     users. A process end initiated by another
@@ -986,8 +999,14 @@ level for all of them.
      `STATUS.md` lists each under `Waiting on` until its interface is
      published, and this milestone waits for them. Frontend `main` has
      moved to Lean v4.38.0-rc1 while the compiler and `asm_extern` stay
-     on v4.37.0, so a coordinated repin (or a frontend release on the
-     shared toolchain) is also an explicit milestone 1 dependency.
+     on v4.37.0, and the frontend and the compiler pin different
+     revisions of `hardwarefloat`, which `asm_extern_replay` also checks
+     against its manifest, so a coordinated repin of the toolchain and
+     the shared Lake packages (`hardwarefloat` included), or a frontend
+     release on them, is also an explicit milestone 1 dependency. So is
+     `lean-ffi-proofs`' `FrozenUnits` witness taking the role-tagged
+     occurrence list in its kernel-checked intake equality, not only a
+     driver check.
    - Exit: SipHash-1-3 and FNV-1a on a word, in C, bound to Lean
      declarations, compiled by clang, link-audited and replayed; difftest with zero
      disagreements; a fixture for each check that must fail (wrong
@@ -1054,7 +1073,12 @@ level for all of them.
    through the registry (Q-C), with `@[asm_extern]` as an alias, and one
    image check accepts both kinds of objects in one image. `asm_extern`
    moves to `lean-verified-c-compiler`'s Kraken pin, once that pin has
-   `asm_extern`'s Kraken changes (*Ground rules*). Exit: one executable
+   `asm_extern`'s Kraken changes (*Ground rules*). `asm_extern`'s
+   `Implements` guarantees only the low bits of a narrow result
+   (`UInt8`, `UInt16`, `Bool`), on which a clang-built caller can rely
+   as extended to 32 bits, so narrow-result assembly bindings are
+   refused until `asm_extern` checks the extension or an ABI adapter
+   provides it (a `[from verified_extern]` request). Exit: one executable
    with an assembly extern and a C extern,
    image-checked and replayed; `asm_extern`'s test suite passes
    unchanged.
