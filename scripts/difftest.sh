@@ -15,7 +15,7 @@ fail() { echo "difftest: $1" >&2; fails=$((fails + 1)); }
 if ! out=$(lake env .lake/build/bin/verified_extern_read_test DifftestFixtures.Scalars DifftestFixtures.Wrong 2>&1); then
   printf '%s\n' "$out" >&2; fail "the test reader rejected the difftest fixtures"
 fi
-printf '%s\n' "$out" | grep -qxF "verified_extern_read: 10 externs checked" || fail "expected 10 fixture externs checked"
+printf '%s\n' "$out" | grep -qxF "verified_extern_read: 11 externs checked" || fail "expected 11 fixture externs checked"
 for m in DifftestMain DifftestWrongMain; do
   out=$(lake env .lake/build/bin/verified_extern_read_test "$m" 2>&1) ||
     { printf '%s\n' "$out" >&2; fail "the test reader rejected $m"; }
@@ -41,12 +41,13 @@ reject() {
 }
 reject Csimp "the \`@[csimp]\` lemma \`wrong_eq\` replaces the binding \`DifftestFixtures.Wrong.wrong\`"
 reject CsimpProto "the \`@[csimp]\` lemma \`proto_eq\` replaces the prototype \`DifftestFixtures.Wrong.wrong.prototype\`"
+reject Local "the binding \`here\` is declared in this file"
 reject Module "this file is a \`module\`"
 if out=$(.lake/build/bin/verified_extern_difftest_test 2>&1); then rc=0; else rc=$?; fi
 printf '%s\n' "$out"
 [ "$rc" = 0 ] || fail "verified_extern_difftest_test exited with $rc"
-printf '%s\n' "$out" | grep -qxF "verified_extern_difftest: 20 bindings, 0 with disagreements" ||
-  fail "expected 20 bindings, 0 with disagreements"
+printf '%s\n' "$out" | grep -qxF "verified_extern_difftest: 21 bindings, 0 with disagreements" ||
+  fail "expected 21 bindings, 0 with disagreements"
 for d in push mixed; do
   printf '%s\n' "$out" | grep -qE "^verified_extern_difftest: VerifiedExternTests\.Accept\.$d: skipped " ||
     fail "VerifiedExternTests.Accept.$d was not skipped"

@@ -61,18 +61,18 @@ def unsignedEdges (bits : Nat) : Array Nat :=
     ((List.range bits).toArray.flatMap fun k => #[2 ^ k, 2 ^ k - 1, 2 ^ k + 1])
   es.foldl (fun acc e => if e < 2 ^ bits && !acc.contains e then acc.push e else acc) #[]
 
-instance : Sample UInt8 := ⟨(unsignedEdges 8).map (·.toUInt8), fun g => let (n, g) := drawBits 8 g; (n.toUInt8, g)⟩
-instance : Sample UInt16 := ⟨(unsignedEdges 16).map (·.toUInt16), fun g => let (n, g) := drawBits 16 g; (n.toUInt16, g)⟩
-instance : Sample UInt32 := ⟨(unsignedEdges 32).map (·.toUInt32), fun g => let (n, g) := drawBits 32 g; (n.toUInt32, g)⟩
-instance : Sample UInt64 := ⟨(unsignedEdges 64).map (·.toUInt64), fun g => let (n, g) := drawBits 64 g; (n.toUInt64, g)⟩
-instance : Sample USize := ⟨(unsignedEdges 64).map (·.toUSize), fun g => let (n, g) := drawBits 64 g; (n.toUSize, g)⟩
-instance : Sample Int8 := ⟨(unsignedEdges 8).map (·.toUInt8.toInt8), fun g => let (n, g) := drawBits 8 g; (n.toUInt8.toInt8, g)⟩
-instance : Sample Int16 := ⟨(unsignedEdges 16).map (·.toUInt16.toInt16), fun g => let (n, g) := drawBits 16 g; (n.toUInt16.toInt16, g)⟩
-instance : Sample Int32 := ⟨(unsignedEdges 32).map (·.toUInt32.toInt32), fun g => let (n, g) := drawBits 32 g; (n.toUInt32.toInt32, g)⟩
-instance : Sample Int64 := ⟨(unsignedEdges 64).map (·.toUInt64.toInt64), fun g => let (n, g) := drawBits 64 g; (n.toUInt64.toInt64, g)⟩
-instance : Sample ISize := ⟨(unsignedEdges 64).map (·.toUSize.toISize), fun g => let (n, g) := drawBits 64 g; (n.toUSize.toISize, g)⟩
-instance : Sample Bool := ⟨#[false, true], randBool⟩
-instance : Sample Char :=
+instance sampleUInt8 : Sample UInt8 := ⟨(unsignedEdges 8).map (·.toUInt8), fun g => let (n, g) := drawBits 8 g; (n.toUInt8, g)⟩
+instance sampleUInt16 : Sample UInt16 := ⟨(unsignedEdges 16).map (·.toUInt16), fun g => let (n, g) := drawBits 16 g; (n.toUInt16, g)⟩
+instance sampleUInt32 : Sample UInt32 := ⟨(unsignedEdges 32).map (·.toUInt32), fun g => let (n, g) := drawBits 32 g; (n.toUInt32, g)⟩
+instance sampleUInt64 : Sample UInt64 := ⟨(unsignedEdges 64).map (·.toUInt64), fun g => let (n, g) := drawBits 64 g; (n.toUInt64, g)⟩
+instance sampleUSize : Sample USize := ⟨(unsignedEdges 64).map (·.toUSize), fun g => let (n, g) := drawBits 64 g; (n.toUSize, g)⟩
+instance sampleInt8 : Sample Int8 := ⟨(unsignedEdges 8).map (·.toUInt8.toInt8), fun g => let (n, g) := drawBits 8 g; (n.toUInt8.toInt8, g)⟩
+instance sampleInt16 : Sample Int16 := ⟨(unsignedEdges 16).map (·.toUInt16.toInt16), fun g => let (n, g) := drawBits 16 g; (n.toUInt16.toInt16, g)⟩
+instance sampleInt32 : Sample Int32 := ⟨(unsignedEdges 32).map (·.toUInt32.toInt32), fun g => let (n, g) := drawBits 32 g; (n.toUInt32.toInt32, g)⟩
+instance sampleInt64 : Sample Int64 := ⟨(unsignedEdges 64).map (·.toUInt64.toInt64), fun g => let (n, g) := drawBits 64 g; (n.toUInt64.toInt64, g)⟩
+instance sampleISize : Sample ISize := ⟨(unsignedEdges 64).map (·.toUSize.toISize), fun g => let (n, g) := drawBits 64 g; (n.toUSize.toISize, g)⟩
+instance sampleBool : Sample Bool := ⟨#[false, true], randBool⟩
+instance sampleChar : Sample Char :=
   ⟨#['\x00', 'a', '\x7f'] ++ #[0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff].map Char.ofNat,
    fun g => let (n, g) := randNat g 0 0x10ffff; (Char.ofNat n, g)⟩
 /-- Floats, with both signs of each: zero, the least and greatest subnormals, the least normal, one,
@@ -85,10 +85,10 @@ def float32Edges : Array UInt32 :=
   let es : Array UInt32 := #[0x0, 0x1, 0x007fffff, 0x00800000, 0x3f800000, 0x7f7fffff,
     0x7f800000, 0x7fc00000]
   es ++ es.map (· ||| 0x80000000)
-instance : Sample Float :=
+instance sampleFloat : Sample Float :=
   ⟨floatEdges.map Float.ofBits,
    fun g => let (n, g) := drawBits 64 g; (Float.ofBits n.toUInt64, g)⟩
-instance : Sample Float32 :=
+instance sampleFloat32 : Sample Float32 :=
   ⟨float32Edges.map Float32.ofBits,
    fun g => let (n, g) := drawBits 32 g; (Float32.ofBits n.toUInt32, g)⟩
 
@@ -96,9 +96,22 @@ instance : Sample Float32 :=
 class Same (α : Type) where
   same : α → α → Bool
 
-instance (priority := low) {α} [BEq α] : Same α := ⟨(· == ·)⟩
-instance : Same Float := ⟨fun a b => (a.isNaN && b.isNaN) || a.toBits == b.toBits⟩
-instance : Same Float32 := ⟨fun a b => (a.isNaN && b.isNaN) || a.toBits == b.toBits⟩
+/- Each scalar type's comparator, named so that the generated cases (`DifftestGen`) pass it
+explicitly: the harness file's own instances (a local `BEq`, say) cannot replace it. -/
+instance sameUInt8 : Same UInt8 := ⟨(· == ·)⟩
+instance sameUInt16 : Same UInt16 := ⟨(· == ·)⟩
+instance sameUInt32 : Same UInt32 := ⟨(· == ·)⟩
+instance sameUInt64 : Same UInt64 := ⟨(· == ·)⟩
+instance sameUSize : Same USize := ⟨(· == ·)⟩
+instance sameInt8 : Same Int8 := ⟨(· == ·)⟩
+instance sameInt16 : Same Int16 := ⟨(· == ·)⟩
+instance sameInt32 : Same Int32 := ⟨(· == ·)⟩
+instance sameInt64 : Same Int64 := ⟨(· == ·)⟩
+instance sameISize : Same ISize := ⟨(· == ·)⟩
+instance sameBool : Same Bool := ⟨(· == ·)⟩
+instance sameChar : Same Char := ⟨(· == ·)⟩
+instance sameFloat : Same Float := ⟨fun a b => (a.isNaN && b.isNaN) || a.toBits == b.toBits⟩
+instance sameFloat32 : Same Float32 := ⟨fun a b => (a.isNaN && b.isNaN) || a.toBits == b.toBits⟩
 
 /-- One binding's test: the number of edge values of each argument's type, and a call on
 arguments drawn by `Sample.pickAt` from the given indices, with the disagreement it found, if any. -/
@@ -131,12 +144,13 @@ def compare {β} [Same β] [Shown β] (args : List String) (got expected : β) :
   else some s!"({", ".intercalate args}): the binding returned {Shown.shown got}, the \
     prototype {Shown.shown expected}"
 
-/-- The largest `m` (at least 1, at most the largest count) with `m ^ counts.size ≤ budget`: the
-joint phase combines each argument's first `m` edge values. -/
+/-- The largest `m` (at least 1, at most the largest count) for which the combinations of each
+argument's first `m` edge values (or all of them, if fewer) number at most `budget`: the joint phase
+runs those combinations. -/
 def jointWidth (counts : Array Nat) (budget : Nat) : Nat := Id.run do
   let top := counts.foldl max 1
   let mut m := 1
-  while m < top && (m + 1) ^ counts.size ≤ budget do m := m + 1
+  while m < top && (counts.map (min (m + 1))).foldl (· * ·) 1 ≤ budget do m := m + 1
   return m
 
 /-- Run every case `n` times, from a fixed seed (so a failure is reproducible), and report: first on

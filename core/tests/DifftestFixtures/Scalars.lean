@@ -51,4 +51,9 @@ def Half := UInt32
 def halve.prototype (a : Half) : Half := UInt32.div a 2
 theorem halve.spec : TestImpl "vx_halve" "scalar" "scalar" halve.prototype := trivial
 @[verified_extern halve.spec] def halve := halve.prototype
+-- A scalar type spelled as an irreducible definition.
+@[irreducible] def Sealed := UInt64
+def keep.prototype (a : Sealed) : Sealed := a
+theorem keep.spec : TestImpl "vx_keep" "scalar" "scalar" keep.prototype := trivial
+@[verified_extern keep.spec] def keep := keep.prototype
 end DifftestFixtures.Scalars

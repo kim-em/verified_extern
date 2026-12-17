@@ -28,7 +28,8 @@ and `Float.toBits` canonicalise NaNs, and `Bool` results are compared as zero or
 other than the canonical one, the canonical NaN result an assembly binding must return, and that a
 `Bool` result is `0` or `1`. They wait on the C backend's call shims (milestone 1).
 
-The file must not be a `module`, and no compiler override may replace a binding or a prototype.
+The file must not be a `module`; every binding and prototype must be imported; and no compiler
+override may replace one.
 
 The executable must link every bound symbol's object, as any program importing the bindings must.
 -/
@@ -49,36 +50,49 @@ meta def isScalar (t : Expr) : Bool :=
   | .const n [] => scalarTypes.contains n
   | _ => false
 
-/-- `e`'s leading binders, made explicit, so that the generated code applies every argument. -/
-meta def explicitBinders : Expr → Expr
-  | .lam n t b _ => .lam n t (explicitBinders b) .default
-  | e => e
+/-- `whnf` unfolding every definition. -/
+meta def whnfAll (e : Expr) : MetaM Expr := withTransparency .all (whnf e)
+
+/-- The identifier `VerifiedExtern.Difftest.<pre><T>` for the scalar type `t`. -/
+meta def scalarInst (pre : String) (t : Expr) : Ident :=
+  match t.consumeMData with
+  | .const n _ => mkIdent (`VerifiedExtern.Difftest ++ .mkSimple (pre ++ n.toString))
+  | _ => mkIdent (`VerifiedExtern.Difftest ++ .mkSimple pre)
 
 /-- The case for `decl` with prototype `proto`, or why it is skipped. Parameter and result types
-are compared after unfolding definitions (`whnfD`), so an alias of a scalar type is a scalar. -/
+are compared after unfolding definitions (`whnfAll`), so an alias of a scalar type is a scalar. -/
 meta def caseFor (decl proto : Name) : TermElabM (Except String Term) := do
   let info ← getConstInfo decl
   unless info.levelParams.isEmpty do return .error "it is universe polymorphic"
   forallTelescopeReducing info.type fun xs r => do
     let mut tys := #[]
     for x in xs do
-      let t ← whnfD (← inferType x)
+      let t ← whnfAll (← inferType x)
       unless isScalar t do
         return .error s!"the parameter type `{← ppExpr t}` is not a scalar"
       tys := tys.push t
-    let r ← whnfD r
+    let r ← whnfAll r
     unless isScalar r do return .error s!"the result type `{← ppExpr r}` is not a scalar"
-    let f ← exprToSyntax (explicitBinders (← mkLambdaFVars xs (mkAppN (mkConst decl) xs)))
-    let p ← exprToSyntax (explicitBinders (← mkLambdaFVars xs (mkAppN (mkConst proto) xs)))
+    -- Both sides as functions of the reduced types, so that the generated code type-checks
+    -- however the binding spells them (an irreducible alias included).
+    let asScalars (c : Name) : MetaM Expr :=
+      withLocalDeclsDND (tys.mapIdx fun i t => (.mkSimple s!"y{i}", t)) fun ys => do
+        mkLambdaFVars ys (← mkExpectedTypeHint (mkAppN (mkConst c) ys) r)
+    let f ← exprToSyntax (← asScalars decl)
+    let p ← exprToSyntax (← asScalars proto)
     let xs : Array Ident := (Array.range tys.size).map fun i => mkIdent (.mkSimple s!"x{i}")
     let tyStx ← tys.mapM exprToSyntax
     let rStx ← exprToSyntax r
     let reprs ← xs.mapM fun x => `(VerifiedExtern.Difftest.Shown.shown $x)
-    let counts ← tyStx.mapM fun t => `((VerifiedExtern.Difftest.Sample.edges (α := $t)).size)
-    let mut body : Term ← `((VerifiedExtern.Difftest.compare (β := $rStx) [$reprs,*] ($f $xs*) ($p $xs*), g))
+    let counts ← (tys.zip tyStx).mapM fun (t, ts) =>
+      `((@VerifiedExtern.Difftest.Sample.edges $ts $(scalarInst "sample" t)).size)
+    let same := scalarInst "same" r
+    let mut body : Term ←
+      `((@VerifiedExtern.Difftest.compare $rStx $same _ [$reprs,*] ($f $xs*) ($p $xs*), g))
     for i in (List.range tys.size).reverse do
       body ← `(let ($(xs[i]!), g) :=
-        VerifiedExtern.Difftest.Sample.pickAt (α := $(tyStx[i]!)) (ks.getD $(quote i) 0) g; $body)
+        @VerifiedExtern.Difftest.Sample.pickAt $(tyStx[i]!) $(scalarInst "sample" tys[i]!) (ks.getD $(quote i) 0) g;
+        $body)
     let counts ← `(#[$counts,*])
     let run ← `(fun ks g => $body)
     return .ok (← `(VerifiedExtern.Difftest.Case.mk $(quote decl.toString) $counts $run))
@@ -114,6 +128,14 @@ syntax (name := difftestMain) "verified_extern_difftest_main" : command
       let m ← match Manifest.parse text with
         | .ok m => pure m
         | .error e => throwError "verified_extern_difftest_main: the manifest of `{decl}`: {e}"
+      -- EmitC resolves externs in the file's final environment: a binding or prototype declared
+      -- in this file could still gain an `@[extern]` (or another override) after this command.
+      -- Imported ones cannot, as those attributes apply only in the declaring module.
+      for (what, n) in [("binding", decl), ("prototype", m.prototype)] do
+        if (env.getModuleIdxFor? n).isNone then
+          throwError "verified_extern_difftest_main: the {what} `{n}` is declared in this file, \
+            where a later attribute could change what its calls run; declare it in an imported \
+            module"
       -- A compiler override of either side, added after the attribute's checks (`attribute
       -- [local csimp]` included), would compile its calls to other code: the binding's might not
       -- reach its symbol, or the prototype's might reach it too.

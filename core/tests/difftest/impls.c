@@ -52,3 +52,4 @@ uint64_t vx_i64sub(uint64_t a, uint64_t b, size_t c) { return a - b + c; }
 uint64_t vx_implicit(uint64_t k, uint64_t a) { return a ^ k; }
 uint64_t vx_alias(uint64_t a) { return a >> 3; }
 uint32_t vx_halve(uint32_t a) { return a / 2; }
+uint64_t vx_keep(uint64_t a) { return a; }
