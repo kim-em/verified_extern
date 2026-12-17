@@ -594,9 +594,11 @@ The selector:
   kernel on each certificate's closure, including the `VerifiedCCSpec`
   and `lean-ffi-proofs` definitions it mentions, and on the clang
   audit's source-gate proofs (`StartupOK`, `L.WF`, the valid source
-  startup and the composition proofs, recorded in `image.json` as
-  replay roots directly or through a merged certificate, since a
-  per-entry certificate does not depend on them), in a fresh process per
+  startup and the composition proofs) and on the coverage proof the
+  reader uses to show that live Lean calls meet the bound theorem's
+  entry conditions (its scalar placement condition included), all
+  recorded in `image.json` as replay roots directly or through a merged
+  certificate, since a per-entry certificate does not depend on them, in a fresh process per
   module, and checks the axioms again. It first verifies the image digest
   and the inventory in `image.json`, and replays exactly those artifacts,
   as `asm_extern`'s image replay does. A rebuild cannot then mark an old
@@ -703,9 +705,11 @@ At the `lvcc` level, for an image-checked build, it adds: *and `lean-cc`'s
 correctness theorem carries that proof to the bytes linked into the
 executable*, so the C semantics, the compiler and the frontend's
 elaboration for the theorem about the frozen AST leave the trusted base
-(elaboration stays trusted, at both levels, wherever the guarantee is
-stated about the handwritten source: no level proves that the C
-elaborates to the intended AST), which then holds the components above,
+(the theorem about the linked bytes needs neither; a claim about the
+handwritten source still trusts, at both levels, the elaboration and
+the C semantics' adequacy, since no level proves that the C elaborates
+to the intended AST or that the semantics gives that AST its intended C
+meaning), which then holds the components above,
 `lean-ffi-proofs`' trusted definitions and
 `lean-verified-c-compiler`'s trusted base. The *Assumptions* below that
 concern Lean's runtime, the host and concurrency (callers' validity,

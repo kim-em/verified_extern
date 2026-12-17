@@ -62,6 +62,7 @@ lists them; each stays here until its interface is published.
 | The lvcc CFrontend repin PR (to be opened): the compiler's `CFrontend` pin moved to the milestone 16 frontend API (#253 keeps it at `82abe900`) | milestone 1 | queued after #253 and frontend milestone 16 |
 | `asm_extern`'s move to v4.38.0-rc1, kim-em/asm_extern#121 | milestone 5 | open PR |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
+| `asm_extern`'s `FloatBridge` ported to the frontend-compatible `hardwarefloat`, with its replay pin aligned (#121 keeps the older `hardwarefloat`) | milestone 5 | not requested yet |
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 8 (`lvcc` shared libraries) | not started |
 | `lean-verified-c-compiler` milestone 14's visibility interop and checking link wrapper (with its clang-audit mode) | milestone 6 (`clang` exit) | proposed, kim-em/lean-verified-c-compiler#236 |
 | Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |
