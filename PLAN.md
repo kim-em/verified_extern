@@ -847,17 +847,25 @@ them this repository establishes and which remain assumptions.
     floating-point status flags compiled code leaves behind (a callee
     branching on `fetestexcept`), the floats design's second premise
     (`lean-ffi-proofs` lists the same premises);
-  - stack exhaustion stays a possible witnessed fault, unless a
+  - native stack headroom, at both levels: an ABI-valid caller can
+    enter just above the stack guard. At the `clang` level, applying the
+    source result to a running image needs the premise that the
+    invocation has enough native stack (the audit checks the source
+    certificate and the link, not headroom, and a correct clang does not
+    supply it), stated to users. At the `lvcc` level, stack exhaustion
+    stays a possible witnessed fault that `toImage` allows, unless a
     stack-bound certificate is proved and the caller enters with the
-    headroom it requires (the entry headroom premise, stated to users:
-    a caller can meet the ABI and still enter just above the guard);
+    headroom it requires (the entry headroom premise, stated to users);
   - at entry, at both levels and for sequential certificates too, the
     MT count premise of `lean-ffi-proofs`' trust table: a live MT
     object's logical count, the drop-only band from
     `LEAN_RC_STICKY_DROP` included (a drop in flight can move a count back
     out of it), equals its outstanding references corrected by the
     producer's complete milestone 4 entry ledger (in-flight transfers
-    and deletions, and the slack a completed skipped drop leaves), and,
+    and deletions, and the net of completed skipped count updates, each
+    weighted by the count delta it omitted: minus skipped increments, a
+    previously admitted drop can commit after an increment was skipped
+    at `LEAN_RC_STICKY`, and plus skipped drops), and,
     separately,
     a fully frozen count's (`LEAN_RC_STICKY`) pending adjustments stay
     within the sticky headroom bound (a sequential call can start while another
@@ -912,7 +920,10 @@ them this repository establishes and which remain assumptions.
     entry's sequential proof to the concurrent semantics, which keeps
     its functional guarantee, or through concurrent safety evidence for
     it (`lean-ffi-proofs` milestone 5) together with a proof that it
-    preserves the common `Inv` the other entries assume; safety evidence
+    preserves the common `Inv` the other entries assume and the shared
+    entry invariants other certificates rely on (`RCSound`, `AllocView`,
+    ownership, the count ledger), without its functional postcondition,
+    at both levels; safety evidence
     does not transfer the postcondition, so such an entry is marked
     safety-only in the image inventory and the binding's documentation,
     with no functional guarantee in that image, and milestone 8's image
@@ -932,8 +943,10 @@ them this repository establishes and which remain assumptions.
     (freeing the input closure or incrementing its captures) and a
     partial application's allocation of a new closure, with its
     out-of-memory end, are `lean-ffi-proofs` milestone 5's `lean_apply_*`
-    contracts, not premises on the supplied closure, and the binding
-    covers only the application cases those contracts model;
+    contracts, not premises on the supplied closure; the binding either
+    proves that every application case reachable from its closures is
+    modelled (the oversaturated path included) or states the
+    restriction to modelled cases as an explicit premise;
   - closures passed to an extern compute the Lean functions they
     represent (once applied, `lean_apply_*` dispatches to the stored code, and a
     closure calling an ordinary `@[extern]` could return a wrong value
