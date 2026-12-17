@@ -831,7 +831,9 @@ them this repository establishes and which remain assumptions.
     object's logical count, the drop-only band from
     `LEAN_RC_STICKY_DROP` included (a drop in flight can move a count back
     out of it), equals its outstanding references corrected by the
-    signed ledger of in-flight transfers and deletions, and, separately,
+    producer's complete milestone 4 entry ledger (in-flight transfers
+    and deletions, and the slack a completed skipped drop leaves), and,
+    separately,
     a fully frozen count's (`LEAN_RC_STICKY`) pending adjustments stay
     within the sticky headroom bound (a sequential call can start while another
     thread is paused mid-transfer);
@@ -883,7 +885,9 @@ them this repository establishes and which remain assumptions.
     entry's sequential proof to the concurrent semantics, or concurrent
     safety evidence for it (`lean-ffi-proofs` milestone 5), and
     milestone 8's image check rejects a mixed-certificate image without
-    it. The
+    it; the image inventory names that exact lift or safety evidence
+    (directly or through the merged certificate) as a replay root, so
+    such an image is replay-checked only with it independently checked. The
     safe-publication premise above applies whenever an entry reads
     state handed off from another thread, in an image with only
     sequential certificates as well as in a concurrent one (a `ByteArray` handed over through a relaxed
