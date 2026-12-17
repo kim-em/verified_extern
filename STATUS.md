@@ -41,13 +41,17 @@ What stands between `lean-cc`'s output and `asm_extern` d071f4c:
 two-instruction sequences into their direct forms. `mix` has no conditional branch, so the
 `cmov`-selected jump does not occur; a function with a branch would need a further rewrite.
 
-## Blocked
+## Waiting on
 
-Everything after milestone 0 needs a producer milestone that has not landed (2026-12-17):
+Milestone 1 and later need producer interfaces that are not published yet (2026-12-17). PLAN PR #1
+lists them; each stays here until its interface is published.
 
-| Needs | State |
-|---|---|
-| `lean-ffi-proofs` milestone 1 (`LeanCImplements`, `LeanFnSpec`, `Own`) | planning only, no code |
-| `lean-verified-c-compiler` milestone 14 (compile-a-frozen-AST API, standalone image check) | not started; milestones 4, 5 and 7 in progress |
-| `lean-verified-c-compiler` milestone 6 (PIE) | in progress (the image check reads PIEs) |
-| `lean-c-frontend` milestone 16 (`include_c`) | milestones 1–14 complete; 15 and 16 not |
+| Needs | For | State |
+|---|---|---|
+| `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs, `LeanCImplements.link` and `.transport` | milestone 1 | planning only, no code |
+| `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
+| `lean-verified-c-compiler` milestone 14: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 1 | proposed, kim-em/lean-verified-c-compiler#236 |
+| `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 1, 6 | in progress (the image check reads PIEs) |
+| `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 1 | not started |
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
+| `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |

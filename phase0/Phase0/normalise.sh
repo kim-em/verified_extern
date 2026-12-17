@@ -11,11 +11,16 @@
 #   3. lean-cc's unit record (`.section .note.vcc.unit` to the end) is dropped;
 #   4. `lea L(%rip), %r11; jmp *%r11` becomes `jmp L`, and
 #      `lea d(%rsp), %rcx; movq %rax, (%rcx)` becomes `movq %rax, d(%rsp)`.
+# Each stage writes a file, so that a failure of either stops the script before the fixture is
+# replaced.
 set -eu
 cd "$(dirname "$0")"
+test -r mix.s
 sed -e 's/^\t\.section \.text,"ax",@progbits$/\t.text/' \
     -e '/^__vcc_text\./d' -e '/^\t\.size __vcc_text\./d' \
-    -e '/^\t\.section \.note\.vcc\.unit/,$d' mix.s |
-  sed -e '/^\tlea [^(]*(%rip), %r11$/{N;s/^\tlea \([^(]*\)(%rip), %r11\n\tjmp \*%r11$/\tjmp \1/;}' \
+    -e '/^\t\.section \.note\.vcc\.unit/,$d' mix.s > mix.normalised.s.tmp1
+sed -e '/^\tlea [^(]*(%rip), %r11$/{N;s/^\tlea \([^(]*\)(%rip), %r11\n\tjmp \*%r11$/\tjmp \1/;}' \
       -e '/^\tlea [0-9]*(%rsp), %rcx$/{N;s/^\tlea \([0-9]*\)(%rsp), %rcx\n\tmovq %rax, (%rcx)$/\tmovq %rax, \1(%rsp)/;}' \
-  > mix.normalised.s
+  mix.normalised.s.tmp1 > mix.normalised.s.tmp2
+rm mix.normalised.s.tmp1
+mv mix.normalised.s.tmp2 mix.normalised.s

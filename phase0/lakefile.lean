@@ -15,8 +15,14 @@ require asm_extern from git "https://github.com/kim-em/asm_extern" @ "d071f4cd1b
 
 module_data asm_extern.o : FilePath
 
+/-- The `include_asm` sources: a change to either file re-elaborates the modules that read it. -/
+input_dir phase0_sources where
+  path := "Phase0"
+  filter := .extension (.mem #["s"])
+
 lean_lib Phase0 where
   globs := #[.submodules `Phase0]
+  needs := #[phase0_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.asm_extern.o]
 
