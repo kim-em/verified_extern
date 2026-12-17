@@ -18,7 +18,12 @@
 #   - a library with a C binding but without the `verified_extern.o` facet (`c_missing_facet`):
 #     the link, before the linker runs (a throwaway build);
 #   - a spec proved from a theorem the kernel never checked (`c_skip_kernel`): it passes the image
-#     check, and the replay refuses it (a throwaway build).
+#     check, and the replay refuses it (a throwaway build);
+#   - an artifact changed after the reader read it: the checker on a scratch request;
+#   - a record whose bindings summary, or whose artifact list, disagrees with its inventory or
+#     setup: the replay of a scratch record;
+#   - a consumer link argument (`c_reject_link_args`), and an executable whose root is a library's
+#     module (`c_ambiguous_root`): refused before the link (throwaway builds).
 # The attribute's and the facet's must-fail fixtures (among them a non-standard axiom, an
 # override in a later module and a mismatched symbol) are scripts/c-backend.sh's.
 # Exit status: 0 if every check passes, 1 otherwise.
@@ -53,10 +58,13 @@ for exe in c_examples_demo c_examples_difftest c_examples_unreferenced; do
     fail "the checked $exe is not linked with -z now"
 done
 # The checked link keeps a verified section that nothing references; Lake's own link drops it.
-if nm .lake/build/bin/c_examples_unreferenced | grep -E ' vx_xorshift64$' >/dev/null; then
+if ! lakesyms=$(nm .lake/build/bin/c_examples_unreferenced); then
+  fail "nm cannot read Lake's own c_examples_unreferenced"
+elif printf '%s\n' "$lakesyms" | grep -E ' vx_xorshift64$' >/dev/null; then
   fail "Lake's own link of c_examples_unreferenced kept vx_xorshift64, so this test shows nothing"
 fi
-if nm "$(img c_examples_unreferenced)/elf/c_examples_unreferenced" | grep -E ' [tT] vx_xorshift64$' >/dev/null; then
+if checkedsyms=$(nm "$(img c_examples_unreferenced)/elf/c_examples_unreferenced") &&
+    printf '%s\n' "$checkedsyms" | grep -E ' [tT] vx_xorshift64$' >/dev/null; then
   echo "c-image: the checked link keeps the unreferenced vx_xorshift64 (Lake's own link drops it)"
 else
   fail "the checked c_examples_unreferenced does not define vx_xorshift64"
@@ -100,6 +108,68 @@ if out=$("$checker" "$tmp/tampered.json" 2>&1); then fail "the checker accepted 
 elif has "$out" "$want"; then echo "c-image: a changed unit object: the image check refuses it"
 else fail "the checker refused a changed unit object, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 [ ! -e "$tmp/demo/image.json" ] || fail "the refused image check left image.json"
+
+# MUST FAIL: an artifact changed after the reader read it (the checker on a request whose setup
+# names a changed copy of `Examples.Fnv1a`'s `.olean`, with the setup's new digest but the
+# artifact's digest from before the reader).
+python3 -I - "$tmp/demo/request.json" "$tmp/artifact.json" "$tmp" <<'PY'
+import hashlib, json, shutil, sys
+req = json.load(open(sys.argv[1]))
+tmp = sys.argv[3]
+art = next(a for a in req["artifacts"] if a["module"] == "Examples.Fnv1a" and a["path"].endswith(".olean"))
+copy = tmp + "/fnv1a.olean"
+shutil.copyfile(art["path"], copy)
+open(copy, "ab").write(b"\0")
+setup = json.load(open(req["setup"]))
+setup["importArts"]["Examples.Fnv1a"][0][0] = copy
+new_setup = tmp + "/artifact-setup.json"
+json.dump(setup, open(new_setup, "w"))
+req["setup"] = new_setup
+req["setupSha256"] = hashlib.sha256(open(new_setup, "rb").read()).hexdigest()
+art["path"] = copy
+json.dump(req, open(sys.argv[2], "w"))
+PY
+want="the artifact $tmp/fnv1a.olean changed after the reader read it"
+if out=$("$checker" "$tmp/artifact.json" 2>&1); then fail "the checker accepted a changed artifact"
+elif has "$out" "$want"; then echo "c-image: a changed artifact: the image check refuses it"
+else fail "the checker refused a changed artifact, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+[ ! -e "$tmp/demo/elf" ] || fail "the refused image check published its image"
+
+# MUST FAIL the replay: a record whose summary or artifacts disagree with its inventory and setup
+# (fresh scratch records from the checker, each edited in one field).
+"$checker" "$tmp/demo/request.json" >/dev/null 2>&1 || fail "the checker refused the copied request"
+edit() {
+  python3 -I - "$tmp/demo/image.json" "$2" "$1" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+if sys.argv[3] == "bindings": r["bindings"] = [b for b in r["bindings"] if b["module"] != "Examples.Fnv1a"]
+else: r["artifacts"] = r["artifacts"][1:]
+json.dump(r, open(sys.argv[2], "w"))
+PY
+}
+for spec in "bindings:the record's bindings name the modules [Examples.SipHash], but its inventory has bindings in [Examples.Fnv1a, Examples.SipHash]" \
+    "artifacts:the record's artifacts are not exactly those of its setup file"; do
+  field=${spec%%:*}; want=${spec#*:}
+  mkdir -p "$tmp/edit-$field"
+  ln -sf "$tmp/demo/elf" "$tmp/edit-$field/elf"
+  edit "$field" "$tmp/edit-$field/image.json"
+  if out=$(lake run verified_extern_replay --image c_examples_demo --record "$tmp/edit-$field/image.json" 2>&1); then
+    fail "the replay accepted a record with edited $field"
+  elif has "$out" "$want"; then echo "c-image: a record with edited $field: the replay refuses it"
+  else fail "the replay refused a record with edited $field, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+done
+
+# MUST FAIL the image check: a consumer link argument (`-Wl,--wrap=vx_fnv1a_word`), and an
+# executable whose root is a library's module. Throwaway builds.
+want="verified_extern: \`c_reject_link_args\` links with the arguments [-Wl,--wrap=vx_fnv1a_word]"
+if out=$(LAKE_ARTIFACT_CACHE=false lake run verified_extern_imagecheck c_reject_link_args 2>&1); then
+  fail "c_reject_link_args was image-checked"
+elif has "$out" "$want"; then echo "c-image: a consumer link argument: refused"
+else fail "c_reject_link_args was refused, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+want="verified_extern: the module \`Examples.Fnv1a\` of package \`verified_extern_c\` is the root of the executables [c_ambiguous_root] and a module of the libraries [Examples]"
+if out=$(LAKE_ARTIFACT_CACHE=false lake build c_ambiguous_root 2>&1); then fail "c_ambiguous_root linked"
+elif has "$out" "$want"; then echo "c-image: an executable root that is a library's module: refused"
+else fail "c_ambiguous_root failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 
 # MUST FAIL: the missing facet, a throwaway build.
 want="verified_extern: \`Missing.Binding\` has C bindings (\`vx_missing_quadruple\`), but the library \`CMissingFacet\` (package \`verified_extern_c\`) does not compile their units: its \`nativeFacets\` do not include the facet \`verified_extern.o\`, so the executable \`c_missing_facet\` would not link their C code"

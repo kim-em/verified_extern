@@ -10,11 +10,15 @@ import Lean.Data.Json
 /-!
 # `verified_extern_c_imagecheck <request.json>`: the link audit at the `clang` level
 
-`lake run verified_extern_imagecheck EXE` (`c/lakefile.lean`) builds what `EXE` links, runs the C
-reader and the unit lister (`--all`) on its root with the exact artifacts of the build, recompiles
-every caller object, and writes the request; this executable then does the rest (PLAN.md, *Merged
-image check and replay*):
+`lake run verified_extern_imagecheck EXE` (`c/lakefile.lean`) builds what `EXE` links, takes the
+digests of every artifact of the linked modules, elaborates each linked module again and requires
+the same `.olean` parts and C file, runs the C reader and the unit lister (`--all`) on its root with
+those exact artifacts, recompiles every caller object, and writes the request; this executable then
+does the rest (PLAN.md, *Merged image check and replay*):
 
+0. **The snapshot.** The inventory, the setup file and the artifacts it names (exactly those) still
+   have the digests the script took before the reader read them; they are checked again at the end,
+   and the record holds those digests.
 1. **The unit objects.** Each linked `verified_extern.o` must have the SHA-256 its facet recorded
    (`unit.json`), and its record the verified symbols and the source hashes that the inventory
    (the bindings of every linked module, as the reader accepted them) gives its module; it defines
@@ -23,25 +27,28 @@ image check and replay*):
 2. **The callers.** Each caller object is byte-identical to its checked recompilation (made by the
    script), defines no symbol with a verified prefix, and refers only to verified symbols of the
    inventory.
-3. **The link.** It links the image itself, with Lake's arguments for the executable and the
-   checked link profile: `-Wl,-z,now`, and `-Wl,--no-gc-sections` last, so that no verified section
-   is discarded (Lake's own link passes `--gc-sections`); with the linker's input trace (`--trace`)
-   and map.
-4. **The inputs.** Every input the linker consumed (archive members included) is a caller object,
-   a unit object, or an allowlisted input of the Lean toolchain: a startup object, or an archive or
-   shared object under the toolchain's `lib` (the Lean runtime, the C and C++ libraries). Each
-   allowlisted input is read in full (every member of an archive, both symbol tables of a shared
-   object), and none may define or refer to a symbol with a verified prefix. The unit and caller
-   objects still have the digests checked in 1 and 2.
+3. **The link.** It links the image itself, from exactly the unit and caller objects, Lake's
+   `-rdynamic` for an executable that supports the interpreter, and the toolchain's own link flags
+   (no consumer link argument: the script refuses any), with the checked link profile:
+   `-Wl,-z,now`, and `-Wl,--no-gc-sections` last, so that no verified section is discarded (Lake's
+   own link passes `--gc-sections`); with the linker's input trace (`--trace`) and map. It links
+   into a staging directory.
+4. **The inputs.** Every input the linker consumed is a caller object, a unit object, or an input
+   of the toolchain's link profile (`toolchainInputs`, `clangInputs`: the startup objects, the Lean
+   runtime and libraries, the C, C++ and system libraries). A traced archive member must be a member
+   of an archive of those (an ambiguous record, `a(m)` where both `a` and `a(m)` are files, is
+   refused). Each toolchain input is read in full (every member of an archive, both symbol tables of
+   a shared object), and none may define or refer to a symbol with a verified prefix. The unit and
+   caller objects still have the digests checked in 1 and 2.
 5. **The image.** Every symbol of the inventory is defined exactly once in the image's symbol
    table, as a function; no other symbol with a verified prefix is global.
 
-It then writes `image.json`: the image's path (relative to the record's directory, so that the
-directory can be copied whole) and SHA-256, the link, every input with its digest, the unit
-objects and callers, the bindings, and the inventory and setup files with the digests of every
-artifact they name, which the replay (`lake run verified_extern_replay --image EXE`) checks and
-replays. Before anything else it removes the outputs of an earlier run, so a run that fails leaves
-no image and no record.
+Only then does the image move to `elf/`, and it writes `image.json`: the image's path (relative to
+the record's directory, so that the directory can be copied whole) and SHA-256, the link, every
+input with its digest, the unit objects and callers, the bindings, and the inventory and setup files
+with the digests of every artifact they name, which the replay
+(`lake run verified_extern_replay --image EXE`) checks and replays. Before anything else it removes
+the outputs of an earlier run, so a run that fails leaves no image and no record.
 
 At the `clang` level nothing ties an object's bytes to the proof: the guarantee is that the C is
 proved, and that the image links exactly the units the facet compiled from the proved C, and
@@ -120,10 +127,13 @@ def symbolsProblem? (what : String) (f : File) : Option String :=
         to them"
     else none
 
-/-- The audit of an allowlisted toolchain input `p` (step 4): its every symbol. -/
-def auditToolchainInput (p : String) : IO (Except String Unit) := do
+/-- The audit of an allowlisted toolchain input `p` (step 4): its every symbol; for an archive,
+also that every member the linker reports taking from it (`traced`) is one of its members. -/
+def auditToolchainInput (p : String) (traced : Array String) : IO (Except String Unit) := do
   let b ← IO.FS.readBinFile p
   if isElf b then
+    unless traced.isEmpty do
+      return .error s!"the linker reports members {traced.toList} of {p}, which is not an archive"
     match read b with
     | .error e => return .error s!"the toolchain input {p} is not an ELF file it can read: {e}"
     | .ok f => return match symbolsProblem? s!"the toolchain input {p}" f with
@@ -132,6 +142,10 @@ def auditToolchainInput (p : String) : IO (Except String Unit) := do
   match archiveMembers b with
   | .error e => return .error s!"the toolchain input {p} is neither ELF nor an archive: {e}"
   | .ok ms =>
+    for t in traced do
+      unless ms.any (·.1 == t) do
+        return .error s!"the linker reports the member `{t}` of the archive {p}, which has no \
+          member of that name"
     for (n, data) in ms do
       unless isElf data do
         return .error s!"the member `{n}` of the toolchain archive {p} is not an ELF object"
@@ -142,17 +156,33 @@ def auditToolchainInput (p : String) : IO (Except String Unit) := do
           return .error why
     return .ok ()
 
-/-- The startup objects of the toolchain that the link may consume. -/
-def startupObjects : List String :=
-  ["Scrt1.o", "crt1.o", "crti.o", "crtn.o", "clang_rt.crtbegin.o", "clang_rt.crtend.o"]
+/-- The inputs of the toolchain's link profile (`LeanInstall.ccLinkFlags`, with clang's startup
+files) that the link may consume, by path relative to the toolchain's `lib` directory: the startup
+objects, the Lean runtime and libraries, and the C, C++ and system libraries it names. -/
+def toolchainInputs : List String :=
+  ["Scrt1.o", "crt1.o", "crti.o", "crtn.o",
+   "lean/libInit.a", "lean/libStd.a", "lean/libLean.a", "lean/libLake.a", "lean/libleanrt.a",
+   "lean/libleancpp.a", "lean/libcadical.a", "lean/libLeanExport.a",
+   "libgmp.a", "libunwind.a", "libuv.a", "libssl.a", "libcrypto.a", "libc++.a", "libc++abi.a",
+   "glibc/libc.so", "glibc/libc_nonshared.a", "glibc/ld.so", "glibc/libpthread.so",
+   "glibc/libpthread_nonshared.a", "glibc/libdl.so", "glibc/librt.so", "glibc/libm.so"]
 
-/-- Whether the real path `p` is an allowlisted input of the toolchain whose `lib` directory has the
-real path `lib`: a startup object, an archive, or a shared object under it. -/
+/-- Clang's startup files and builtins, in `clang/<version>/lib/x86_64-unknown-linux-gnu/`. -/
+def clangInputs : List String :=
+  ["clang_rt.crtbegin.o", "clang_rt.crtend.o", "libclang_rt.builtins.a"]
+
+/-- Whether the real path `p` is an input of the link profile of the toolchain whose `lib`
+directory has the real path `lib` (`toolchainInputs`, `clangInputs`). -/
 def allowlisted (lib p : String) : Bool :=
-  p.startsWith (lib ++ "/") &&
-    let base := (p.splitOn "/").getLast!
-    startupObjects.contains base || base.endsWith ".a" || base.endsWith ".so" ||
-      (base.splitOn ".so.").length > 1
+  match p.dropPrefix? (lib ++ "/") with
+  | none => false
+  | some rel =>
+    let rel := rel.toString
+    toolchainInputs.contains rel ||
+      match rel.splitOn "/" with
+      | ["clang", v, "lib", "x86_64-unknown-linux-gnu", f] =>
+        !v.isEmpty && v.all Char.isDigit && clangInputs.contains f
+      | _ => false
 
 def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let req ← parseFile "the request" reqFile
@@ -167,11 +197,37 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let sysroot ← field "sysroot"
   let invFile : System.FilePath := ← field "inventory"
   let setupFile : System.FilePath := ← field "setup"
+  -- The digests of the inventory, the setup file and every artifact it names, taken by the script
+  -- before the reader read them: the record holds these, and the files must still have them.
+  let invSha ← field "inventorySha256"
+  let setupSha ← field "setupSha256"
+  let snapshot ← lift "the request" do
+    (← (← req.getObjVal? "artifacts").getArr?).mapM fun a => do
+      return ((← a.getObjValAs? String "module" : String),
+        (← a.getObjValAs? String "path" : String),
+        (← a.getObjValAs? String "sha256" : String))
   -- No output of an earlier run survives a failure of this one.
   for f in [dir / "image.json", dir / "replay.json"] do
     if ← f.pathExists then IO.FS.removeFile f
-  for d in [dir / "elf", dir / "replay"] do
+  for d in [dir / "elf", dir / "stage", dir / "replay"] do
     if ← d.pathExists then IO.FS.removeDirAll d
+  unless (← sha256File invFile) == invSha && (← sha256File setupFile) == setupSha do
+    fail s!"the inventory {invFile} or the setup file {setupFile} changed after the reader read \
+      them"
+  -- The snapshot names exactly the setup's artifacts.
+  let setup ← parseFile "the setup" setupFile
+  let arts ← lift s!"the setup {setupFile}" do
+    let .obj m ← setup.getObjVal? "importArts" | throw "no `importArts`"
+    return m.toArray.map fun ⟨k, v⟩ => (k, v)
+  let mut artFiles : Array (String × String) := #[]
+  for (m, a) in arts do
+    let fs ← lift s!"the setup {setupFile}" do
+      let arrs : Array (Array String) ← fromJson? a
+      return arrs.flatten
+    for f in fs do artFiles := artFiles.push (m, f)
+  let sortA (a : Array (String × String)) := a.qsort fun x y => x.2 < y.2
+  unless sortA artFiles == sortA (snapshot.map fun (m, p, _) => (m, p)) do
+    fail "the request's artifact digests do not cover exactly the artifacts of the setup file"
   let bindings ← readInventory invFile
   let symbols := bindings.map (·.symbol)
   -- 1. The unit objects, against their facet records and the inventory.
@@ -246,10 +302,21 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
           fail s!"the caller object of `{m}` refers to `{s.name}`, which has a verified prefix \
             but is not a symbol of a binding the reader checked in this image"
     callers := callers.push (m, o, ← sha256File o, cFile)
-  -- 3. The checked link.
-  IO.FS.createDirAll (dir / "elf")
-  let out := dir / "elf" / name
-  let lakeArgs ← lift "the request" (req.getObjValAs? (Array String) "linkArgs")
+  -- 3. The checked link, from the checked objects and the toolchain's own link flags only: no
+  -- argument of the consumer's (a `moreLinkArgs` could name a linker script or `--wrap` a verified
+  -- symbol, which neither the input trace nor the image's symbols would show). It writes to a
+  -- staging directory; the image moves to `elf/` only once every check has passed.
+  let objects ← lift "the request" (req.getObjValAs? (Array String) "objects")
+  let checkedObjs := units.map (·.2.1) ++ callers.map (·.2.1)
+  unless objects.qsort (· < ·) == checkedObjs.qsort (· < ·) do
+    fail "the request's link objects are not exactly its caller and unit objects"
+  let exeOnly ← lift "the request" (req.getObjValAs? (Array String) "exeOnlyLinkArgs")
+  unless exeOnly == #[] || exeOnly == #["-rdynamic"] do
+    fail s!"the executable's own link arguments are {exeOnly.toList}, not Lake's"
+  let toolchainArgs ← lift "the request" (req.getObjValAs? (Array String) "toolchainLinkArgs")
+  let lakeArgs := objects ++ exeOnly ++ toolchainArgs
+  IO.FS.createDirAll (dir / "stage")
+  let out := dir / "stage" / name
   let profile := #["-Wl,-z,now"]
   let diag := #["-Wl,--trace", s!"-Wl,-Map={dir / "link.map"}"]
   -- `--no-gc-sections` last: the last of `--gc-sections` (Lake's) and it wins.
@@ -272,10 +339,22 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let mut members : Std.HashMap String (Array String) := {}
   for line in res.stdout.splitOn "\n" do
     if line.isEmpty then continue
-    let (file, member?) ← if line.endsWith ")" && !(← System.FilePath.pathExists line) then
-        let parts := line.splitOn "("
-        pure ("(".intercalate parts.dropLast, some ((parts.getLast!.dropEnd 1).toString))
-      else pure (line, none)
+    -- `a(m)` is the member `m` of the archive `a` if `a` is a file; if `a(m)` is a file too, the
+    -- record is ambiguous and refused.
+    let parts := line.splitOn "("
+    let archive? : Option (String × String) :=
+      if line.endsWith ")" && parts.length > 1 then
+        some ("(".intercalate parts.dropLast, (parts.getLast!.dropEnd 1).toString)
+      else none
+    let whole ← System.FilePath.pathExists line
+    let (file, member?) ← match archive? with
+      | some (a, m) =>
+        if ← System.FilePath.pathExists a then
+          if whole then fail s!"the linker's input record `{line}` is ambiguous: both it and `{a}` \
+            are files"
+          pure (a, some m)
+        else pure (line, none)
+      | none => pure (line, none)
     unless ← System.FilePath.pathExists file do
       fail s!"the linker reports the input `{line}`, which is not a file"
     let real := (← IO.FS.realPath file).toString
@@ -296,7 +375,10 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     unless inputs.contains p do fail s!"the link did not consume the unit object of `{m}`"
   for (p, (m, _, _, _)) in callerReal.zip callers do
     unless inputs.contains p do fail s!"the link did not consume the caller object of `{m}`"
-  let tasks ← toAudit.mapM fun p => IO.asTask (auditToolchainInput p)
+  -- An archive member may only come from an archive of the toolchain.
+  for (p, _) in members.toList do
+    unless toAudit.contains p do fail s!"the link took archive members from {p}, not an archive"
+  let tasks ← toAudit.mapM fun p => IO.asTask (auditToolchainInput p (members.getD p #[]))
   for t in tasks do
     match t.get with
     | .ok (.ok ()) => pure ()
@@ -325,19 +407,21 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     if e.bind != 0 && verified e.name && !symbols.contains e.name then
       fail s!"the image has the global symbol `{e.name}`, which has a verified prefix but is not \
         a symbol of the inventory"
+  -- The artifacts the reader read still have the digests taken before it read them, and so do the
+  -- inventory and the setup file.
+  let now ← sha256Files (snapshot.map (·.2.1))
+  for ((_, p, h), h') in snapshot.zip now do
+    unless h == h' do
+      fail s!"the artifact {p} changed after the reader read it (its SHA-256 was {h}, and is {h'})"
+  unless (← sha256File invFile) == invSha && (← sha256File setupFile) == setupSha do
+    fail s!"the inventory {invFile} or the setup file {setupFile} changed during the check"
+  -- Every check has passed: publish the image.
   let imageSha ← sha256File out
-  -- The artifacts the reader read, which the replay must replay.
-  let setup ← parseFile "the setup" setupFile
-  let arts ← lift s!"the setup {setupFile}" do
-    let .obj m ← setup.getObjVal? "importArts" | throw "no `importArts`"
-    return m.toArray.map fun ⟨k, v⟩ => (k, v)
-  let mut artFiles : Array (String × String) := #[]
-  for (m, a) in arts do
-    let fs ← lift s!"the setup {setupFile}" do
-      let arrs : Array (Array String) ← fromJson? a
-      return arrs.flatten
-    for f in fs do artFiles := artFiles.push (m, f)
-  let artHashes ← sha256Files (artFiles.map (·.2))
+  IO.FS.createDirAll (dir / "elf")
+  IO.FS.rename out (dir / "elf" / name)
+  IO.FS.removeDirAll (dir / "stage")
+  let out := dir / "elf" / name
+  unless (← sha256File out) == imageSha do fail s!"the image {out} changed while it was published"
   let obj := Json.mkObj
   let record := obj [("schema", "verified_extern.c.image-1"), ("status", "image-checked"),
     ("level", "clang"), ("target", ← lift "the request" (req.getObjVal? "target")),
@@ -353,9 +437,9 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
     ("callers", Json.arr <| callers.map fun (m, o, h, c) =>
       obj [("module", m), ("object", o), ("sha256", h), ("c", c)]),
     ("bindings", Json.arr (bindings.map (·.toJson))),
-    ("inventory", obj [("path", invFile.toString), ("sha256", ← sha256File invFile)]),
-    ("setup", obj [("path", setupFile.toString), ("sha256", ← sha256File setupFile)]),
-    ("artifacts", Json.arr <| (artFiles.zip artHashes).map fun ((m, f), h) =>
+    ("inventory", obj [("path", invFile.toString), ("sha256", invSha)]),
+    ("setup", obj [("path", setupFile.toString), ("sha256", setupSha)]),
+    ("artifacts", Json.arr <| snapshot.map fun (m, f, h) =>
       obj [("module", m), ("path", f), ("sha256", h)])]
   IO.FS.writeFile (dir / "image.json") (record.pretty ++ "\n")
   IO.println s!"verified_extern_imagecheck: {name}: {units.size} unit object(s) with \

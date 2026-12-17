@@ -24,9 +24,11 @@ file and every artifact the setup names (PLAN.md, *Merged image check and replay
    the stand-ins', the examples') is checked again by the kernel, `Kernel.Environment.replay`, the
    replay of the toolchain's `leanchecker`.
 4. On the replayed environment it walks each closure again, requires the axioms to be the standard
-   three, the spec to be a theorem of the type hash the inventory records, stating
-   `LeanFFI.LeanCImplements` of the inventory's symbol, and each unit's source hash (the stand-in
-   for the AST hash, recomputed from the replayed literal) to be the inventory's.
+   three, the spec to be a theorem of the type hash the inventory records, whose statement, read as
+   the attribute and the reader read it (the platform premise up to definitional equality,
+   `Statement.decode`), is `LeanFFI.LeanCImplements` of the inventory's units and symbol, and each
+   unit's source hash (the stand-in for the AST hash, recomputed from the replayed literal) to be
+   the inventory's.
 5. With `--record`, it writes the replay record.
 
 What this removes is the trust that no declaration in a spec's closure skipped kernel checking (for
@@ -60,15 +62,6 @@ def closure (find? : Name → Option ConstantInfo) (roots : List Name) :
     seen := seen.insert n ci
     todo := deps ci ++ todo
   return seen
-
-/-- A statement without the platform premise `System.Platform.numBits = 64 → …`, which a spec of a
-signature with `USize` or `ISize` may have (as the attribute strips it). -/
-def withoutPremise (ty : Expr) : Expr :=
-  let premise := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkConst ``System.Platform.numBits)
-    (mkNatLit 64)
-  match ty with
-  | .forallE _ a b _ => if a.consumeMData == premise && !b.hasLooseBVars then b.consumeMData else ty
-  | _ => ty
 
 /-- An inventory entry. -/
 structure Entry where
@@ -166,18 +159,26 @@ def run (setup inv : System.FilePath) (record? : Option System.FilePath) (modS :
       | throw s!"the spec `{spec}` is not a theorem in the replayed environment"
     unless toString t.type.hash == e.specTypeHash do
       throw s!"the type of `{spec}` does not have the hash the inventory records"
-    let ty := withoutPremise t.type.consumeMData
-    unless ty.isAppOfArity ``LeanFFI.LeanCImplements 4 do
-      throw s!"the spec `{spec}` does not state `LeanFFI.LeanCImplements`"
-    unless ty.getAppArgs[2]! == .lit (.strVal e.symbol) do
-      throw s!"the spec `{spec}` does not state the symbol `{e.symbol}` literally"
-    for (u, h) in e.units do
-      let some c := findName (kcl.toArray.map (·.1)) u | throw s!"the unit `{u}` is missing"
-      let some (.defnInfo d) := kenv.find? c | throw s!"the unit `{u}` is not a definition"
-      let some (Expr.lit (.strVal src)) := d.value.consumeMData.getAppArgs[1]?
-        | throw s!"the unit `{u}` is not a literal"
-      unless sourceHash src == h do
-        throw s!"the unit `{u}` has the source hash {sourceHash src}, but the inventory records {h}"
+    -- The statement, read as the attribute and the reader read it (`stripPlatformPremise`, up to
+    -- definitional equality; `Statement.decode`, whose symbol is the `whnf` of the argument), in
+    -- the replayed environment.
+    let renv := Environment.ofKernelEnv kenv
+    let decoded ← (runMeta renv do
+        let (_, stmt) ← stripPlatformPremise t.type
+        Statement.decode stmt).toBaseIO
+    let st ← match decoded with
+      | .ok st => pure st
+      | .error err => throw s!"the spec `{spec}` does not state `LeanFFI.LeanCImplements` as the \
+          C backend reads it: {err}"
+    unless st.symbol == e.symbol do
+      throw s!"the spec `{spec}` states the symbol `{st.symbol}`, not the inventory's `{e.symbol}`"
+    unless st.units.map (·.const.toString) == e.units.map (·.1) do
+      throw s!"the spec `{spec}` names the units {st.units.toList.map (·.const)}, not the \
+        inventory's {e.units.toList.map (·.1)}"
+    for (u, (_, h)) in st.units.zip e.units do
+      unless sourceHash u.source == h do
+        throw s!"the unit `{u.const}` has the source hash {sourceHash u.source}, but the inventory \
+          records {h}"
   IO.println s!"verified_extern_replay: {mod}: {entries.size} binding(s), {newConstants.size} \
     constants replayed by the kernel against the toolchain ({cl.size} in the closure)"
   if let some file := record? then

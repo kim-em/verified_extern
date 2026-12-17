@@ -216,6 +216,19 @@ def sha256File (f : FilePath) : IO String := do
   unless out.exitCode == 0 do throw <| IO.userError s!"verified_extern: sha256sum {f} failed"
   return (out.stdout.splitOn " ").headD ""
 
+/-- SHA-256 digests of `files`, by `sha256sum`, in batches. -/
+def sha256Files (files : Array String) : IO (Array String) := do
+  let mut out := #[]
+  for i in [0:(files.size + 255) / 256] do
+    let chunk := files.extract (256 * i) (256 * i + 256)
+    let r ← IO.Process.output { cmd := "sha256sum", args := chunk }
+    unless r.exitCode == 0 do
+      throw <| IO.userError s!"verified_extern: sha256sum failed: {r.stderr}"
+    let lines := (r.stdout.splitOn "\n").filter (· ≠ "")
+    unless lines.length == chunk.size do throw <| IO.userError "verified_extern: sha256sum output"
+    out := out ++ (lines.map fun l => (l.splitOn " ").headD "").toArray
+  return out
+
 /-- The source hash of a unit's bytes, as `VerifiedExternC.sourceHash` computes it (the stand-in
 for the frontend's AST hash): Lean's string hash, in hexadecimal. -/
 def sourceHashOf (source : String) : String :=
@@ -824,6 +837,21 @@ and build*). -/
 /-- The name of the facet, as a library's `nativeFacets` lists it. -/
 def unitFacet : Lean.Name := `module.verified_extern.o
 
+/-- Why the module `m` of the package `p` does not name one target, if it does not: Lake keys a
+module by its package and name only, so when two executables of `p` share the root `m`, or `m` is
+the root of an executable and a module of a library, Lake computes one link of `m` for all of them,
+with the native facets of one, and neither the diagnosis nor the image check can tell which target
+is linked. Such roots are refused. -/
+def rootAmbiguity? (p : Package) (m : Lean.Name) : Option String :=
+  let exes := p.leanExes.filter (·.config.root == m)
+  let libs := p.leanLibs.filter (·.findModule? m |>.isSome)
+  if exes.size + libs.size > 1 && exes.size > 0 then
+    some s!"the module `{m}` of package `{p.baseName}` is the root of the executables \
+      {exes.toList.map (·.name)} and a module of the libraries {libs.toList.map (·.name)}; Lake \
+      links it once for all of them, so verified_extern cannot tell which target's native facets \
+      apply: give each executable a root of its own"
+  else none
+
 /-- The module whose link computation this facet is fetched for: the root `R` and whether Lake
 links it with exported symbols, if the fetch comes directly from `R`'s `linkInfoExport` or
 `linkInfoNoExport` facet (as in `recComputeModuleLinkInfo`). -/
@@ -834,6 +862,7 @@ def linkRoot? : FetchM (Option (Module × Bool)) := do
   let .facet (.packageModule pkg m) f := parent | return none
   unless f == Module.linkInfoExportFacet || f == Module.linkInfoNoExportFacet do return none
   let some p := ws.packages.find? (·.keyName == pkg) | return none
+  if let some why := rootAmbiguity? p m then error s!"verified_extern: {why}"
   let root? := (p.leanExes.findSome? (·.isRoot? m)) <|> p.findModule? m
   return root?.map (·, f == Module.linkInfoExportFacet)
 
@@ -939,23 +968,32 @@ def facetCheck (exported : Bool) (mod : Module) : FetchM (Job FilePath) := do
 `lake run verified_extern_imagecheck EXE…`, for each executable of the workspace:
 1. builds what `EXE` links, so that the `verified_extern.o` facet of every linked module runs,
    with all its checks, in this invocation; refuses a compiler-affecting variable or a caller flag
-   outside the allowlist, as the facet does;
+   outside the allowlist, as the facet does, any consumer link argument (`moreLinkArgs`,
+   `weakLinkArgs`: the link profile is this driver's own), and a root that Lake links for more than
+   one target (`rootAmbiguity?`);
 2. classifies Lake's link inputs: each must be the result of a native facet of a linked module in
    this build, either its C object (a caller) or its `verified_extern.o` (a unit object, with the
    facet's record `unit.json` beside it); `moreLinkObjs`, extern libraries and any other input are
    refused;
-3. runs the C reader on the executable's root with the exact artifacts of this build (`--setup`),
-   which checks every binding of every linked module and the extern hygiene of all of them, and
-   lists every binding (`verified_extern_c_units --all`): the image's inventory;
+3. takes the SHA-256 of every artifact of the linked modules (their `.olean` and `.ir` parts),
+   which the checker requires again at the end and the record holds; elaborates each linked module
+   again from its source with the exact artifacts of its imports and requires the same `.olean`
+   parts, `.ir` parts and C file, so the C the callers are compiled from is Lean's output for the
+   very `.olean` the reader checks; then runs the C reader on the executable's root with the exact
+   artifacts (`--setup`), which checks every binding of every linked module and the extern hygiene
+   of all of them, and lists every binding (`verified_extern_c_units --all`): the image's
+   inventory;
 4. compiles each linked module's C file again, with the toolchain's C compiler and Lake's
    arguments for it, and requires the result to be byte-identical to the caller object that is
    linked, as `asm_extern`'s image check does (the object records the base name of the C file it
    was compiled from: the build directory's `<module>.c` or the artifact cache's `<hash>.c`, so both
-   names are tried);
+   names are tried; an object built with `-g` elsewhere records other paths and is refused, so
+   rebuild it here);
 5. writes the request and runs `verified_extern_c_imagecheck` on it, which audits the unit objects
-   against their records and the inventory, performs the link itself in the checked link profile
-   (`-Wl,-z,now`, and `-Wl,--no-gc-sections` last), audits every input the linker consumed, and
-   writes the checked image and `image.json` (`VerifiedExternCTools/ImageCheck.lean`).
+   against their records and the inventory, performs the link itself from the checked objects and
+   the toolchain's own flags in the checked link profile (`-Wl,-z,now`, and `-Wl,--no-gc-sections`
+   last), audits every input the linker consumed, and only then publishes the checked image and
+   writes `image.json` (`VerifiedExternCTools/ImageCheck.lean`).
 
 The checked image is `.lake/build/verified_extern/image/<package>/<exe>/elf/<file>`, not the file
 Lake links; ship that copy. The checker can be run again on the saved `request.json` without a
@@ -1056,6 +1094,13 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
     unless info.libs.isEmpty do
       error s!"verified_extern: `{exe.name}` links the libraries {info.libs.toList.map (·.name)} \
         (extern libraries or precompiled modules), which the image check does not support"
+    -- No consumer link argument: a linker script or `--wrap` would change the image in ways the
+    -- input trace and the image's symbols do not show (PLAN.md: the profile is the driver's own).
+    unless info.args.isEmpty do
+      error s!"verified_extern: `{exe.name}` links with the arguments {info.args.toList} \
+        (`moreLinkArgs` or `weakLinkArgs` of the executable or its package); the image check links \
+        with the toolchain's own arguments and its checked profile only, so remove them"
+    if let some why := rootAmbiguity? exe.pkg exe.root.name then error s!"verified_extern: {why}"
     IO.FS.createDirAll (dir / "recompiled")
     IO.FS.createDirAll (dir / "scan")
     -- 2. The link inputs.
@@ -1082,6 +1127,67 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
     let setup : Lean.ModuleSetup := { name := exe.root.name, importArts }
     IO.FS.writeFile setupFile (Lean.toJson setup).compress
     let env ← getAugmentedEnv
+    -- The digests of every artifact, before anything reads them (the checker checks them again
+    -- at the end, and the record holds them).
+    let artList := irs.flatMap fun (m, _) =>
+      ((importArts.find? m.name).map (·.toArrays.flatten)).getD #[] |>.map (m.name.toString, ·)
+    let artShas ← sha256Files (artList.map (·.2.toString))
+    let artJson := (artList.zip artShas).map fun ((m, f), h) =>
+      Lean.Json.mkObj [("module", m), ("path", f.toString), ("sha256", h)]
+    -- Each linked module, elaborated again from its source with the exact artifacts of its
+    -- imports: the `.olean` parts, the `.ir` parts and the C file must be those of the build. So
+    -- the C file the callers are recompiled from is Lean's output for the very `.olean` the
+    -- reader checks, not a file that could have been replaced after Lean wrote it.
+    IO.FS.createDirAll (dir / "elab" / "tmp")
+    let mut elabCmds : Array IO.Process.SpawnArgs := #[]
+    let mut elabOuts : Array (Module × FilePath) := #[]
+    for (m, _) in irs do
+      let some lakeSetup := (Lean.Json.parse (← IO.FS.readFile m.setupFile)).toOption
+        | error s!"verified_extern: cannot read Lake's setup file {m.setupFile} of `{m.name}`"
+      let mi ← (← m.transImports.fetch).await
+      let mine := mi.foldl (init := ({} : Lean.NameMap Lean.ImportArtifacts)) fun acc d =>
+        match importArts.find? d.name with
+        | some a => acc.insert d.name a
+        | none => acc
+      let some (.obj fields) := some lakeSetup
+        | error s!"verified_extern: {m.setupFile} is not an object"
+      let mSetup := Lean.Json.obj (fields.insert "importArts" (Lean.toJson mine))
+      let od := dir / "elab" / m.name.toString
+      IO.FS.createDirAll od
+      IO.FS.writeFile (od / "setup.json") mSetup.compress
+      elabCmds := elabCmds.push { cmd := lean.lean.toString, env := env.push ("TMPDIR",
+        some (dir / "elab" / "tmp").toString), args := m.weakLeanArgs ++ m.leanArgs ++
+        #[m.leanFile.toString, "-o", (od / "m.olean").toString, "-i", (od / "m.ilean").toString,
+          "-c", (od / "m.c").toString, "--setup", (od / "setup.json").toString] }
+      elabOuts := elabOuts.push (m, od)
+    for (out, ((m, od), (_, a))) in (← runPool (← parallelism) elabCmds).zip (elabOuts.zip irs) do
+      match out with
+      | .ok o =>
+        unless o.exitCode == 0 do
+          error s!"verified_extern: `{m.name}` does not elaborate again with the exact artifacts \
+            of its imports:\n{o.stdout}{o.stderr}"
+      | .error e => error s!"verified_extern: could not elaborate `{m.name}` again: {e}"
+      let some c := a.c? | error s!"verified_extern: the build result of `{m.name}` has no C file"
+      let pairs : Array (String × Option FilePath × FilePath) := #[
+        ("the `.olean`", some a.olean.path, od / "m.olean"),
+        ("the `.olean.server`", a.oleanServer?.map (·.path), od / "m.olean.server"),
+        ("the `.olean.private`", a.oleanPrivate?.map (·.path), od / "m.olean.private"),
+        ("the `.ir.sig`", a.irSig?.map (·.path), od / "m.ir.sig"),
+        ("the `.ir`", a.ir?.map (·.path), od / "m.ir"),
+        ("the C file", some c.path, od / "m.c")]
+      for (what, built?, again) in pairs do
+        let present ← again.pathExists
+        match built? with
+        | none =>
+          if present then
+            error s!"verified_extern: `{m.name}`, elaborated again, has {what}, which its build \
+              result lacks"
+        | some built =>
+          unless present && (← IO.FS.readBinFile built) == (← IO.FS.readBinFile again) do
+            error s!"verified_extern: {what} of `{m.name}` ({built}) is not what Lean writes when \
+              it elaborates the module again with the exact artifacts of its imports ({again}): it \
+              was changed after Lean wrote it, or built from other inputs; rebuild"
+    IO.FS.removeDirAll (dir / "elab" / "tmp")
     let readArgs := #["--setup", setupFile.toString, exe.root.name.toString]
     let readOut ← IO.Process.output { cmd := reader.toString, args := readArgs, env }
     IO.FS.writeFile (dir / "scan" / "read.txt") (readOut.stdout ++ readOut.stderr)
@@ -1093,6 +1199,8 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
       invFile.toString]
     proc { cmd := lister.toString, env := env, args := listArgs }
       (quiet := true)
+    let invSha ← sha256File invFile
+    let setupSha ← sha256File setupFile
     -- 4. Each caller object against its checked recompilation.
     let mut cmds := #[]
     let mut cFiles : Array (Module × FilePath × FilePath × FilePath × ByteArray ×
@@ -1158,16 +1266,20 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
             options, or restored from elsewhere. Remove it and run `lake build` again"
       callerJson := callerJson.push <| Lean.Json.mkObj [("module", m.name.toString),
         ("object", o.toString), ("recompiled", alt.toString), ("c", cFile.toString)]
-    -- 5. The request: Lake's link command for the executable (`buildLeanExeSync`).
-    let mut lakeArgs := info.objs.map (·.toString)
-    lakeArgs := lakeArgs ++ exe.exeOnlyLinkArgs ++ info.args ++ #["-L", lean.leanLibDir.toString] ++
-      lean.ccLinkFlags exe.sharedLean
+    -- 5. The request: the parts of Lake's link command for the executable (`buildLeanExeSync`),
+    -- with no consumer argument (refused above).
     let req := Lean.Json.mkObj [("schema", "verified_extern.c.imagecheck-request-1"),
       ("target", Lean.Json.mkObj [("package", exe.pkg.baseName.toString),
         ("name", exe.name.toString)]),
       ("name", exe.file.fileName.getD exe.name.toString), ("dir", dir.toString),
       ("toolchain", toolchainJson lean), ("cc", lean.cc.toString),
-      ("sysroot", lean.sysroot.toString), ("linkArgs", Lean.toJson lakeArgs),
+      ("sysroot", lean.sysroot.toString),
+      ("objects", Lean.toJson (info.objs.map (·.toString))),
+      ("exeOnlyLinkArgs", Lean.toJson exe.exeOnlyLinkArgs),
+      ("toolchainLinkArgs", Lean.toJson (#["-L", lean.leanLibDir.toString] ++
+        lean.ccLinkFlags exe.sharedLean)),
+      ("artifacts", Lean.Json.arr artJson),
+      ("inventorySha256", invSha), ("setupSha256", setupSha),
       ("callers", Lean.Json.arr callerJson),
       ("units", Lean.Json.arr <| units.map fun (m, o) => Lean.Json.mkObj [
         ("module", m.name.toString), ("object", o.toString),
@@ -1208,31 +1320,47 @@ script verified_extern_imagecheck (args) do
 /-! ## The replay
 
 `lake run verified_extern_replay --image EXE…`, after `lake run verified_extern_imagecheck EXE`:
-1. reads the image record `image.json` and requires it to be an image-checked record of `EXE`,
-   made with this workspace's toolchain;
-2. requires the checked image, the inventory, the setup file and every artifact the setup names
-   (the `.olean` and `.ir` parts the reader read) to still have the SHA-256 the record lists, so
-   that a rebuild, or a change to the image after the check, cannot be marked replay-checked;
-3. runs `verified_extern_c_replay` on every module with C bindings in the inventory, each in a
-   fresh process (`VerifiedExternCTools/Replay.lean`), on exactly those artifacts;
-4. writes `replay.json` beside the image record, with the digests of the image, the image record
-   and each module's replay record, and the status `replay-checked`.
+1. copies the image record `image.json`, its inventory and its setup file once into its own
+   directory, reads only those copies, and requires an image-checked record of `EXE`, made with this
+   workspace's toolchain;
+2. requires the checked image, the copies and every artifact to have the SHA-256 the record lists,
+   and the record's artifacts to be exactly those the setup names (the `.olean` and `.ir` parts the
+   reader read), so that a rebuild, or a change to the image after the check, cannot be marked
+   replay-checked;
+3. runs `verified_extern_c_replay` on every module with C bindings in the inventory (the record's
+   summary must name the same modules), each in a fresh process
+   (`VerifiedExternCTools/Replay.lean`), on the copies, and so on exactly those artifacts;
+4. checks all of this again, requires the record to be the same one, and writes `replay.json`
+   beside it, from the copy it read first, with the digests of the image, the image record and
+   each module's replay record, and the status `replay-checked`.
 
 `--image EXE --record FILE` replays the image record `FILE` instead of the image check's own, for a
 copy of the image check's directory (the image's path in the record is relative to it). -/
 
-/-- The fields of the image record of `exe` that the replay needs, once every digest is checked:
-the setup and inventory files, and the modules with bindings. -/
-def checkImageRecord (ws : Workspace) (exe : LeanExe) (recFile : FilePath) :
-    IO (FilePath × FilePath × Array String × String) := do
+/-- The image record of `exe` at `recFile`, checked: the record, the inventory and the setup file
+are copied once into `snap` (the replay's own directory), and those copies are what is read and
+what the workers are given; the image, the copies and every artifact must have the digests the
+record lists, and the record's artifacts must be exactly the setup's. Returns the copied setup and
+inventory, the modules with bindings (from the inventory, which the record's summary must match),
+the record and its SHA-256. -/
+def checkImageRecord (ws : Workspace) (exe : LeanExe) (recFile snap : FilePath) :
+    IO (FilePath × FilePath × Array String × Lean.Json × String) := do
   let fail {α} (m : String) : IO α :=
     throw <| IO.userError s!"verified_extern_replay: `{exe.name}`: {m}"
   let dir := recFile.parent.getD "."
   unless ← recFile.pathExists do
     fail s!"no image record {recFile}; run `lake run verified_extern_imagecheck {exe.name}` first"
-  let rec_ ← match Lean.Json.parse (← IO.FS.readFile recFile) with
+  IO.FS.createDirAll snap
+  let copy (f : FilePath) (name : String) : IO (FilePath × String) := do
+    let c := snap / name
+    IO.FS.writeBinFile c (← IO.FS.readBinFile f)
+    return (c, ← sha256File c)
+  let parse (f : FilePath) : IO Lean.Json := do
+    match Lean.Json.parse (← IO.FS.readFile f) with
     | .ok j => pure j
-    | .error e => fail s!"{recFile} is not JSON: {e}"
+    | .error e => fail s!"{f} is not JSON: {e}"
+  let (recCopy, recSha) ← copy recFile "image.json"
+  let rec_ ← parse recCopy
   let r : Except String _ := do
     unless (← rec_.getObjValAs? String "schema") == "verified_extern.c.image-1" &&
         (← rec_.getObjValAs? String "status") == "image-checked" do
@@ -1253,7 +1381,7 @@ def checkImageRecord (ws : Workspace) (exe : LeanExe) (recFile : FilePath) :
     return ((← rec_.getObjValAs? String "image" : String),
       (← rec_.getObjValAs? String "sha256" : String),
       ← file "inventory", ← file "setup", arts, mods)
-  let (image, imageSha, (inv, invSha), (setup, setupSha), arts, mods) ← match r with
+  let (image, imageSha, (inv, invSha), (setup, setupSha), arts, summary) ← match r with
     | .ok x => pure x
     | .error e => fail s!"the image record {recFile}: {e}"
   let check (what path sha : String) : IO Unit := do
@@ -1262,10 +1390,38 @@ def checkImageRecord (ws : Workspace) (exe : LeanExe) (recFile : FilePath) :
       fail s!"{what} {path} no longer has the SHA-256 its image record lists; run the image check \
         again"
   check "the checked image" (dir / image).toString imageSha
-  check "the inventory" inv invSha
-  check "the setup file" setup setupSha
-  for (p, h) in arts do check "the artifact" p h
-  return (setup, inv, mods.toList.eraseDups.toArray, ← sha256File recFile)
+  let (invCopy, invSha') ← copy inv "inventory.json"
+  let (setupCopy, setupSha') ← copy setup "setup.json"
+  unless invSha' == invSha do
+    fail s!"the inventory {inv} no longer has the SHA-256 its image record lists"
+  unless setupSha' == setupSha do
+    fail s!"the setup file {setup} no longer has the SHA-256 its image record lists"
+  -- The record's artifacts are exactly the setup's, and each still has its digest.
+  let setupJ ← parse setupCopy
+  let some (.obj importArts) := (setupJ.getObjVal? "importArts").toOption
+    | fail s!"the setup file {setup} has no `importArts`"
+  let mut setupFiles : Array String := #[]
+  for ⟨_, v⟩ in importArts.toArray do
+    let some (arrs : Array (Array String)) := (Lean.fromJson? v).toOption
+      | fail s!"the setup file {setup} is malformed"
+    setupFiles := setupFiles ++ arrs.flatten
+  unless setupFiles.qsort (· < ·) == (arts.map (·.1)).qsort (· < ·) do
+    fail "the record's artifacts are not exactly those of its setup file"
+  let hs ← sha256Files (arts.map (·.1))
+  for ((p, h), h') in arts.zip hs do
+    unless h == h' do
+      fail s!"the artifact {p} no longer has the SHA-256 its image record lists; run the image \
+        check again"
+  -- The worklist: every module with a binding in the inventory, which the summary must match.
+  let invJ ← parse invCopy
+  let some recs := (invJ.getArr?).toOption | fail s!"the inventory {inv} is malformed"
+  let some all := recs.mapM (fun r => (r.getObjValAs? String "module").toOption)
+    | fail s!"the inventory {inv} has a binding without a module"
+  let mods := all.toList.eraseDups.toArray.qsort (· < ·)
+  unless mods == (summary.toList.eraseDups.toArray.qsort (· < ·)) do
+    fail s!"the record's bindings name the modules {summary.toList.eraseDups}, but its inventory \
+      has bindings in {mods.toList}"
+  return (setupCopy, invCopy, mods, rec_, recSha)
 
 /-- Replay the image-checked images of the given executables. -/
 script verified_extern_replay (args) do
@@ -1291,7 +1447,8 @@ script verified_extern_replay (args) do
       let dir := recFile.parent.getD "."
       if ← (dir / "replay.json").pathExists then IO.FS.removeFile (dir / "replay.json")
       if ← (dir / "replay").pathExists then IO.FS.removeDirAll (dir / "replay")
-      let (setup, inv, mods, recSha) ← checkImageRecord ws exe recFile
+      let snap := dir / "replay" / "snapshot"
+      let (setup, inv, mods, rec_, recSha) ← checkImageRecord ws exe recFile snap
       let tool ← runBuild (cfg := { verbosity := .quiet }) replayExe.exe.fetch
       let env ← getAugmentedEnv
       let cmds := mods.map fun m => ({ cmd := tool.toString, env := env, args := #["--setup",
@@ -1306,16 +1463,16 @@ script verified_extern_replay (args) do
           unless out.exitCode == 0 do bad := bad.push m
         | .error e => IO.eprintln s!"verified_extern_replay: {m}: {e}"; bad := bad.push m
       unless bad.isEmpty do throw <| IO.userError s!"the replay of {bad.toList} failed (above)"
-      -- The image did not change while it was replayed.
-      discard <| checkImageRecord ws exe recFile
+      -- Nothing changed while it was replayed: the same record, image and artifacts.
+      let (_, _, _, _, recSha') ← checkImageRecord ws exe recFile (dir / "replay" / "after")
+      unless recSha' == recSha do
+        throw <| IO.userError s!"the image record {recFile} changed during the replay"
+      IO.FS.removeDirAll (dir / "replay" / "after")
       let mut records := #[]
       for m in mods do
         let f := dir / "replay" / s!"{m}.json"
         records := records.push <| Lean.Json.mkObj [("module", m), ("record", f.toString),
           ("sha256", ← sha256File f)]
-      let rec_ ← match Lean.Json.parse (← IO.FS.readFile recFile) with
-        | .ok j => pure j
-        | .error e => throw <| IO.userError e
       let j := Lean.Json.mkObj [("schema", "verified_extern.c.image-replay-1"),
         ("target", (rec_.getObjVal? "target").toOption.getD .null),
         ("image", (rec_.getObjVal? "image").toOption.getD .null),
@@ -1430,6 +1587,19 @@ lean_lib CSkipKernel where
 lean_exe c_skip_kernel where
   srcDir := "tests"
   root := `SkipKernel.Main
+
+/-- MUST FAIL the image check (scripts/c-image.sh): a consumer link argument, here one that wraps
+a verified symbol. -/
+lean_exe c_reject_link_args where
+  srcDir := "tests"
+  root := `Flags.LinkArgs
+  moreLinkArgs := #["-Wl,--wrap=vx_fnv1a_word"]
+
+/-- MUST FAIL (scripts/c-image.sh): an executable whose root is also a module of a library
+(`Examples.Fnv1a`, of `Examples`), so Lake links the module once for both targets. -/
+lean_exe c_ambiguous_root where
+  srcDir := "examples"
+  root := `Examples.Fnv1a
 
 /-- MUST FAIL (scripts/c-image.sh): a library with a C binding whose native facets omit
 `verified_extern.o` (Lake's default); linking `c_missing_facet` fails with the missing-facet
