@@ -68,8 +68,8 @@ For a module `M`, the facet:
    verified prefix (milestone 1's units call no verified symbol; the full link audit is later);
 7. scans that snapshot (`sourceProblem?`), and the raw bytes of the unit and of every header outside
    the toolchain (`lexProblem?`): no line directive (so clang's line markers say which file each
-   line came from), no `asm` (so no assembler label), no pragma, and no attribute that aliases,
-   weakens or renames a symbol or runs code at startup.
+   line came from), no `asm` (so no assembler label), no pragma, no source-location builtin, and
+   no attribute that aliases, weakens or renames a symbol or runs code at startup.
 
 Milestone 1 allows one unit per module (Lake's `nativeFacets` gives one file per facet). A module
 with no C binding gets an empty object. Nothing is cached as evidence.
@@ -92,8 +92,8 @@ lean_lib MyLib where
 ```
 
 (`cSources` is this lakefile's; a consumer copies it, or uses an `input_file` per C file, which
-traces bytes but not paths.) The library's, its package's and the root package's `moreLeancArgs`
-must be in `leancAllowlist`, and their `weakLeancArgs` empty.
+traces bytes but not paths.) Every package's, library's and executable's `moreLeancArgs` in the
+workspace must be in `leancAllowlist`, and their `weakLeancArgs` empty.
 -/
 
 /-- The pinned clang flags of the `clang` level. -/
@@ -129,7 +129,7 @@ def compilerEnvVars : Array String :=
     "LIBRARY_PATH", "SDKROOT", "SOURCE_DATE_EPOCH", "DEPENDENCIES_OUTPUT",
     "SUNPRO_DEPENDENCIES", "TMPDIR_FOR_CLANG"]
 
-/-- The options allowed in a library's, its package's or the root package's `moreLeancArgs`, as
+/-- The options allowed in the `moreLeancArgs` of a package, library or executable, as
 asm_extern's `leancAllowlist`; `weakLeancArgs` must be empty. Lake compiles the Lean-generated
 callers with these, so anything else (a `-D`, a forced include, an ABI option) could make the
 callers disagree with the configuration the C unit is checked in. -/
@@ -137,14 +137,28 @@ def leancAllowlist : Array String :=
   #["-O0", "-O1", "-O2", "-O3", "-Os", "-g", "-g0", "-fomit-frame-pointer",
     "-fno-omit-frame-pointer"]
 
-/-- The first caller C flag outside `leancAllowlist` for `mod`'s library, its package and the
-root package, described. -/
+/-- The first C flag outside `leancAllowlist` in the workspace: the `moreLeancArgs` and
+`weakLeancArgs` of every package, and of every library and executable of every package. Any of
+their modules can call a binding, and Lake compiles each module's Lean-generated C with its own
+target's flags, so checking only the unit's library would miss a caller (an executable's `-D` can
+rename the symbol its C calls). Checking the whole workspace is the simplest sound rule: it needs no
+knowledge of which target links which module.
+
+One exception: this package's must-fail fixture library `CRejectFlags` is checked only by the
+facets of its own modules. Its flags reach only its own modules' C, and nothing imports them. -/
 def callerFlagProblem? (mod : Module) : FetchM (Option String) := do
-  let root := (← getWorkspace).root
-  let lib := mod.lib
-  let sources := #[("library", lib.name, lib.config.moreLeancArgs, lib.config.weakLeancArgs),
-    ("package", mod.pkg.baseName, mod.pkg.moreLeancArgs, mod.pkg.weakLeancArgs),
-    ("package", root.baseName, root.moreLeancArgs, root.weakLeancArgs)]
+  let mut sources := #[]
+  for pkg in (← getWorkspace).packages do
+    sources := sources.push ("package", pkg.baseName, pkg.moreLeancArgs, pkg.weakLeancArgs)
+    for lib in pkg.leanLibs do
+      let fixture := pkg.baseName == `verified_extern_c && lib.name == `CRejectFlags
+      if fixture && !(mod.pkg.baseName == `verified_extern_c && mod.lib.name == `CRejectFlags) then
+        continue
+      sources := sources.push ("library", lib.name, lib.config.moreLeancArgs,
+        lib.config.weakLeancArgs)
+    for exe in pkg.leanExes do
+      sources := sources.push ("executable", exe.name, exe.config.moreLeancArgs,
+        exe.config.weakLeancArgs)
   for (kind, name, more, weak) in sources do
     if let some a := more.find? (!leancAllowlist.contains ·) then
       return some s!"the C compiler option `{a}` is not allowed ({kind} `{name}` has it in \
@@ -353,6 +367,11 @@ def cTokens (l : String) : Array String := Id.run do
       i := i + 1
   return out
 
+/-- The source-location builtins (`__builtin_FILE` and the like). -/
+def locationBuiltins : List String :=
+  ["__builtin_FILE", "__builtin_FILE_NAME", "__builtin_LINE", "__builtin_COLUMN",
+    "__builtin_FUNCTION", "__builtin_FUNCSIG", "__builtin_source_location"]
+
 /-- The forbidden attribute names, in both spellings. -/
 def attrForbidden : List String :=
   ["alias", "ifunc", "weak", "weakref", "symver", "constructor", "destructor"].flatMap
@@ -416,6 +435,9 @@ def sourceProblem? (pp : String) (files : Array (String × Bool)) : Option Strin
   while i < toks.size do
     let t := toks[i]!
     if t == "asm" || t == "__asm" || t == "__asm__" then return some s!"`{t}`"
+    -- Source-location builtins: the snapshot re-read by the compile step cannot keep their
+    -- original values (a column after macro expansion, the file read from standard input).
+    if locationBuiltins.contains t then return some s!"the source-location builtin `{t}`"
     let gnu := t == "__attribute__" || t == "__attribute"
     if gnu || (t == "[" && toks[i+1]? == some "[") then
       let (names, j) := attrNames toks (if gnu then i + 1 else i)
@@ -437,8 +459,8 @@ refuses what it cannot follow instead (fail closed):
 - any byte outside printable ASCII, tab, newline, vertical tab and form feed (so no byte-order mark,
   no carriage return, which clang also reads as a line end, and no non-ASCII text, even in
   comments);
-- trigraphs (`??=`, `??/`, …, which `-std=c11` enables, even in comments and strings) and the
-  digraph `%:`, another spelling of `#`;
+- trigraphs (`??=`, `??/`, …, which `-std=c11` enables, even in comments and strings), in the
+  raw source, and the digraph `%:`, another spelling of `#`, in the spliced source;
 - a directive (a line whose first token, after line splicing of `\` and a newline and after
   comments, is `#`) other than an empty one or one of `knownDirectives`: so no `#line`, no
   `# <digits>`, no `#include_next`, `#ident` or `#assert`.
@@ -452,8 +474,10 @@ def lexProblem? (src : String) : Option String := Id.run do
         ASCII"
   for t in ["??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-"] do
     if (src.splitOn t).length > 1 then return some s!"the trigraph `{t}`"
-  if (src.splitOn "%:").length > 1 then return some "the digraph `%:`"
-  let cs := (src.replace "\\\n" "").toList.toArray
+  -- Clang splices lines before it reads digraphs, so `%` and `:` can be split by `\` and a newline.
+  let spliced := src.replace "\\\n" ""
+  if (spliced.splitOn "%:").length > 1 then return some "the digraph `%:`"
+  let cs := spliced.toList.toArray
   let mut i := 0
   let mut atStart := true
   while i < cs.size do
@@ -658,12 +682,14 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     -- standard input, run from `lookupDir`, so quoted includes resolve exactly as next to the
     -- original and no staged copy shadows a sibling; `-fmacro-prefix-map` gives `__FILE__` and
     -- `__BASE_FILE__` the unit's logical name instead of `<stdin>`.
+    -- `-Wdate-time` refuses `__DATE__`, `__TIME__` and `__TIMESTAMP__`, whose expansion changes
+    -- between builds (and between the two passes below).
     let flags := #["-I", lean.includeDir.toString] ++ lean.ccFlags ++ pinnedFlags ++
-      #["-Wall", "-Wmissing-prototypes", "-Werror"]
+      #["-Wall", "-Wmissing-prototypes", "-Wdate-time", "-Werror",
+        s!"-fmacro-prefix-map=<stdin>={logical}"]
     let preprocess (i d : FilePath) : JobM Unit := do
       let ppArgs := #["-E", "-x", "c", "-", "-o", i.toString, "-MD", "-MF", d.toString,
-        "-MT", "x", "-include", declsFile.toString, s!"-fmacro-prefix-map=<stdin>={logical}"] ++
-        flags
+        "-MT", "x", "-include", declsFile.toString] ++ flags
       -- `/bin/sh` only redirects the staged bytes to clang's standard input, in the cleared
       -- environment.
       discard <| runOut "/bin/sh" (#["-c", "f=$1; shift; exec \"$@\" < \"$f\"", "sh",
@@ -679,8 +705,9 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     if let some (_, n, _, _) := unit? then
       let bad (why : String) : JobM Unit :=
         error s!"verified_extern: the C unit `{n}` of `{mod.name}` uses {why}; a unit may not use \
-          line directives, assembler labels, `asm`, pragmas, attributes that alias, weaken or \
-          rename symbols or run code at startup, or text the scan cannot read as clang does"
+          line directives, assembler labels, `asm`, pragmas, source-location builtins, attributes \
+          that alias, weaken or rename symbols or run code at startup, or text the scan cannot \
+          read as clang does"
       if let some why := lexProblem? source then bad why
       -- The files clang read, physically, by their real paths: those of the toolchain and the
       -- facet's own declarations are skipped; every other one is read once (`headers`), and its
@@ -783,7 +810,8 @@ lean_lib CRejectFacet where
   roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined, `Reject.SecondName,
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Stale, `Reject.Missing,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker, `Reject.Constructor, `Reject.BomLine,
-    `Reject.DigraphLine, `Reject.Warning]
+    `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph, `Reject.BuiltinFile,
+    `Reject.Time]
   needs := #[reject_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

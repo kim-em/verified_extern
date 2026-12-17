@@ -18,8 +18,9 @@
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a hand-written unit whose file differs or is missing, a
-#   `#line` directive, a byte-order mark, the digraph `%:`, a `#warning`, and a `static`
-#   constructor; and a caller C flag outside the allowlist (`CRejectFlags`).
+#   `#line` directive, a byte-order mark, the digraph `%:` (also split by a line continuation), a
+#   `#warning`, `__builtin_FILE`, `__TIME__`, and a `static` constructor; and a caller C flag
+#   outside the allowlist (`CRejectFlags`).
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
 #   that includes a sibling named `unit.c`, and `__FILE__` and `__BASE_FILE__` under the unit's name.
 # Exit status: 0 if every check passes, 1 otherwise.
@@ -106,7 +107,8 @@ else
   fail "with CPATH set, the facet failed, but not with the expected message:"; printf '%s\n' "$out" >&2
 fi
 
-# A caller C flag outside the allowlist refuses the build (the library `CRejectFlags`).
+# A caller C flag outside the allowlist refuses the build (the library `CRejectFlags`; the facet
+# checks every target of the workspace, this fixture only from its own modules).
 if out=$(LAKE_ARTIFACT_CACHE=false lake build Flags.Fine:verified_extern.o 2>&1); then
   fail "the facet built with a caller flag outside the allowlist"
 elif has "$out" "verified_extern: the C compiler option \`-DVX_REJECT_FLAG\` is not allowed (library \`CRejectFlags\` has it in \`moreLeancArgs\`"; then
@@ -148,6 +150,9 @@ else
       "verified_extern: the C unit \`Reject.BomLine.unit\` of \`Reject.BomLine\` uses the character U+feff, outside printable ASCII" \
       "verified_extern: the C unit \`Reject.DigraphLine.unit\` of \`Reject.DigraphLine\` uses the digraph \`%:\`" \
       "<stdin>:3:2: error: \"reject: a preprocessor warning\" [-Werror,-W#warnings]" \
+      "verified_extern: the C unit \`Reject.SplitDigraph.unit\` of \`Reject.SplitDigraph\` uses the digraph \`%:\`" \
+      "verified_extern: the C unit \`Reject.BuiltinFile.unit\` of \`Reject.BuiltinFile\` uses the source-location builtin \`__builtin_FILE\`" \
+      "error: expansion of date or time macro is not reproducible [-Werror,-Wdate-time]" \
       "verified_extern: the C unit of \`Reject.Constructor\` has the section \`.init_array\`, whose entries run at startup or shutdown" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
       "verified_extern: the C unit of \`Reject.Data\` defines \`vx_reject_data\` as a \`OBJECT\` symbol; a verified symbol must be a function (\`FUNC\`)" \
@@ -159,7 +164,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning SplitDigraph BuiltinFile Time; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
