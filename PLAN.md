@@ -135,8 +135,9 @@ directories show, as `#asm_extern_info` does.
   same IR types.
 - **The ownership lint** (a warning, not soundness). A parameter whose
   AST typedef name is `b_lean_obj_arg` against an owned Lean parameter,
-  or `lean_obj_arg` (or `lean_object *` written as owned) against `@&`,
-  is reported. It reads the frontend's
+  or `lean_obj_arg` against `@&`, is reported. Both typedefs expand to
+  `lean_object *`, so a bare `lean_object *` carries no ownership and is
+  not linted. It reads the frontend's
   stable typedef-name field.
 - **The reader.** Classification runs in the attribute and again in a
   reader over the compiled modules, against the final IR signature, as
@@ -149,9 +150,10 @@ directories show, as `#asm_extern_info` does.
   literal (the kernel confirms the value) and records its AST hash and
   its header record. The AST proved is the AST compiled; nothing is
   re-elaborated. The expected header record is the checked-in one that
-  `include_c` compares against before it elaborates (`lean-c-frontend`
-  milestone 16, *The expected record*), and the documented lakefile
-  pattern revalidates it whenever a compiled literal is reused. It hashes
+  `include_c` compares with the record of its elaboration against the
+  disk (`lean-c-frontend` milestone 16, *The expected record*). The
+  frontend's documented lakefile pattern revalidates the lookups and
+  bytes whenever a compiled literal is reused. It hashes
   host headers too, for example glibc's `<math.h>`, which `lean.h`
   includes in C when Clang's elementwise builtins are unavailable. On a
   host whose headers differ, rebuilding the module that uses `include_c`
@@ -180,16 +182,23 @@ directories show, as `#asm_extern_info` does.
   builds as evidence. A dependency cannot add a facet to its consumer, so
   the consumer's lakefile wires it in, as `asm_extern`'s does
   (`module_data` and an explicit `nativeFacets` override); the setup is
-  documented. A library that binds a C extern without the facet wired in
-  fails with a diagnostic that names the missing setup.
+  documented. When the facet is missing, the facet itself never runs, so
+  the diagnosis comes from an independent check, as `asm_extern`'s
+  `facetcheck` does. It runs from this package on every executable the
+  image check links, and names the missing setup. A library-only build,
+  or a call within the same module, falls back to the ordinary linker
+  diagnostic for the missing symbol.
 - **Build levels**, as in asm_extern: *object-built* (`lake build`),
   *image-checked*, *replay-checked*.
 
 ## Merged image check and replay
 
 - **`lake run verified_extern_imagecheck <target>`** performs the link
-  itself (as Lake would, with `lld` and the toolchain's sysroot), then
-  checks:
+  itself (as Lake would, with `lld` and the toolchain's sysroot) with
+  `-Wl,-z,now` added, because `lean-cc`'s PIE check refuses lazy
+  binding. The flag belongs to this driver's own link profile, not to
+  the consumer's `moreLinkArgs`, which `asm_extern`'s configuration
+  check requires to be empty. It then checks:
   - the link inputs: this driver owns the audit. It admits Lean's caller
     objects, C objects only through their verified unit records, and
     `asm_extern.o`. It then runs the backends' checks (`asm_extern`'s own
@@ -223,11 +232,13 @@ on generated inputs. Extended here:
   which are compared by bits with a canonical expected NaN, as
   `asm_extern` does; a type whose `BEq` does not capture the contract
   names its comparator;
-- after each call, an RC check in a counting build of the runtime: the
-  net consumed and produced references match the spec's ownership. An
-  owned argument may be released or transferred to the result (returned
-  in place), and a borrowed object's child may gain a count for an owned
-  result. Every other count is unchanged, and nothing leaks.
+- after each call, an RC check in a counting build of the runtime. It
+  checks `lean-ffi-proofs`' `RCBalanced` relation on the counts before
+  and after: each count changes by the change in in-heap references,
+  minus consumed, plus produced, for the spec's ownership. So an owned
+  argument may be released or transferred to the result, a child freed
+  with its parent may lose a count, and a borrowed object's child may
+  gain one for an owned result. Nothing leaks.
 
 The same harness runs for both backends.
 
@@ -270,6 +281,25 @@ calling convention and its reference-counting discipline, and
 into the executable*, modulo the components above, `lean-ffi-proofs`'
 trusted definitions and `lean-verified-c-compiler`'s trusted base.
 
+`CImplements.toImage` has premises, and `docs/TRUST.md` says which of
+them this repository establishes and which remain assumptions.
+- **Established:**
+  - the linked image is the one the theorem talks about (the image
+    check);
+  - every reference to a verified symbol comes from a checked caller
+    (the reader and the audit);
+  - each call's ownership and C prototype match the proof;
+  - source safety from a matching start: Lean calls in only to admitted
+    symbols, each with a proof, and `lean-ffi-proofs` transports every
+    proof to one common admitted environment.
+- **Assumptions:**
+  - Lean's callers satisfy the top-level contract: valid objects and
+    sound counts;
+  - the environment (Lean's runtime and the host) makes progress on its
+    own work and keeps its contracts;
+  - stack exhaustion stays a possible witnessed fault, unless a
+    stack-bound certificate is proved.
+
 ## Coordination
 
 - **Producers:** `lean-ffi-proofs` (`core`, `c`),
@@ -294,9 +324,15 @@ trusted definitions and `lean-verified-c-compiler`'s trusted base.
    clang's output. `lean-cc -S` appends a `.note.vcc.unit` section with
    checkout-specific paths, which `include_asm` refuses. So the fixture
    is the assembly with that note removed by a documented, deterministic
-   export step, or `lean-cc`'s note-free output if it has one. Needs
-   nothing new; it tests whether `lean-cc`'s output passes
-   `include_asm`'s filter and profile. CI starts here. Exit: it builds, passes `asm_extern`'s image check, and
+   export step. Removing the note is not enough: `lean-cc`'s output also
+   has `.section .text` and section-anchor metadata that `include_asm`
+   refuses, and its labels carry a unit tag hashed from the canonical
+   source path, so a fresh checkout changes the bytes. The export also
+   rewrites those directives and fixes the tag, or else a
+   `[from verified_extern]` request asks `lean-cc` for an
+   `include_asm`-compatible mode with a path-independent tag. It tests
+   whether `lean-cc`'s output passes `include_asm`'s filter and profile.
+   CI starts here. Exit: it builds, passes `asm_extern`'s image check, and
    CI regenerates the assembly byte-identically. Its proof breaks when
    `lean-cc`'s code generation changes, which is expected.
 1. **The attribute and the C backend, scalars** (phase 1).
@@ -307,7 +343,11 @@ trusted definitions and `lean-verified-c-compiler`'s trusted base.
    - Difftest for scalar signatures.
    - Needs: `lean-ffi-proofs` milestone 1; `lean-verified-c-compiler`
      milestone 6 (PIE; Lake links PIE) and milestone 14's compile-AST API,
-     its AST-only image check and `CImplements.toImage`;
+     its AST-only image check and `CImplements.toImage`; the PIE
+     reader's support for foreign TLS (compiler milestone 9), because
+     Lake's default executable link contains the Lean runtime's
+     `PT_TLS`, even for a scalar extern; `lean-ffi-proofs` milestone 1's
+     `LeanFnSpec.of` and `LeanCImplements.transport`;
      `lean-c-frontend` milestone 16 (`include_c`, the expected record,
      and the typedef-name field that milestone 2 reads). Compiler
      milestone 14 and frontend milestone 16 are proposed in
@@ -345,16 +385,23 @@ trusted definitions and `lean-verified-c-compiler`'s trusted base.
    unchanged.
 6. **Shared objects** (phase 5). Externs in shared libraries for
    `precompileModules`. Needs: `lean-verified-c-compiler` milestone 6's
-   PIC and milestone 14's shared objects. Exit: a `precompileModules`
-   package with a C extern, image-checked as a shared library.
+   PIC and milestone 14's shared objects. Lake also loads per-module
+   dynamic libraries for imports within the same library
+   (`Module.fetchImportLibs`), and links them against other module
+   libraries. So the check covers every module library Lake builds for
+   the package, with its dependency images, not just the library as a
+   whole. Exit: a `precompileModules` package with a C extern,
+   image-checked as a shared library, and a test in which a
+   same-library import loads the checked module library.
 7. **Threads, closures and thunks** (phase 5). Signatures with closures
    and thunks, and externs on multi-threaded objects. Needs:
    `lean-ffi-proofs` milestone 5 (the closure and thunk contracts, the
-   relaxed-atomic RC change in a Lean release, and
-   `lean-verified-c-compiler` milestone 10's concurrency theorem). Exit:
-   an extern that applies a closure argument, and an extern called from
-   several threads on shared objects, each bound, image-checked and
-   difftested.
+   relaxed-atomic RC change in a Lean release,
+   `lean-verified-c-compiler` milestone 10's concurrency theorem, and
+   its concurrent per-call image guarantee). Exit: an extern that
+   applies a closure argument, an extern that forces a thunk, and an
+   extern called from several threads on shared objects, each bound,
+   image-checked and difftested.
 
 ## Definition of done
 
