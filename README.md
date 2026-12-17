@@ -12,7 +12,8 @@ area-quantified form of its `LeanCImplements`), or from milestone 7 its concurre
 binding stays sequential-only), and compiled by clang by default (the `clang` level, which
 trusts clang and the frontend's printer, and where the image check is the link audit, the
 caller checks and the source-level certificate gates) or by `lean-cc` (the `lvcc` level, whose image check carries the proof to the
-linked bytes), and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
+linked bytes, except for a sequential entry in a concurrent image that has only safety
+evidence: such an entry is marked safety-only and has no functional guarantee in that image), and x86-64 assembly proved with [asm_extern](https://github.com/kim-em/asm_extern).
 
 Bindings with closure arguments are conditional: their guarantee holds under stated premises
 on the closure (see PLAN.md, *The trust story*).

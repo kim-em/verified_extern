@@ -1151,8 +1151,11 @@ level for all of them.
    `CImplements.toImage` (the image-level outcome carries the
    invocation's trace, so an `abort` is shown to follow a failed
    allocation; requested by `lean-ffi-proofs` from compiler milestone
-   14). Exit: the `lean-ffi-proofs` milestone-3 examples bound,
-   image-checked and difftested.
+   14). Exit: the `lean-ffi-proofs` milestone-3 examples with full
+   entry coverage bound, image-checked and difftested; a fixture whose
+   borrowed child can be MT-tagged, which milestone 3's coverage
+   excludes, binds only with `lean-ffi-proofs` milestone 4's entry
+   ledger and coverage proofs (milestone 4 here).
 4. **Owned arguments** (phase 4). Owned classification and the full
    ownership check, and the lint on a planted `b_lean_obj_arg` against
    an owned parameter (its copy path assumes `LEAN_ABORT_ON_NONLINEAR`
@@ -1285,7 +1288,11 @@ level for all of them.
    (below). Needs:
    `lean-ffi-proofs` milestone 5's source-level exit (the closure and
    thunk contracts, the concurrent head and its proofs, the
-   relaxed-atomic RC change in a Lean release,
+   relaxed-atomic RC change in a Lean release, and this repository's
+   move to a release containing it, since v4.38.0-rc1's non-TSan
+   `lean_internal_get_rc` still reads `m_rc` non-atomically: the frozen
+   headers, callers and linked runtime all move, and the certificates
+   and header records the move affects are refreshed,
    `lean-verified-c-compiler` milestone 10's concurrency theorem; a
    `[from verified_extern]` request that milestone 5 publish these
    before its image-level part), including the source-side atomic
@@ -1396,7 +1403,11 @@ level for all of them.
    allocation failure told from another thread's process end), which
    the corollary and source-level composition do not supply; and, for
    the mixed-level shared-library fixture, the checking wrapper's
-   combined mode (both checks, with all restore inputs, #236). Exit: the milestone 1–7 examples at the
+   combined mode (both checks, with all restore inputs, #236); and, for
+   the milestone 3 ByteArray map (whose `lean_alloc_sarray` keeps a
+   panic-branch string literal), the compiler's verified string-literal
+   lowering, which the `clang` exit does not need (it uses the
+   source-only admission, `lean-ffi-proofs` milestone 3). Exit: the milestone 1–7 examples at the
    `lvcc` level, image-checked and replayed, including a mixed image with
    one `clang` and one `lvcc` unit, and a mixed-level shared library
    that runs both checks before Lake loads it, on a fresh link and on a
