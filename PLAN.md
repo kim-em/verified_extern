@@ -4,9 +4,10 @@
 
 Provide `@[verified_extern spec]`: an attribute that binds a Lean
 declaration to a foreign implementation that is proved to compute it. A
-native Lake build with the `verified_extern.o` facet wired in compiles
-exactly the proved implementation; a library-only build, or one with the
-facet missing, is no evidence of that (*The `verified_extern.o` facet*).
+native Lake build with the backend's facet wired in (`verified_extern.o`
+for C, `asm_extern.o` for assembly) compiles exactly the proved
+implementation; a library-only build, or one with the facet missing, is
+no evidence of that (*The `verified_extern.o` facet*).
 A separate
 image-check command then relinks, checks the linked image and writes the
 copy to ship; an ordinary `lake build` executable is only object-built
