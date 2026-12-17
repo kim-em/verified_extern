@@ -243,8 +243,9 @@ directories show, as `#asm_extern_info` does.
 - **The freeze.** The frozen artifact and the theorem's units are kept
   apart: the theorem names a `FrozenUnits` (lean-ffi-proofs, *The
   statement*) that holds references to the `include_c` constants
-  themselves (the AST, its `systemFiles` set, the observed record and the
-  sidecar locator), not just (AST, `systemFiles`) pairs, so the reader
+  themselves (the AST, its `systemFiles` set, the complete role-tagged
+  include-occurrence list that the compiler's first-exit intake reads,
+  the observed record and the sidecar locator), not just (AST, `systemFiles`) pairs, so the reader
   recovers the exact metadata-bearing literal, and whose units are
   their checked intake result. The attribute checks that each frozen
   input is a closed literal (the kernel confirms the value), that the
@@ -375,11 +376,15 @@ directories show, as `#asm_extern_info` does.
 
 ## Compilers and guarantee levels (decision 6d)
 
-The proof obligation is the same at both levels: `LeanCImplementsAll`
+The proof obligation is the same at both levels for a given guarantee
+(sequential here; the concurrent head from milestone 7): `LeanCImplementsAll`
 (the area-quantified `LeanCImplements`), a
 statement about the frozen C unit in `lean-verified-c-compiler`'s C
 semantics (`C.CImplements`). The level says how the object is built and
-how far the guarantee reaches.
+how far the guarantee reaches. Switching levels keeps a certificate
+when both levels admit its unit; it does not make every clang binding
+eligible for `lvcc`, whose additional checks can refuse a unit that
+source intake accepts (`lean-ffi-proofs`).
 
 - **`clang`** (the default). The facet compiles the frozen unit with the
   toolchain's clang at pinned flags (`-O2` and an allowlist). The
@@ -389,8 +394,13 @@ how far the guarantee reaches.
   ISO C with no matching flag (it ignores `restrict`, whose promise
   clang exploits; `lean-verified-c-compiler` milestone 14 lists each
   such place), the attribute rejects units that use the construct.
-  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Calls are not the only difference either: clang folds or substitutes calls to library functions it knows (`strlen("abc")` to `3` at `-O2`), while the C model records an external call governed by its contract, so a trace proof could describe a call the delivered code never makes; the consumer disables builtin substitution for every contract-governed function (`-fno-builtin`, or `-fno-builtin-NAME` for each), or restricts the trace guarantees it exports. Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports. Here the consumer is this facet, and it pins
-  such a profile, `-fno-builtin` for contract-governed functions included. The guarantee: *the C is proved to compute the Lean definition*; that the
+  Undefined behaviour is not the only difference: such a consumer's compiler must also make the modelled implementation choices (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance separate rounding of `a*b+c` where clang would contract it to an FMA (`-ffp-contract=off`), since a contracted result can take a branch whose safety the proof never established; the consumer pins a profile of flags matching every modelled choice, or rejects or discharges each difference explicitly. Calls are not the only difference either: clang folds or substitutes calls to library functions it knows (`strlen("abc")` to `3` at `-O2`), while the C model records an external call governed by its contract, so a trace proof could describe a call the delivered code never makes; the consumer disables builtin substitution for every contract-governed function (`-fno-builtin`, or `-fno-builtin-NAME` for each), or shows that each substitution preserves every guarantee it exports (the result, memory effects and safety, not only the trace). Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports. Here the consumer is this facet, and it pins
+  such a profile, `-fno-builtin` for contract-governed functions included.
+  It takes the first choice for compiler-introduced helper calls: they
+  are excluded from the trace it exports, and trusting clang includes
+  trusting that the pinned libc's helpers perform exactly the stores the
+  model has; milestone 4's allocation-complete trace claims are about
+  the source proof's contract-governed calls, not the clang image's. The guarantee: *the C is proved to compute the Lean definition*; that the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
   agreeing with clang's x86-64 target in sizes, alignment and
@@ -455,7 +465,11 @@ The selector:
 
 - **`lake run verified_extern_imagecheck <target>`** performs the link
   itself, as Lake would, with `lld` and the toolchain's sysroot, in the
-  checked link profile of `lean-verified-c-compiler` milestone 14. That
+  checked link profile of `lean-verified-c-compiler` milestone 14 for
+  images with `lvcc` units. Milestone 1 ships before that profile, so
+  for clang-only images the driver uses its own relink profile with the
+  same two rules below (eager binding, certified sections retained),
+  which the milestone 1 test checks. That
   profile adds `-Wl,-z,now`, because `lean-cc`'s PIE check refuses lazy
   binding, and disables section garbage collection, because the theorem
   places every compiled section, so that no certified entry is
@@ -487,7 +501,10 @@ The selector:
     same form in intake, unit records and proof replay, since a
     path-only set loses which inclusion of a twice-included header was
     a system one) and
-    the post-intake digest with the proof's unit identity too. The
+    the post-intake digest with the proof's unit identity too, and the
+    complete role-tagged occurrence list likewise (a user inclusion
+    that leaves no AST node is not in the system subset, and intake
+    rejects a header with both roles from it). The
     reader extracts the source-model settings from the bound theorem
     (`LeanCImplements`' configuration argument) and the driver compares
     them with the manifest and with the effective ones in the unit
@@ -668,7 +685,8 @@ them this repository establishes and which remain assumptions.
     the checked boundary conditions of any foreign component (placed in
     foreign sections, reached only through declared external symbols,
     their calls into the `lvcc` units admitted by the top-level
-    contract). The same partition is used for `AreaAdmissible`, for
+    contract only as the image's own top-level entries, never from a
+    clang unit by name or by address, until the bridge above exists). The same partition is used for `AreaAdmissible`, for
     startup and for `link` and `transport`;
   - `StartupOK` for the exact linked C unit list's static initialisers.
     The image check requires this proof for the unit list it links, and
@@ -742,9 +760,10 @@ them this repository establishes and which remain assumptions.
     stack-bound certificate is proved;
   - at entry, at both levels and for sequential certificates too, the
     MT count premise of `lean-ffi-proofs`' trust table: a live MT
-    object's logical count equals its outstanding references corrected
-    by the signed ledger of in-flight transfers and deletions, within
-    the sticky headroom bound (a sequential call can start while another
+    (non-sticky) object's logical count equals its outstanding
+    references corrected by the signed ledger of in-flight transfers and
+    deletions, and, separately, a sticky count's pending adjustments
+    stay within the sticky headroom bound (a sequential call can start while another
     thread is paused mid-transfer);
   - no other thread acts during a call. The proofs are sequential. An
     argument tagged multi-threaded is covered, but concurrent
@@ -851,9 +870,6 @@ design):
   error at the printer boundary, since the frontend's real refusals need
   constructs the first-exit slice does not admit; an end-to-end refusal
   fixture waits until intake admits one;
-- the milestone 1 PR (round 22): `STATUS.md`'s `Waiting on` lists PR
-  200's follow-up interfaces (persisted locator, public resolver and
-  revalidation, the checked AST-to-C operation) as well as PR 188's;
 - the milestone 1 PR (round 19): the independent image check passes
   Lake's module-to-source mapping to the frontend's sidecar resolver,
   and refuses when it is unavailable;
@@ -1084,7 +1100,9 @@ level for all of them.
    that applies this repository's clang-level audit (link audit, caller
    checks and source gates) on each fresh link and restore; that mode is
    a `[from verified_extern]` request on #236 and a blocker of this
-   milestone at the `clang` level. As there, the
+   milestone at the `clang` level. A shared image that mixes the two
+   levels needs both checks combined, on fresh links and restores; it
+   is deferred to milestone 8, and this milestone rejects it. As there, the
    artifact's trace includes the checker and its inputs, and a library
    reused locally or restored from the cache is checked again before it
    is loaded. On the pinned Lake, the built-in module and library shared
