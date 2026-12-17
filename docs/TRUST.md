@@ -31,8 +31,10 @@ These could wrongly accept.
 - **The backend registry** (`core/VerifiedExtern/Backend.lean`). A backend is trusted code: the
   attribute believes its `Response` (the symbol, the stated ownership list, the manifest fields).
   Any module can register a backend for a head constant that has none; the registration is
-  recorded in that module's artifact (`verified_extern_backend`), and both the attribute and the
-  reader use a backend only where the imported artifact records it. The defence against a wrong
+  recorded in that module's artifact (`verified_extern_backend`), with a token (the hash of the
+  module's source), and both the attribute and the reader use a backend only where the imported
+  artifact records it; the attribute also requires the callback's token to match, so a callback
+  from another build of the module is refused unless it was built from the same source. The defence against a wrong
   backend is in the reader and the image check. The manifest records `Backend.id`, and a reader accepts a manifest
   only if it has that backend's validator, which re-derives the binding from the spec's statement.
   Only the known backends' facets produce objects for verified symbols.
@@ -53,8 +55,10 @@ These could wrongly accept.
   It runs no initializer of the modules it reads. A `@[local csimp]` lemma leaves no entry, but
   `@[csimp]` accepts only theorems stated syntactically as `@f = @g`, so the reader refuses every
   theorem of that form for a verified declaration or its prototype (other than the pair itself,
-  such as the equation lemma). `@[macro_inline]` is global and same-module only, so it is
-  recorded. The toolchain's modules, exempt from the symbol audit, are recognised by their
+  such as the equation lemma). That pair is not refused, so a caller compiled under a local
+  `csimp` with `X = P` runs the prototype instead of the foreign code: the value is the
+  reference's, but the guarantee does not say that the foreign code runs. `@[macro_inline]` is
+  global and same-module only, so it is recorded. The toolchain's modules, exempt from the symbol audit, are recognised by their
   `.olean` under the sysroot, not by name.
 - **Extern-name hygiene** (`core/VerifiedExtern/Hygiene.lean`): the verified prefixes (`vx_`,
   `asm_extern_`), each owned by one backend, which no ordinary extern, export or inline pattern
@@ -83,3 +87,10 @@ The plan's further entries: the freeze check and the code that reads the frozen 
 compiled module, the `verified_extern.o` facet, the merged image check and replay drivers, and
 which premises of `CImplements.toImage` this repository establishes and which stay assumptions
 (PLAN PR #1).
+
+## The audits
+
+The gate for the ground rules is the semantic audit (`scripts/AxiomAudit.lean`): every declaration
+of the built modules has only the standard axioms, no `implemented_by` other than Lean's own
+`ctorIdx`, and only verified-prefix extern entries. It trusts Lean's `collectAxioms` and the
+`.olean` files it imports. `scripts/audit.sh` is a textual pre-check and is not relied on.
