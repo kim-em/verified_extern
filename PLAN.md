@@ -604,7 +604,13 @@ The selector:
     an archive member) need not have passed the facet's restore gate,
     the audit itself recompiles the printed post-intake AST at the
     pinned profile for every selected clang object and compares digests,
-    so agreement with the record alone is not accepted;
+    so agreement with the record alone is not accepted; and, since a
+    byte-identical object can still be bound to an uncovered provider,
+    the audit reads the actual relink's resolution of each of the
+    object's ordinary external function and data references and checks
+    that it resolves to a provider under the contract the proof assumed
+    (the composition condition of kim-em/lean-ffi-proofs#9), not only
+    in the composed source units;
   - for assembly routines: `asm_extern`'s routine checks;
   - for both: each caller object is a deterministic recompilation of its
     module's C file, and every reference to a verified symbol comes from
