@@ -49,9 +49,9 @@ For a module `M`, the facet:
    `verified_extern_c_units` lists the C bindings whose manifests `M` holds, each checked again by
    the reader's check, with their C unit. Both import `M` and its imports from the exact
    artifacts Lake fetched for this build (`setup.json`, below);
-4. checks that the unit's bytes, as recorded when `M` was elaborated, are the current bytes of the file the unit records, relative to
-   `M`'s source directory (a stand-in for the frontend's header record), unless the unit is inline
-   (`inline_c`, recorded by the C unit's own flag);
+4. checks that the unit's bytes, as recorded when `M` was elaborated, are the current bytes of the
+   file the unit records, relative to `M`'s source directory (a stand-in for the frontend's header
+   record), unless the unit is inline (`inline_c`, recorded by the C unit's own flag);
 5. compiles those bytes with the toolchain's clang at the pinned flags, in a cleared
    environment (`toolEnv`), with the original file's directory (for an inline unit, `M`'s source
    directory) on the quoted-include path, after EmitC's declaration of each bound symbol
