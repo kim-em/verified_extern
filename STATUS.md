@@ -6,13 +6,21 @@
 
 ## Milestones complete
 
-None.
+- Milestone 0 (#2, merged 2026-12-17): it builds, passes `asm_extern`'s image check and replay,
+  and CI regenerates the assembly byte-identically.
+
+## Done ahead of milestone 1
+
+The backend-independent part of milestone 1's `core` (#3, merged 2026-12-17): the attribute,
+the backend registry, IR-signature classification, the manifest, `#extern_info` and the reader,
+exercised through a test backend, with must-fail fixtures for the attribute and the reader. The C
+backend, the facet, the merged image check and difftest wait on the producers below.
+`docs/TRUST.md` (#4) is a first draft covering milestone 0 and the core.
 
 ## Milestone 0: lean-cc into asm_extern
 
-Done locally, under PLAN.md's milestone-0 text (the fixture is the normalised assembly); waiting
-for CI and review (PR #2). Under the original text the result is negative: `include_asm`
-rejects `lean-cc`'s unedited output.
+Complete, under PLAN.md's milestone-0 text (the fixture is the normalised assembly). Under the
+original text the result is negative: `include_asm` rejects `lean-cc`'s unedited output.
 
 - `phase0/Phase0/mix.c`: one scalar function, `vx_mix(a, b) = (a + b) ^ (b << 3)`.
 - `phase0/Phase0/mix.s`: `lean-cc -O2 -S` at `lean-verified-c-compiler` `780d593`
