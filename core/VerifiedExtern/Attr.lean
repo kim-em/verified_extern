@@ -63,7 +63,15 @@ namespace VerifiedExtern
 implementation that `spec` proves computes `f.prototype`, while the kernel still sees
 `f = f.prototype`. The backend is chosen by the head of `spec`'s statement:
 `LeanFFI.LeanCImplements` for C, `AsmExtern.Implements` for assembly. -/
-syntax (name := verified_extern) "verified_extern " ident : attr
+syntax (name := verified_extern) "verified_extern " ("(" &"compiler" " := " ident ") ")? ident : attr
+
+/-- The package default for `@[verified_extern]`'s compiler (PLAN.md, *Compilers and guarantee
+levels*), set in the lakefile's Lean options; a declaration's `(compiler := c)` overrides it. -/
+meta register_option verified_extern.compiler : String := {
+  defValue := ""
+  descr := "the default compiler for `@[verified_extern]` C externs (`clang` or `lvcc`); empty for \
+    the backend's own default"
+}
 
 /-- The manifests added in each module, with their text, for in-Lean tools such as
 `#extern_info`, in modules that import the declaration but cannot see the private manifest
@@ -151,7 +159,7 @@ meta def checkSpec (spec : Name) : MetaM Expr := do
       `Quot.sound` are allowed"
   return (← instantiateMVars info.type).consumeMData
 
-meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
+meta def addVerifiedExtern (decl spec : Name) (compiler? : Option Name := none) : MetaM Unit := do
   let env ← getEnv
   -- 1. The declaration and its prototype.
   let some (.defnInfo info) := env.find? decl | fail m!"`{decl}` must be a definition"
@@ -204,7 +212,12 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
       fail m!"`{spec}` is stated under `System.Platform.numBits = 64`, but {why} \
         (`{decl}` : `{sig.text}`); state it without the premise"
   -- 6. The backend's checks.
-  let resp ← backend.check { decl, spec, prototype := proto, stmt, platformPremise, sig }
+  let compiler? := compiler? <|> (match verified_extern.compiler.get (← getOptions) with
+    | "" => none | c => some c.toName)
+  let resp ← backend.check { decl, spec, prototype := proto, stmt, platformPremise, sig, compiler? }
+  if let some c := compiler? then
+    unless resp.compiler? == some c do
+      fail m!"the {backend.name} backend did not build `{decl}` with the compiler `{c}` asked for"
   -- 7. The symbol.
   let sym := resp.symbol
   if let some why := Hygiene.symbolProblem? sym backend.symbolPrefix then
@@ -223,7 +236,7 @@ meta def addVerifiedExtern (decl spec : Name) : MetaM Unit := do
   -- The manifest and the registration.
   let m : Manifest := {
     module := (← getEnv).mainModule, decl, prototype := proto, spec, backend := backend.id,
-    symbol := sym, signature := sig, cPrototype := sig.cPrototype sym,
+    symbol := sym, signature := sig, cPrototype := sig.cPrototype sym, compiler := resp.compiler?,
     backendFields := resp.fields }
   let m := m.withFault (verified_extern.testing.manifestFault.get (← getOptions))
   let mname := manifestName decl
@@ -244,9 +257,10 @@ meta initialize registerBuiltinAttribute {
   applicationTime := .afterTypeChecking
   add := fun decl stx kind => do
     unless kind == .global do throwError "verified_extern: the attribute must be global"
-    let spec ← Elab.realizeGlobalConstNoOverloadWithInfo stx[1]
+    let spec ← Elab.realizeGlobalConstNoOverloadWithInfo stx[2]
+    let compiler? := if stx[1].isNone then none else some stx[1][3].getId
     let env ← getEnv
-    try withoutExporting (addVerifiedExtern decl spec).run'
+    try withoutExporting (addVerifiedExtern decl spec compiler?).run'
     catch e => setEnv env; throw e
 }
 

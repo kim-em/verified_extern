@@ -15,7 +15,7 @@ fails=0
 # (Nested modules included, as Lake's `VerifiedExternTests.+` glob and the audit include them.)
 mods=$(cd tests && find VerifiedExternTests -name '*.lean' | grep -vx 'VerifiedExternTests/Reject.lean' | sort | sed 's/\.lean$//; s#/#.#g')
 out=$(read $mods)
-for d in add mixed push sub width width2 abbr; do
+for d in add mixed push sub width width2 abbr lv lvo; do
   printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.Attr: VerifiedExternTests.Accept.$d as vx_$d: ok" ||
     { echo "reader-fixtures: VerifiedExternTests.Accept.$d was not checked" >&2; fails=$((fails + 1)); }
 done
@@ -23,7 +23,7 @@ printf '%s\n' "$out" | grep -qE "^verified_extern_read: VerifiedExternTests.Attr
   { echo "reader-fixtures: the hygienic binding was not checked" >&2; fails=$((fails + 1)); }
 printf '%s\n' "$out" | grep -qxF "verified_extern_read: VerifiedExternTests.ModDef: VerifiedExternTests.ModDef.dbl as vx_dbl: ok" ||
   { echo "reader-fixtures: the imported VerifiedExternTests.ModDef.dbl was not checked" >&2; fails=$((fails + 1)); }
-printf '%s\n' "$out" | grep -qxF "verified_extern_read: 9 externs checked" ||
+printf '%s\n' "$out" | grep -qxF "verified_extern_read: 11 externs checked" ||
   { echo "reader-fixtures: expected 9 externs checked" >&2; fails=$((fails + 1)); }
 if ! out=$(read ReaderFixtures.MidPrefix 2>&1); then
   echo "reader-fixtures: ReaderFixtures.MidPrefix was rejected:" >&2; printf '%s\n' "$out" >&2
@@ -66,5 +66,10 @@ expect "\`ReaderFixtures.InlinePaste.pasted\` has an inline extern pattern with 
 expect "\`ReaderFixtures.LocalCSimp.add_eq_fast\` states \`@VerifiedExternTests.Accept.add = @ReaderFixtures.LocalCSimp.fast\`" $F.LocalCSimp
 expect "\`ReaderFixtures.LocalCSimpDef.add_eq_fast\` states \`@VerifiedExternTests.Accept.add = @ReaderFixtures.LocalCSimpDef.fast\`" $F.LocalCSimpDef
 expect "\`Lake.VerifiedExternFixture.unverified\` has the extern entry \`vx_unverified_lake\`, in a verified prefix" Lake.VerifiedExternFixture
+expect "was built with the compiler \`clang\`, but \`lvcc\` is required" --require-compiler lvcc VerifiedExternTests.Attr
+if ! out=$(read --require-compiler clang VerifiedExternTests.ModUse 2>&1); then
+  echo "reader-fixtures: --require-compiler clang rejected VerifiedExternTests.ModUse:" >&2
+  printf '%s\n' "$out" >&2; fails=$((fails + 1))
+fi
 [ "$fails" -eq 0 ] || { echo "reader-fixtures: $fails failures" >&2; exit 1; }
 echo "reader-fixtures: ok"

@@ -32,7 +32,8 @@ meta def infoText (m : Manifest) : String :=
   let fields := m.backendFields.map fun (k, v) => s!"\n  {k}: {v.compress}"
   s!"{m.decl}\n  symbol: {m.symbol}\n  backend: {m.backend}\n  signature: {m.signature.text}\n  \
     ownership: [{own}] → {m.signature.resultOwn}\n  C prototype: {m.cPrototype}\n  \
-    spec: {m.spec}\n  prototype: {m.prototype}\n  module: {m.module}" ++ String.join fields
+    spec: {m.spec}\n  prototype: {m.prototype}\n  module: {m.module}" ++
+    (match m.compiler with | some c => s!"\n  compiler: {c}" | none => "") ++ String.join fields
 
 @[command_elab externInfo] meta def elabExternInfo : CommandElab := fun stx => do
   let decl ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo stx[1]

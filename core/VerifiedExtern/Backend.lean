@@ -63,6 +63,10 @@ structure Request where
   platformPremise : Bool
   /-- `f`'s IR signature, classified. -/
   sig : Sig
+  /-- The compiler asked for (`@[verified_extern (compiler := c) spec]`, else the option
+  `verified_extern.compiler`), if any. A backend with a choice of compiler applies its default
+  when there is none, and rejects one it does not know; a backend without a choice rejects any. -/
+  compiler? : Option Name := none
 
 /-- What a backend returns. -/
 structure Response where
@@ -73,6 +77,9 @@ structure Response where
   own? : Option (Array Own) := none
   /-- The result's ownership class the statement states, if any. -/
   resultOwn? : Option Own := none
+  /-- The compiler that builds the object, for a backend with a choice (it must be the one asked
+  for, if one was); recorded in the manifest. -/
+  compiler? : Option Name := none
   /-- The backend's manifest fields (for C: the unit constants, their AST hashes and header
   records). -/
   fields : List (String × Json) := []

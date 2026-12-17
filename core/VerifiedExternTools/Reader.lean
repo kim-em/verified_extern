@@ -94,6 +94,7 @@ structure Checked where
   decl : Name
   prototype : Name
   symbol : String
+  compiler : Option Name
 
 /-- The `@[csimp]` replacements of every imported module, from the modules' stored entries (the
 extension's state is not loaded: the reader runs no initializer of the modules it reads). -/
@@ -176,7 +177,7 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
   unless sig.cPrototype m.symbol == m.cPrototype do
     throw s!"the manifest of `{x}` records the C prototype `{m.cPrototype}`, but EmitC declares \
       `{sig.cPrototype m.symbol}`"
-  return { decl := x, prototype := m.prototype, symbol := m.symbol }
+  return { decl := x, prototype := m.prototype, symbol := m.symbol, compiler := m.compiler }
 
 /-- Substrings that an `inline` extern pattern outside the toolchain may not contain, as in
 `asm_extern`'s reader: preprocessor tokens and digraphs, line continuations, string and character
@@ -246,10 +247,15 @@ declaration. -/
 def inlineArity? (env : Environment) (n : Name) : Option Nat :=
   (IR.findEnvDecl env n).map (·.params.size)
 
-def usage : String := "usage: <reader> <module>..."
+def usage : String := "usage: <reader> [--require-compiler C] <module>..."
 
 /-- The reader, with the given validators. -/
 def main (validators : List Validator) (args : List String) : IO UInt32 := do
+  -- `--require-compiler C`: every binding the reader checks must have been built with `C` (PLAN.md,
+  -- *Compilers and guarantee levels*: for example `lvcc` for a release executable).
+  let (required?, args) := match args with
+    | "--require-compiler" :: c :: rest => (some c.toName, rest)
+    | _ => (none, args)
   if args.isEmpty || args.any (·.startsWith "-") then IO.eprintln usage; return 2
   let mods := args.map String.toName
   let sysroot ← findSysroot
@@ -265,6 +271,12 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
       if (match n with | .str _ s => s == manifestSuffix | _ => false) then
         match ← (checkOne env csimp validators mod n).run with
         | .ok c =>
+          if let some r := required? then
+            unless c.compiler == some r do
+              IO.eprintln s!"verified_extern_read: {mod}: `{c.decl}` was built with \
+                {c.compiler.map (s!"the compiler `{·}`") |>.getD "no choice of compiler"}, but \
+                `{r}` is required"
+              return 1
           IO.println s!"verified_extern_read: {mod}: {c.decl} as {c.symbol}: ok"
           checked := checked.push c
         | .error e => IO.eprintln s!"verified_extern_read: {mod}: {e}"; return 1

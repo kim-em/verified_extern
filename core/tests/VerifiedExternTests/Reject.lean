@@ -53,6 +53,14 @@ error: verified_extern: `VerifiedExternTests.Reject.notThm.spec` must be a theor
 #guard_msgs in
 @[verified_extern notThm.spec] def notThm := f.prototype
 
+-- An unknown compiler.
+theorem badCompiler.spec : TestImpl "vx_badCompiler" "scalar" "scalar" f.prototype := trivial
+/--
+error: test backend: unknown compiler `gcc`
+-/
+#guard_msgs in
+@[verified_extern (compiler := gcc) badCompiler.spec] def badCompiler := f.prototype
+
 -- A statement with no registered backend.
 theorem noBackend.spec : True := trivial
 /--

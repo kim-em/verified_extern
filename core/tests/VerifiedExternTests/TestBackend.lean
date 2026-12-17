@@ -47,7 +47,11 @@ meta def testBackend : Backend where
       throwError "test backend: the statement is not about `{req.decl}`"
     let own? := if own == "-" then none else some <|
       ((own.splitOn ",").filterMap Own.ofString?).toArray
-    return { symbol := sym, own?, resultOwn? := Own.ofString? res,
+    -- A choice of compiler, as the C backend has: `clang` (the default) or `lvcc`.
+    let compiler := req.compiler?.getD `clang
+    unless [`clang, `lvcc].contains compiler do
+      throwError "test backend: unknown compiler `{compiler}`"
+    return { symbol := sym, own?, resultOwn? := Own.ofString? res, compiler? := some compiler,
              fields := [("test", Json.str "yes")] }
 
 verified_extern_backend VerifiedExternTests.test for VerifiedExternTests.TestImpl

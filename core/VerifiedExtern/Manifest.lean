@@ -23,7 +23,7 @@ public section
 namespace VerifiedExtern
 
 /-- The format tag of the manifest. -/
-def manifestFormat : String := "verified_extern-manifest-2"
+def manifestFormat : String := "verified_extern-manifest-3"
 
 /-- A `Name` as the JSON array of its components (strings and numbers), which round-trips exactly,
 hygienic names included (`Name.toString` is a display format). -/
@@ -58,6 +58,9 @@ structure Manifest where
   signature : Sig
   /-- EmitC's declaration of the extern (`Sig.cPrototype`). -/
   cPrototype : String
+  /-- The compiler that builds the object, for a backend with a choice (PLAN.md, *Compilers and
+  guarantee levels*: `clang` or `lvcc` for C); `none` otherwise. -/
+  compiler : Option Name := none
   backendFields : List (String × Json)
   deriving Inhabited
 
@@ -76,6 +79,7 @@ def toJson (m : Manifest) : Json :=
     ("ownership", Json.arr (m.signature.own.map (Json.str ·.toString))),
     ("result", m.signature.resultOwn.toString),
     ("cPrototype", m.cPrototype),
+    ("compiler", match m.compiler with | some c => nameToJson c | none => Json.null),
     ("backendFields", Json.mkObj m.backendFields)]
 
 def render (m : Manifest) : String := m.toJson.compress
@@ -94,11 +98,14 @@ def parse (s : String) : Except String Manifest := do
   unless (← j.getObjValAs? String "result") == signature.resultOwn.toString do
     throw "the result class does not match the signature"
   let .obj fs ← j.getObjVal? "backendFields" | throw "`backendFields` is not an object"
+  let compiler ← match ← j.getObjVal? "compiler" with
+    | .null => pure none
+    | c => some <$> nameFromJson? c
   return {
     module := ← name "module", decl := ← name "decl", prototype := ← name "prototype",
     spec := ← name "spec", backend := ← name "backend",
     symbol := ← j.getObjValAs? String "symbol", signature,
-    cPrototype := ← j.getObjValAs? String "cPrototype",
+    cPrototype := ← j.getObjValAs? String "cPrototype", compiler,
     backendFields := fs.toList }
 
 end Manifest
