@@ -33,8 +33,9 @@ made from the proved AST.
 
 There are two backends, chosen by the spec's head:
 - **C:** `LeanFFI.LeanCImplementsAll` (from `lean-ffi-proofs`: the
-  area-quantified form of its `LeanCImplements` predicate, the only form
-  the attribute accepts), compiled by `lean-cc`;
+  area-quantified form of its `LeanCImplements` predicate), or from
+  milestone 7 its concurrent counterpart, the only forms the attribute
+  accepts, compiled by `lean-cc`;
 - **assembly:** `AsmExtern.Implements` (from `asm_extern`), assembled and
   checked as `asm_extern` does today.
 
@@ -111,7 +112,12 @@ function with the right ownership. For the C backend it has
 checked before linking, when the image area does not exist yet, so it
 holds for every admissible area, and the binder instantiates it with the
 area it constructs from the linked image (*The trust story*); `link` and
-`transport` keep the quantifier. The attribute accepts only that form. For the C backend, its `LeanFnSpec`
+`transport` keep the quantifier. The attribute accepts that form and,
+from milestone 7, the concurrent head that `lean-ffi-proofs` milestone
+5 registers next to it (over the same `FrozenUnits`, symbol and spec),
+directly in place of the sequential one, and nothing else; a binding whose
+certificate has the sequential head is sequential-only (*The trust
+story*). For the C backend, its `LeanFnSpec`
 must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*),
 whose ABI classification `sig : LeanSig` (boxed, unboxed and erased
 arguments after erasure) the attribute and the reader both compare with
@@ -278,7 +284,13 @@ directories show, as `#asm_extern_info` does.
   omitted the hook gets a refusal, not a stale AST. It also resolves the
   current checked-in manifest and compares it with the frozen record
   (a pinned macro changed without regenerating the record is manifest
-  drift, which a fresh `include_c` rejects), and checks that
+  drift, which a fresh `include_c` rejects), resolves the primary C file
+  again from `include_c`'s original module-relative operand under the
+  current source-root binding and checks its identity and bytes against
+  the frozen primary-source record (a root rebound to a byte-identical
+  tree can otherwise replay the recorded paths while the operand
+  resolves outside the root, which a fresh `include_c` rejects), and
+  checks that
   the checked-in expected record exists and equals the one frozen in the
   module, since a reused module could otherwise pass after the expected
   record was deleted or replaced, which a fresh `include_c` would
@@ -556,9 +568,13 @@ them this repository establishes and which remain assumptions.
     calls of another, sequential-only extern can race on its own
     `static`. So the concurrent guarantee holds for an image only if
     every C binding that can run concurrently has a concurrent
-    certificate covering its state; a sequential-only binding must not
-    be called concurrently with any other call into the C units, which
-    is a premise stated to users. A process end initiated by another
+    certificate covering its state. A sequential-only binding keeps the
+    full premise above for each invocation, Lean threads included, not
+    only a ban on overlapping calls into the C units: a Lean worker can
+    change the count of an object the extern reads without entering any
+    C unit, and the sequential proof cannot then establish the prefix
+    that a later concurrent-certified call relies on. That is a premise
+    stated to users. A process end initiated by another
     thread (its allocation failing) is an environment outcome, not one
     of the bound call's `ends`, and the concurrent image theorem must
     distinguish the two (`lean-ffi-proofs` milestone 5's request);
@@ -575,8 +591,10 @@ them this repository establishes and which remain assumptions.
     excludes, force no unforced thunk and wait on no task:
     `lean-ffi-proofs`' conditional closure binding
     (milestone 7). Its coverage is relative to these premises, which
-    `docs/TRUST.md` states, until a producer result covers re-entry and
-    those objects;
+    `docs/TRUST.md` states. Each stays explicit until a producer result
+    discharges it: covering re-entry and those objects does not by
+    itself discharge the value and effect premises of a closure that
+    calls an ordinary `@[extern]`;
   - no callback from inline assembly: a pending inline-assembly block
     with a `memory` clobber admits callbacks through its `AsmContract`
     (compiler milestone 14), which neither the caller audit nor the
@@ -593,6 +611,11 @@ design):
 - the milestone 7 PR: evidence for per-call ownership transfers that
   write no count (edges, held references and transfers in flight, as
   `lean-ffi-proofs` accounts for them), beyond attributed RC effects;
+- the milestone 7 PR: `lean_apply_*` can run a closure compiled from
+  Lean-generated C, whose inline RC operations (a `lean_dec_ref_known`
+  on its count-one path) the harness does not instrument; either the
+  RC difftest instruments the callbacks it exercises or its check is
+  limited to fixtures whose callbacks have no unobserved RC effects;
 - the difftest milestone 3 PR: whether the counting runtime tracks live
   ownership at each free, so that a premature free of an aliased fresh
   object is caught, or the difftest keeps its narrower claim.
