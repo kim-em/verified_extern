@@ -4,9 +4,8 @@
 # The textual pre-check of one Lean source (scripts/audit.sh): `perl audit-scan.pl <file>` (Perl reads
 # no options after the script's name, so a file name may begin with `-`).
 # Comments and the contents of string and character literals (raw strings included) become
-# spaces, except `{…}` in a string, which is lexed as code since it may be an interpolation (a
-# brace in a plain string is treated the same way, which errs towards a refusal); `«x»` becomes
-# `x`. Then the forbidden constructs are matched. Exit status: 0 clean, 1 a construct, 2 an error.
+# spaces, except `{…}` in an interpolated string (after `s!`, `m!`, `throwError` and the like),
+# which is lexed as code; `«x»` becomes `x`. Then the forbidden constructs are matched. Exit status: 0 clean, 1 a construct, 2 an error.
 use strict; use warnings;
 my $f = $ARGV[0];
 -d $f and exit 2;
@@ -16,6 +15,10 @@ defined $s or exit 2;
 close $h or exit 2;
 my $n = length $s; my $i = 0;
 my $blank = sub { my $t = shift; $t =~ s/[^\n]/ /g; $t };
+# What precedes an interpolated string: `s!`, `m!`, `f!` (any `x!`), or a term that takes one
+# (`throwError`, `logInfo`, … and their `…At ref` forms, `trace[cls]`, `dbg_trace`). A string
+# elsewhere is plain, and a brace in it is text.
+my $interpolating = qr/(?:!|\b(?:throwError|logInfo|logWarning|logError|dbg_trace)|\b(?:throwErrorAt|logInfoAt|logWarningAt|logErrorAt)\s+\S+|\btrace\[[^\]]*\])\s*\z/;
 # Lex code from $i. With $stop, stop before the `}` that closes an interpolation `{…}`.
 sub lex {
   my ($stop) = @_; my $out = ""; my $braces = 0;
@@ -44,13 +47,14 @@ sub lex {
       my $end = $j < $n ? $j + length $close : $n;
       $out .= $blank->(substr($s, $i, $end - $i)); $i = $end; next;
     }
-    if ($c eq "\"") {                         # string; `{…}` is lexed as code
+    if ($c eq "\"") {                         # string; `{…}` is code if it is interpolated
+      my $interp = $out =~ $interpolating;
       $out .= " "; $i++;
       while ($i < $n) {
         my $d = substr($s, $i, 1);
         if ($d eq "\\") { $out .= $blank->(substr($s, $i, 2)); $i += 2; next; }
         if ($d eq "\"") { $out .= " "; $i++; last; }
-        if ($d eq "{") {
+        if ($interp && $d eq "{") {
           $i++; my $code = lex(1);
           $out .= "{" . $code; if ($i < $n) { $out .= "}"; $i++; }
           next;

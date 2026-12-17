@@ -17,7 +17,8 @@ and `R.*`):
 - its axioms (`collectAxioms`) are the standard three only, so no `sorry`, native evaluation
   (`Lean.ofReduceBool`, `Lean.trustCompiler`) or project axiom reaches it, however it was spelled;
 - it has no `@[implemented_by]`, other than Lean's own: the `T.ctorIdx` that Lean generates for an
-  inductive type `T`, implemented by `T.ctorIdx._impl`;
+  inductive type `T`, implemented by `T.ctorIdx._impl`, recognised by both bodies
+  (`isGeneratedCtorIdx`);
 - every extern entry it has is a `standard` one whose symbol begins with one of the given
   prefixes: those of the backends whose readers run on the same modules (in CI, `asm_extern_` for
   phase0 and `vx_` for core's test backend). With no `--prefix`, no extern is allowed.
@@ -28,6 +29,29 @@ This is the gate; `scripts/audit.sh` is a fast textual pre-check of the sources.
 open Lean
 
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+/-- The body under all leading lambdas. -/
+partial def lambdaBody : Expr → Expr
+  | .lam _ _ b _ => lambdaBody b
+  | e => e
+
+/-- Whether `c` (`t.ctorIdx`) and `q` (`t.ctorIdx._impl`) are what Lean generates for the inductive
+`t` (`Lean.Meta.mkCtorIdx`), checked by their bodies, not their names (a module can turn the
+generation off with `genCtorIdx` and write both itself): `c` is `t.casesOn` whose alternatives
+return each constructor's index in order, and `q` is `getObjTagNat` of the last argument, the
+discriminant. -/
+def isGeneratedCtorIdx (env : Environment) (t c q : Name) : Bool := Id.run do
+  let some (.inductInfo info) := env.find? t | return false
+  let some (.defnInfo cd) := env.find? c | return false
+  let some (.defnInfo qd) := env.find? q | return false
+  let body := lambdaBody cd.value
+  unless body.getAppFn.isConstOf (mkCasesOnName t) do return false
+  let alts := body.getAppArgs.extract (body.getAppNumArgs - info.numCtors) body.getAppNumArgs
+  unless alts.size == info.numCtors && info.numCtors > 1 do return false
+  for h : i in [0:alts.size] do
+    unless lambdaBody alts[i] == mkRawNatLit i do return false
+  let impl := lambdaBody qd.value
+  return impl.isAppOfArity ``getObjTagNat 2 && impl.appArg! == .bvar 0
+
 /-- `--prefix P` options, then the rest. -/
 partial def prefixes : List String → List String × List String
   | "--prefix" :: p :: rest => let (ps, r) := prefixes rest; (p :: ps, r)
@@ -35,6 +59,8 @@ partial def prefixes : List String → List String × List String
 
 def main (args : List String) : IO UInt32 := do
   let (verifiedPrefixes, args) := prefixes args
+  if verifiedPrefixes.any (·.isEmpty) then
+    IO.eprintln "axiom-audit: an empty --prefix would allow every extern"; return 2
   let (roots, mods) := args.span (· != "--")
   let mods := mods.drop 1
   if roots.isEmpty || mods.isEmpty then
@@ -62,7 +88,7 @@ def main (args : List String) : IO UInt32 := do
         -- Lean's own: `T.ctorIdx` for an inductive `T`, which Lean generates (a declaration of
         -- that name written by hand would clash with it), implemented by `T.ctorIdx._impl`.
         let generated := match c with
-          | .str t "ctorIdx" => (env.find? t matches some (.inductInfo _)) && q == c.str "_impl"
+          | .str t "ctorIdx" => q == c.str "_impl" && isGeneratedCtorIdx env t c q
           | _ => false
         unless generated do report s!"has `@[implemented_by {q}]`"; bad := bad + 1
       if let some d := getExternAttrData? env c then
