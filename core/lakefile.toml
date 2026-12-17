@@ -1,0 +1,15 @@
+name = "verified_extern_core"
+defaultTargets = ["VerifiedExtern"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[lean_lib]]
+name = "VerifiedExtern"
+
+[[lean_lib]]
+name = "VerifiedExternTests"
+srcDir = "tests"
+globs = ["VerifiedExternTests.+"]

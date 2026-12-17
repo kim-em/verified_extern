@@ -21,6 +21,30 @@ jobs:
       - name: Forbidden-construct audit
         run: scripts/audit.sh && scripts/audit-selftest.sh
 
+  # The `core` package: the library alone, then the tests (which register a test-only backend).
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build the library
+        working-directory: core
+        run: lake build VerifiedExtern 2>&1 | tee build.log && ! grep -E '^warning:' build.log
+
+      - name: Build the tests
+        working-directory: core
+        run: lake build VerifiedExternTests 2>&1 | tee test.log && ! grep -E '^warning:' test.log
+
+      # Each `C prototype:` the tests expect is EmitC's declaration in the emitted C, verbatim.
+      - name: C prototypes against EmitC
+        run: scripts/check-emitc-prototypes.sh
+
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:
     runs-on: ubuntu-24.04

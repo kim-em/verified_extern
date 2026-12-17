@@ -1,0 +1,86 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedExternTests.TestBackend
+
+/-! # The attribute's shared checks, through the test backend: accepted declarations. -/
+
+open Lean VerifiedExtern VerifiedExternTests
+
+namespace VerifiedExternTests.Accept
+
+def add.prototype (a b : UInt64) : UInt64 := a + b
+theorem add.spec : TestImpl "vx_add" "scalar,scalar" "scalar" add.prototype := trivial
+@[verified_extern add.spec] def add := add.prototype
+
+/--
+info: VerifiedExternTests.Accept.add
+  symbol: vx_add
+  backend: VerifiedExternTests.test
+  signature: (UInt64, owned) × (UInt64, owned) → UInt64
+  ownership: [scalar, scalar] → scalar
+  C prototype: uint64_t vx_add(uint64_t, uint64_t);
+  spec: VerifiedExternTests.Accept.add.spec
+  prototype: VerifiedExternTests.Accept.add.prototype
+  module: VerifiedExternTests.Attr
+  test: "yes"
+-/
+#guard_msgs in #extern_info add
+
+-- The declaration is now an extern with the symbol, and the kernel still sees the prototype.
+run_meta do
+  unless getExternNameFor (← getEnv) `c ``add == some "vx_add" do throwError "not an extern"
+example : add = add.prototype := rfl
+
+/-- A borrowed object, an owned object, an erased proof, `Bool` and `Float32`. -/
+def mixed.prototype (a : UInt64) (b : @& ByteArray) (c : Array Nat) (_h : a = a) (d : Bool)
+    (e : Float32) : UInt8 :=
+  if d && e == 0 then (a.toUInt8 + b.size.toUInt8 + c.size.toUInt8) else 0
+theorem mixed.spec :
+    TestImpl "vx_mixed" "scalar,borrowed,owned,erased,scalar,scalar" "scalar" mixed.prototype :=
+  trivial
+@[verified_extern mixed.spec] def mixed := mixed.prototype
+
+/--
+info: VerifiedExternTests.Accept.mixed
+  symbol: vx_mixed
+  backend: VerifiedExternTests.test
+  signature: (UInt64, owned) × (obj, borrowed) × (obj, owned) × (lcErased, owned) × (UInt8, owned) × (Float32, owned) → UInt8
+  ownership: [scalar, borrowed, owned, erased, scalar, scalar] → scalar
+  C prototype: uint8_t vx_mixed(uint64_t, lean_object*, lean_object*, uint8_t, float);
+  spec: VerifiedExternTests.Accept.mixed.spec
+  prototype: VerifiedExternTests.Accept.mixed.prototype
+  module: VerifiedExternTests.Attr
+  test: "yes"
+-/
+#guard_msgs in #extern_info mixed
+
+/-- An object result; `Nat` is `tobj`. -/
+def push.prototype (a : Array UInt64) (n : Nat) : Array UInt64 := a.push n.toUInt64
+theorem push.spec : TestImpl "vx_push" "owned,owned" "owned" push.prototype := trivial
+@[verified_extern push.spec] def push := push.prototype
+
+/--
+info: VerifiedExternTests.Accept.push
+  symbol: vx_push
+  backend: VerifiedExternTests.test
+  signature: (obj, owned) × (tobj, owned) → obj
+  ownership: [owned, owned] → owned
+  C prototype: lean_object* vx_push(lean_object*, lean_object*);
+  spec: VerifiedExternTests.Accept.push.spec
+  prototype: VerifiedExternTests.Accept.push.prototype
+  module: VerifiedExternTests.Attr
+  test: "yes"
+-/
+#guard_msgs in #extern_info push
+
+/-- Eta-expanded definitions are accepted; a backend may state no ownership list. -/
+def sub.prototype (a b : UInt32) : UInt32 := a - b
+theorem sub.spec : TestImpl "vx_sub" "-" "-" sub.prototype := trivial
+@[verified_extern sub.spec] def sub (a b : UInt32) := sub.prototype a b
+
+run_meta do
+  unless getExternNameFor (← getEnv) `c ``sub == some "vx_sub" do throwError "not an extern"
+
+end VerifiedExternTests.Accept
