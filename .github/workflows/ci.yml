@@ -48,7 +48,9 @@ jobs:
       # Every declaration's axioms, overrides and extern entries; the must-fail fixtures fail it.
       - name: Semantic audit
         run: |
-          scripts/semantic-audit.sh core VerifiedExtern VerifiedExternTools VerifiedExternTests
+          scripts/semantic-audit.sh core --prefix vx_ VerifiedExtern VerifiedExternTools VerifiedExternTests | tee audit.log
+          # The tests (Lake srcDir `tests`) are among the audited modules.
+          grep -qE '^semantic-audit: .* VerifiedExternTests\.Attr( |$)' audit.log
           set +e
           (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
           rc=${PIPESTATUS[0]}

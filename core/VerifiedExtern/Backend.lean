@@ -22,13 +22,13 @@ meta initialize registerBackend { id := `LeanFFI.c, name := "c", head := ``LeanF
 ```
 
 The command records the registration in the module's own `.olean` (`backendRegExt`), with a token
-(the hash of the module's source), and defines `<id>.registrationToken` as that token for the
+(a hash of the module's source and its imports outside the toolchain, `registrationToken`), and defines `<id>.registrationToken` as that token for the
 initializer to register with. The attribute uses a callback only if the environment's artifact
 for its module records the same id, head and token, and the reader requires a recorded
 registration for each manifest's backend. The callback itself is per process: Lean runs a
 module's initializers once per process, by module name, so in a process that loads two builds of
 one backend module the callback is the first build's, and the token makes the second build's
-environment refuse it unless the two were built from the same source.
+environment refuse it unless the two were built from the same source and dependencies.
 
 and `@[verified_extern spec]` dispatches on the head constant of `spec`'s statement. Initializers of
 imported modules run when a module is elaborated, so the registry holds exactly the backends of
@@ -121,13 +121,30 @@ meta initialize backendRegExt : SimplePersistentEnvExtension (Name × Name × St
 `id.registrationToken`, the token the registration must carry. -/
 syntax (name := backendCmd) "verified_extern_backend " ident " for " ident : command
 
+/-- The registration token: a hash of the module's source and of every declaration imported from
+outside the toolchain (`Init`, `Std`, `Lean`, `Lake`; one process has one toolchain), by name,
+type and value where the value is visible. So two builds of a backend module get different tokens
+if its source or any visible part of its dependencies differs. A change only in a dependency's
+non-exposed body (a `module`'s private part) or compiled code does not change it. -/
+meta def registrationToken (env : Environment) (source : String) : UInt64 := Id.run do
+  let mut h := hash source
+  for idx in [0:env.header.moduleNames.size] do
+    let mod := env.header.moduleNames[idx]!
+    if [`Init, `Std, `Lean, `Lake].contains mod.getRoot then continue
+    h := mixHash h (hash mod)
+    for c in env.header.moduleData[idx]!.constants do
+      h := mixHash h (mixHash (hash c.name) c.type.hash)
+      if let some v := c.value? (allowOpaque := true) then h := mixHash h v.hash
+  return h
+
 open Elab Command in
 @[command_elab backendCmd] meta def elabBackendCmd : CommandElab := fun stx => do
   let id := stx[1].getId
   let head ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo stx[3]
-  let token := toString (hash (← getFileMap).source)
+  let token := toString (registrationToken (← getEnv) (← getFileMap).source)
   modifyEnv (backendRegExt.addEntry · (id, head, token))
-  let tokId := mkIdentFrom stx[1] (id ++ `registrationToken) (canonical := true)
+  -- At the registered id, whatever namespace the command is in.
+  let tokId := mkIdentFrom stx[1] (`_root_ ++ id ++ `registrationToken) (canonical := true)
   elabCommand (← `(public meta def $tokId : String := $(quote token)))
 
 /-- Whether `env`'s artifact for `b.module` records the registration of `b`: its id, head and

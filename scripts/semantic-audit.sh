@@ -41,5 +41,6 @@ while IFS= read -r -d '' f; do
   done
 done < "$list"
 [ "${#mods[@]}" -gt 0 ] || { echo "semantic-audit: no modules under $* in $rel" >&2; exit 2; }
+echo "semantic-audit: ${#mods[@]} modules: ${mods[*]}"
 cd "$dir"
 lake env lean --run "$here/AxiomAudit.lean" "${pre[@]}" "$@" -- "${mods[@]}"
