@@ -588,11 +588,14 @@ The selector:
     per-definition origins are unavailable; once they are, it prunes
     only definitions whose origins are all system occurrences, and the
     audit follows the producer's intake). At the `lvcc` level the
-    driver passes those proof-derived inputs (the exact AST, occurrence
-    data and settings the proof names) to the standalone checker, which
-    compares them canonically; the digest is only a lookup key, and an
-    object and record agreeing with each other do not establish that
-    equality. The
+    driver passes the proof's ordered post-intake unit list, with each
+    unit's options and tag, to the standalone checker, which compares it
+    canonically (kim-em/lean-verified-c-compiler#293's proof identity);
+    the digest is only a lookup key, and an object and record agreeing
+    with each other do not establish that equality. That checker accepts
+    different frozen inputs that give the same post-intake unit, so the
+    binder itself checks that each record's pre-intake AST and intake
+    inputs are its own frozen artifact's, where it relies on them. The
     reader extracts the source-model settings from the bound theorem
     (`LeanCImplements`' configuration argument) and the driver compares
     them with the manifest and with the effective ones in the unit
@@ -625,7 +628,10 @@ The selector:
     pass with evidence about a different caller, and covers the
     downstream uses of the weakened result as kim-em/lean-ffi-proofs#9's
     rule (which owns it) requires, transitively through every Lean
-    caller the result escapes to, or the binding is refused.
+    caller the result escapes to, or the binding is refused; the same
+    object-and-revision check applies to every downstream caller object
+    the evidence relies on, up to the point where the original result
+    contract is re-established, not only to the direct caller.
 
   It writes the checked image and `image.json`, which records the image's
   digest and the inventory of certificates and module artifacts the check
@@ -832,7 +838,12 @@ them this repository establishes and which remain assumptions.
     address passed through the environment to an `lvcc` unit, as an
     argument, a stored function pointer or a registered callback)
     unless the gate establishes that every indirect target stays in its
-    own partition or a checked bridge covers it. The same partition is used for `AreaAdmissible`, for
+    own partition or a checked bridge covers it. The same refusal applies
+    across the C–assembly boundary in an image that mixes C and
+    `asm_extern` routines at one C level: a runtime-supplied address
+    from C to an assembly extern, or back, is refused unless the gate
+    establishes it stays in its own backend, since kim-em/lean-ffi-proofs#9
+    excludes the ABI-and-memory bridge from these milestones. The same partition is used for `AreaAdmissible`, for
     startup and for `link` and `transport`;
   - `StartupOK` for the exact linked C unit list's static initialisers.
     The image check requires this proof for the unit list it links, and
