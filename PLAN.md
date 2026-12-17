@@ -652,7 +652,11 @@ The selector:
   theorem to the bound Lean function without being its dependencies,
   on the caller-safety evidence used for each selected caller of a
   safety-only entry (at both levels; it need not be a dependency of the
-  entry's own proofs),
+  entry's own proofs), on the separate evidence behind any reported
+  no-allocation claim of an ordinary binding (that every reachable
+  foreign contract reports or rules out otherwise unobserved
+  allocations) when it is supplied at the image gate rather than in the
+  entry certificate,
   and on the coverage proof the
   reader uses to show that live Lean calls meet the bound theorem's
   entry conditions (its scalar placement condition included), all
@@ -1001,11 +1005,14 @@ them this repository establishes and which remain assumptions.
     block in a bound unit unless its contract admits no callback into
     the units, at both levels (at `clang` too, since conformance to a
     contract that permits a callback does not establish the callback's
-    entry preconditions); at `lvcc` such a unit also waits for the
-    compiler's inline-assembly lowering and AbiMatch cases, which
-    kim-em/lean-verified-c-compiler#236 lists before its image corollary
-    admits it, so a source-admitted binding is not promised an image
-    guarantee before then;
+    entry preconditions); at `lvcc` the producer's stricter rule
+    applies: `toImage` requires memory-touching blocks to be absent
+    (kim-em/lean-verified-c-compiler#293, section 4) until both the
+    compiler's inline-assembly lowering and AbiMatch cases and #237's
+    shared-state extension of `AsmContract.allowed` land, so the `lvcc`
+    level refuses any bound unit with such a block until then, even one
+    whose contract admits no callback, and a source-admitted binding is
+    not promised an image guarantee before then;
   - inline assembly conforms to its declared `AsmContract`: forbidding
     callbacks does not show that the instructions keep the contract's
     memory and control-flow effects, which the compiler treats as
@@ -1442,7 +1449,12 @@ level for all of them.
    later repin to the frontend commit that completes milestone 16),
    since milestone 1 binds occurrence-bearing artifacts and #293's
    interim classifier can keep different definitions; this needs the
-   origins, not #236's source-parity exit; the PIE reader's
+   origins, not #236's source-parity exit. The frozen-path checks that
+   consume recorded source facts (a written GNU case range and the
+   like) protect the source-to-AST correspondence, outside the theorem,
+   so #293 does not gate the `lvcc` guarantee on them: replay runs the
+   checks the AST and intake inputs suffice for, and the rest follow
+   when the frontend records the facts; the PIE reader's
    support for foreign TLS (compiler milestone 9), because Lake's
    default executable link contains the Lean runtime's `PT_TLS`, even for
    a scalar extern; the checked Lake PIE profile, which needs the

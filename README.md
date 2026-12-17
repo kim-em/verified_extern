@@ -1,7 +1,10 @@
 # verified_extern
 
 `@[verified_extern spec]` binds a Lean declaration to a foreign implementation that is proved to
-compute it (given enough native stack at each call, a premise stated to users). A native `lake build` with the backend's facet wired in (`verified_extern.o` for C
+compute it (given enough native stack at each call, a premise stated to users; at the `lvcc`
+level, an image-checked binding without a stack-bound certificate can still end in a witnessed
+stack-exhaustion fault, with only a matching-prefix guarantee, which the certificate and the
+headroom premise together rule out). A native `lake build` with the backend's facet wired in (`verified_extern.o` for C
 externs, `asm_extern.o` for assembly ones, both in a mixed package) compiles exactly the proved
 implementation. A build of Lean artifacts only does not run the native facet, and a static archive
 (which a wired `lake build Lib:static` does build with the facet) does not establish final symbol
