@@ -284,10 +284,22 @@ how far the guarantee reaches.
   frontend elaborated). It needs `C.CImplements` and `c_exec` from
   `lean-verified-c-compiler` milestone 14, not `toImage`, the image
   check, PIE/PIC or the startup proof.
-- **`lvcc`**. The facet compiles the frozen AST with `lean-cc`, and the
-  image check carries the proof to the linked bytes through
-  `CImplements.toImage` (*The trust story*). It needs everything that
-  milestone 8 lists.
+- **`lvcc`**. The facet compiles the frozen AST with `lean-cc`. It comes in
+  two stages, by build level (decision 11):
+  - *object-built* (milestone 1b, early): `lean-cc`'s compile theorem
+    (`compile_refines`, `compile_no_stuck`) connects the C semantics to
+    the object's x86-64 code, so clang leaves the trusted base. The link,
+    the loader and the Lean runtime's interaction stay trusted, as at the
+    `clang` level. It needs only a stable way to compile one frozen unit
+    with its record, and that theorem stated for the unit
+    (kim-em/lean-verified-c-compiler#290), for units inside `lean-cc`'s
+    current language slices; the facet refuses the others.
+  - *image-checked* (milestone 8): the image check carries the proof to
+    the linked bytes through `CImplements.toImage` (*The trust story*). It
+    needs everything that milestone 8 lists. #290 asks for its narrow
+    needs (the PIE reader accepting the runtime's foreign `PT_TLS`, PIE
+    linking) to be scheduled independently of the compiler's optimisation
+    milestones.
 
 The selector:
 - a package option (in the lakefile, read by the facet) sets the default;
@@ -537,8 +549,9 @@ them this repository establishes and which remain assumptions.
 ## Milestones
 
 Milestones 1–7 are at the `clang` level, where *image-checked* for a C
-unit means the link audit and caller checks; milestone 8 adds the `lvcc`
-level for all of them.
+unit means the link audit and caller checks. Milestone 1b adds `lvcc`
+object-built for the units `lean-cc` compiles, and milestone 8 the `lvcc`
+level image-checked for all of them.
 
 0. **Phase 0: lean-cc into asm_extern.** One scalar C function compiled
    by `lean-cc -S` at a pinned compiler commit, read by `include_asm`, and
@@ -587,6 +600,19 @@ level for all of them.
      disagreements; a fixture for each check that must fail (wrong
      prototype, a non-standard axiom, an override in a later module, a
      mismatched symbol, a tampered object) fails the build.
+1b. **The `lvcc` compiler, object-built** (decision 11). `(compiler :=
+   lvcc)` makes the facet compile the unit with `lean-cc` instead of
+   clang, for units inside `lean-cc`'s current language slices, with no
+   change to their proofs. The manifest, `#extern_info` and the reader's
+   minimum level record it as before; *image-checked* at `lvcc` stays
+   milestone 8. Needs: from `lean-verified-c-compiler`, a stable way to
+   compile one frozen unit and get the object with a record tying it to
+   the AST, and `compile_refines`/`compile_no_stuck` stated for that unit
+   in the C semantics `C.CImplements` uses (kim-em/lean-verified-c-compiler#290).
+   Exit: the milestone 1 examples built with `lean-cc`, difftested with
+   zero disagreements, in a mixed image with a `clang` unit; a unit
+   outside `lean-cc`'s slices is refused with an error naming the
+   construct.
 2. **Borrowed objects** (phase 2). `borrowed` classification, the
    ownership check, the typedef lint, difftest on object arguments.
    Needs: `lean-ffi-proofs` milestone 2 (layouts and the borrowed-read
@@ -700,8 +726,8 @@ level for all of them.
    objects, each bound, image-checked and difftested, the threaded one
    with per-call ownership.
 
-8. **The `lvcc` level.** `lean-cc` as the facet's compiler, and the
-   image check's proof-to-bytes checks, for the externs of milestones
+8. **The `lvcc` level, image-checked.** The image check's proof-to-bytes
+   checks for `lean-cc`'s units, for the externs of milestones
    1–7, with no change to their proofs. Needs:
    `lean-verified-c-compiler` milestone 6 (PIE; Lake links PIE, then PIC
    for milestone 6's shared objects) and milestone 14's compile-AST API,
@@ -718,6 +744,6 @@ level for all of them.
 
 ## Definition of done
 
-- Milestones 0–8 complete with their exit criteria.
+- Milestones 0–8, 1b included, complete with their exit criteria.
 - `docs/TRUST.md` and `README.md` (how to write, prove, bind, build,
   check and ship an extern) are complete.
