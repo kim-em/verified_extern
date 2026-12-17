@@ -23,8 +23,7 @@ The smallest example is a function that doubles a {name}`UInt64`, with its C wri
 It is one of the C backend's examples, built and difftested with the backend:
 
 ```leanFile "c/examples/Examples/Double.lean" (name := "Double.lean")
-/-! Doubling a word, in C written inline (`inline_c`), bound to its Lean definition. The unit's
-quoted include, `double.h`, resolves relative to this module's directory.
+/-! Doubling a word, in C written inline (`inline_c`), bound to its Lean definition.
 
 STAND-IN proof: `LeanCImplements` states nothing yet (decision 9 a). -/
 
@@ -32,11 +31,10 @@ namespace Examples.Double
 
 def double.prototype (x : UInt64) : UInt64 := x + x
 
-def unit : CFrontend.FrozenUnit := inline_c r#"
+def unit := inline_c r#"
 #include <stdint.h>
-#include "double.h"
 
-uint64_t vx_double(uint64_t x) { return VX_DOUBLE(x); }
+uint64_t vx_double(uint64_t x) { return x + x; }
 "#
 
 theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_double" double.prototype := trivial
@@ -46,14 +44,6 @@ theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_double" double.prototyp
 end Examples.Double
 ```
 
-The unit includes a header next to the Lean file:
-
-```cFile "c/examples/Examples/double.h" (name := "double.h")
-/* `Examples.Double`'s inline unit includes this file by a quoted include, which the facet resolves
-   relative to the module's source directory. */
-#define VX_DOUBLE(x) ((x) + (x))
-```
-
 ```lean -show
 open Examples.Double
 ```
@@ -61,15 +51,15 @@ open Examples.Double
 The example has four declarations:
 
  1. the _prototype_, an ordinary Lean function that says what {name}`double` means;
- 2. the _unit_, C source written inline and frozen into a Lean value by `inline_c`;
+ 2. the _unit_, a C unit written inline with `inline_c`;
  3. the _spec_, a theorem that the C function `vx_double` of the unit computes the prototype;
  4. the _attribute_, which defines {name}`double` as the prototype and binds `vx_double` as its
     compiled code.
 
 The kernel sees {lean}`double = double.prototype`.
-The compiled program calls `vx_double`, which the build compiles with clang from the frozen bytes
-of the unit.
-A unit can also be a C file next to the Lean file, frozen with `include_c "f.c"`.
+The compiled program calls `vx_double`, which the build compiles with clang from the C unit's
+bytes, recorded when the module is elaborated.
+A C unit can also be a file next to the Lean file, read with `include_c "f.c"`.
 
 *The proof is a placeholder.*
 Here {name}`LeanFFI.LeanCImplements` is a stand-in that states nothing, so `trivial` proves it.
@@ -82,7 +72,7 @@ This manual tracks a draft of the C backend.
 
 # The consumer's lakefile
 
-The `verified_extern.o` facet compiles each module's frozen unit with clang.
+The `verified_extern.o` facet compiles each module's C unit with clang.
 A package that binds C requires `verified_extern_c`, and adds the facet to the native facets of
 each library whose modules bind C:
 
@@ -108,7 +98,7 @@ namespace Manual.FirstExample.Lvcc
 
 def double.prototype (x : UInt64) : UInt64 := x + x
 
-def unit : CFrontend.FrozenUnit := inline_c r#"
+def unit := inline_c r#"
 #include <stdint.h>
 
 uint64_t vx_double(uint64_t x) { return x + x; }
@@ -127,7 +117,7 @@ end Manual.FirstExample.Lvcc
 
 *`lvcc` is planned (milestone 8), not available*: the draft backend refuses it, as shown.
 
-The proof is the same at both levels: `LeanCImplements`, a statement about the frozen C unit in
+The proof is the same at both levels: `LeanCImplements`, a statement about the C unit in
 `lean-verified-c-compiler`'s C semantics.
 The levels differ in how the object is built and how far the guarantee reaches:
 

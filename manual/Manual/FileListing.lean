@@ -27,7 +27,7 @@ that a change to the file rebuilds the chapters that show it.
 `` ```fileListing "lakefile.lean" `` shows its contents as a file of that name, highlighted as
 Lean but not elaborated (used for lakefiles, whose commands are Lake's).
 
-`` ```cFile "c/examples/Examples/double.h" (name := "double.h") `` shows a C file of the
+`` ```cFile "c/examples/Examples/fnv1a.c" (name := "fnv1a.c") `` shows a C file of the
 repository, not highlighted. Like `leanFile`, it must match the file and the file must be an
 input of the library; the tab links to the file on GitHub. -/
 
