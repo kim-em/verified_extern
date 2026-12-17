@@ -35,7 +35,8 @@
 #   - for an `lvcc` unit, on a scratch copy of the difftest's request: an AST record changed after
 #     the facet checked it; a tampered record whose new digest the facet record is edited to give
 #     (lean-cc's own check refuses it); another unit's record for the object (a record that does not
-#     match its object); and a lean-cc other than the one that compiled the unit.
+#     match its object); a lean-cc other than the one that compiled the unit; a facet record that
+#     names `clang` for an `lvcc` binding (a compiler downgrade); and `-rdynamic` with an `lvcc` unit.
 # The attribute's and the facet's must-fail fixtures (among them a non-standard axiom, an
 # override in a later module and a mismatched symbol) are scripts/c-backend.sh's.
 # Exit status: 0 if every check passes, 1 otherwise.
@@ -119,7 +120,7 @@ else fail "the replay refused a changed image, but not with \`$want\`:"; printf 
 cp "$tmp/demo.orig" "$tmp/demo/elf/c_examples_demo"
 
 # MUST FAIL: a unit object changed after the facet compiled it (a changed copy in its place).
-o=$(grep -o '"[^"]*/Examples\.Fnv1a/verified_extern\.o"' "$tmp/demo/request.json" | head -n 1 | tr -d '"')
+o=$(grep -o '"[^"]*/Examples\.Fnv1a/[0-9a-f-]*/verified_extern\.o"' "$tmp/demo/request.json" | head -n 1 | tr -d '"')
 cp "$o" "$tmp/fnv1a.o"
 printf '\0' >> "$tmp/fnv1a.o"
 sed "s|\"$o\"|\"$tmp/fnv1a.o\"|" "$tmp/demo/request.json" > "$tmp/tampered.json"
@@ -243,6 +244,10 @@ elif kind == "mismatch":
     _, other = unit("Examples.Rotl")
     rec["lvcc"]["record"] = other["lvcc"]["record"]
     rec["lvcc"]["recordSha256"] = other["lvcc"]["recordSha256"]
+elif kind == "downgrade":
+    rec["compiler"] = "clang"
+elif kind == "rdynamic":
+    req["exeOnlyLinkArgs"] = ["-rdynamic"]
 elif kind == "leancc":
     copy = f"{tmp}/lean-cc"
     shutil.copyfile(req["leanCc"]["path"], copy)
@@ -258,7 +263,9 @@ PY
 for spec in "changed:the AST record $tmp/mix.vcc.json of \`Examples.Mix\` does not have the SHA-256 its facet recorded" \
     "tampered:lean-cc refuses the AST record $tmp/mix.vcc.json for the unit object" \
     "mismatch:lean-cc refuses the AST record" \
-    "leancc:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`"; do
+    "leancc:the lean-cc $tmp/lean-cc is not the one that compiled the unit of \`Examples.Mix\`" \
+    "downgrade:the manifest of \`Examples.Mix.mix\` selects the compiler \`lvcc\`, but the facet compiled the unit of \`Examples.Mix\` with \`clang\`" \
+    "rdynamic:the link exports its symbols (\`-rdynamic\`, for \`supportInterpreter\`), but the unit of \`Examples.Mix\` is compiled by lean-cc"; do
   kind=${spec%%:*}; want=${spec#*:}
   lvccedit "$kind"
   if out=$("$checker" "$tmp/lvcc-$kind.json" 2>&1); then fail "the checker accepted an lvcc unit with a $kind record"

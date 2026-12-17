@@ -5,8 +5,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedExternC
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): an `lvcc` unit that includes
-`lean.h`, which clang reads but `lean-cc` (at the pin) does not: `lean.h`'s allocator header uses
-attributes outside its slices. -/
+`lean.h`. After clang's preprocessing, `lean.h` leaves `#pragma clang diagnostic` lines in the
+snapshot, a directive lean-cc would read itself, so the facet refuses the snapshot before lean-cc
+runs. (Read by lean-cc directly, `lean.h` is not inside its slices either: its `LEAN_CASSERT`
+gives `[parse.empty-declaration]`.) -/
 
 namespace RejectLvcc.LeanHeader
 

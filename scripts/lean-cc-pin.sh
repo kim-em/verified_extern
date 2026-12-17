@@ -8,7 +8,12 @@
 # changed), and installs it at the one path the `verified_extern.o` facet reads:
 #
 #   c/.lake/lean-cc/<rev>/lean-cc        the executable (mode 0555)
-#   c/.lake/lean-cc/<rev>/pin.json       {"rev", "sha256", "toolchain", "version"}
+#   c/.lake/lean-cc/<rev>/pin.json       {"rev", "tree", "sha256", "toolchain", "version"}
+#
+# This script and the installation it writes are a trusted provisioning boundary: the binary is
+# trusted to be the build of that commit because this script built it (trust on build). The facet
+# detects a binary changed after installation (its digest is not `pin.json`'s), not a binary and
+# `pin.json` replaced together, and nothing checks the binary against the commit itself.
 #
 # The facet takes no path or variable for `lean-cc`: it runs that file only, after checking that
 # `pin.json` names the commit of `c/lean-cc-rev` and that the file's SHA-256 is `pin.json`'s, and
@@ -39,7 +44,9 @@ esac
 dest="$root/c/.lake/lean-cc/$rev"
 
 verify() {
-  [ -f "$dest/lean-cc" ] && [ -f "$dest/pin.json" ] || return 1
+  # A regular, executable file, not a symbolic link (the facet refuses one).
+  [ -f "$dest/lean-cc" ] && [ ! -L "$dest/lean-cc" ] && [ -x "$dest/lean-cc" ] || return 1
+  [ -f "$dest/pin.json" ] && [ ! -L "$dest/pin.json" ] || return 1
   local want got pinrev
   want=$(jq -r .sha256 "$dest/pin.json")
   pinrev=$(jq -r .rev "$dest/pin.json")
@@ -52,13 +59,14 @@ if verify; then
   exit 0
 fi
 if [ "$check" = 1 ]; then
-  echo "lean-cc-pin: no lean-cc at $rev in $dest; run scripts/lean-cc-pin.sh" >&2
+  echo "lean-cc-pin: no usable lean-cc at $rev in $dest (a regular executable file with a matching pin.json); run scripts/lean-cc-pin.sh" >&2
   exit 1
 fi
 
 # The build, in a scratch directory outside /tmp (RAM on shared hosts).
 work=$(mktemp -d "${VX_SCRATCH:-/var/tmp}/lean-cc-pin.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+rm -rf "$dest"
 if [ -d "$repo" ]; then
   git clone --quiet --shared --no-checkout "$repo" "$work/src"
 else
@@ -66,18 +74,22 @@ else
 fi
 git -C "$work/src" -c advice.detachedHead=false checkout --quiet "$rev"
 [ "$(git -C "$work/src" rev-parse HEAD)" = "$rev" ] || { echo "lean-cc-pin: checkout failed" >&2; exit 1; }
-toolchain="$(tr -d '\n' < "$work/src/lean-toolchain")"
-# Unset what would change which compiler builds lean-cc or how.
-(cd "$work/src" && env -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN lake build lean-cc)
+toolchain="$(tr -d '[:space:]' < "$work/src/lean-toolchain")"
+tree="$(git -C "$work/src" rev-parse "$rev^{tree}")"
+# Unset what would change which compiler builds lean-cc or how, and select the commit's own
+# toolchain explicitly (an `ELAN_TOOLCHAIN` override would otherwise win over its lean-toolchain).
+(cd "$work/src" && env -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u ELAN_TOOLCHAIN \
+  lake "+$toolchain" build lean-cc)
 exe="$work/src/.lake/build/bin/lean-cc"
 version="$("$exe" --version | head -n 1)"
 mkdir -p "$dest"
-rm -f "$dest/lean-cc" "$dest/pin.json"
 cp "$exe" "$dest/lean-cc.tmp"
 chmod 0555 "$dest/lean-cc.tmp"
 mv "$dest/lean-cc.tmp" "$dest/lean-cc"
 sha=$(sha256sum "$dest/lean-cc" | cut -d' ' -f1)
-jq -n --arg rev "$rev" --arg sha256 "$sha" --arg toolchain "$toolchain" --arg version "$version" \
-  '{rev: $rev, sha256: $sha256, toolchain: $toolchain, version: $version}' > "$dest/pin.json"
+jq -n --arg rev "$rev" --arg tree "$tree" --arg sha256 "$sha" --arg toolchain "$toolchain" \
+  --arg version "$version" \
+  '{rev: $rev, tree: $tree, sha256: $sha256, toolchain: $toolchain, version: $version}' \
+  > "$dest/pin.json"
 verify || { echo "lean-cc-pin: the installed lean-cc does not verify" >&2; exit 1; }
 echo "lean-cc-pin: installed lean-cc at $rev in $dest ($sha)"

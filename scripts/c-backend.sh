@@ -32,10 +32,14 @@
 #   allowlist (`CRejectFlags`). The image-level fixtures are scripts/c-image.sh's.
 # - The `lvcc` must-fail fixtures: the facet of `CRejectLvcc` refuses a unit outside lean-cc's slices
 #   (a thread-local object, with lean-cc's error naming it), a unit that includes `lean.h`, and a
-#   unit whose bindings select two compilers; and a wrong pin (an installation whose `pin.json`
+#   unit whose bindings select two compilers, and a snapshot naming an identifier lean-cc could
+#   predefine (`__PIE__`); an executable with `supportInterpreter` (`-rdynamic`) that links an
+#   `lvcc` binding is refused at the link; and a wrong pin (an installation whose `pin.json`
 #   gives another digest, or another commit) is refused before lean-cc runs.
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
-#   that includes a sibling named `unit.c`, and `__FILE__` and `__BASE_FILE__` under the unit's name.
+#   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, and
+#   an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing decide differently
+#   (`Accept.LvccView`: lean-cc compiles clang's branch).
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -125,7 +129,7 @@ elif has "$out" "$want"; then echo "c-backend: --min-level lvcc refuses Examples
 else fail "--min-level lvcc refused Examples.Fnv1a, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 
 # `--no-build`: the facet is never up to date, and fails before touching its outputs.
-o=.lake/build/verified_extern/Examples.Fnv1a/verified_extern.o
+o=.lake/build/verified_extern/Examples.Fnv1a/unit.json
 before=$(stat -c %Y.%i "$o")
 rc=0; out=$(lake build --no-build Examples:static 2>&1) || rc=$?
 if [ "$rc" -eq 3 ] && has "$out" "verified_extern: the \`verified_extern.o\` facet of \`Examples.Fnv1a\` runs on every build and is never up to date; a build is required"; then
@@ -229,18 +233,27 @@ if out=$(LAKE_ARTIFACT_CACHE=false lake build CRejectLvcc:static 2>&1); then
 else
   for want in \
       "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.ThreadLocal.unit\` of \`RejectLvcc.ThreadLocal\` (the \`lvcc\` compiler takes units inside lean-cc's current language slices only)" \
-      "thread_local.c:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
-      "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\`" \
+      "<stdin>:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
+      "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the directive \`#pragma clang diagnostic push\`" \
+      "verified_extern: the C unit \`RejectLvcc.Reserved.unit\` of \`RejectLvcc.Reserved\` uses, after clang's preprocessing, the identifier \`__PIE__\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: \`RejectLvcc.Mixed\` binds symbols of its C unit with the compilers [clang, lvcc]" \
       ; do
     if has "$out" "$want"; then echo "c-backend: CRejectLvcc: refused with \`$want\`"
     else fail "CRejectLvcc failed, but not with \`$want\`"; fi
   done
-  for m in ThreadLocal LeanHeader Mixed; do
+  for m in ThreadLocal LeanHeader Mixed Reserved; do
     has "$out" "- verified_extern_c/RejectLvcc.$m:verified_extern.o" ||
       fail "CRejectLvcc: the facet of RejectLvcc.$m did not fail"
   done
 fi
+
+# An `lvcc` binding in a link with exported symbols (`supportInterpreter`: Lake's `-rdynamic`):
+# refused before the linker runs. A throwaway build.
+want="verified_extern: the link of \`Flags.LvccInterp\` exports its symbols (an executable with \`supportInterpreter\`, which Lake links with \`-rdynamic\`, or a shared library), but \`Examples.Mix.mix\` (\`vx_mix\`, in \`Examples.Mix\`) is an \`lvcc\` binding"
+if out=$(LAKE_ARTIFACT_CACHE=false lake build c_reject_lvcc_interp 2>&1); then
+  fail "c_reject_lvcc_interp linked"
+elif has "$out" "$want"; then echo "c-backend: an lvcc binding in a link with exported symbols: refused"
+else fail "c_reject_lvcc_interp failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 
 # A wrong pin: the installation's `pin.json` gives another digest, or another commit (edited in
 # place, and restored on exit). The facet refuses before lean-cc runs. A throwaway build.
@@ -269,7 +282,7 @@ lake build Examples.Mix:verified_extern.o >/dev/null 2>&1 || fail "Examples.Mix 
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lvcc_view; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done

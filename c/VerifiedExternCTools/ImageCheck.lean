@@ -25,7 +25,8 @@ does the rest (PLAN.md, *Merged image check and replay*):
    (the bindings of every linked module, as the reader accepted them) gives its module, and the
    compiler (`clang` or `lvcc`) that the manifests of those bindings select; it defines no global
    symbol other than those, each once as a function, and refers to no verified symbol. Every linked
-   module with a C binding must have its unit object linked. For an `lvcc` unit (milestone 1b), its
+   module with a C binding must have its unit object linked. A link with `-rdynamic` may have no
+   `lvcc` unit (its symbols would be exported). For an `lvcc` unit (milestone 1b), its
    AST record must have the digest the facet recorded, and the pinned `lean-cc` (named by the
    request, with the digest the facet recorded) must accept it for the object again
    (`--check-ast-record`), printing the unit digest the facet recorded.
@@ -395,6 +396,14 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let exeOnly ← lift "the request" (req.getObjValAs? (Array String) "exeOnlyLinkArgs")
   unless exeOnly == #[] || exeOnly == #["-rdynamic"] do
     fail s!"the executable's own link arguments are {exeOnly.toList}, not Lake's"
+  -- lean-cc cannot give the verified symbols hidden visibility, so `-rdynamic` would export them.
+  if exeOnly == #["-rdynamic"] then
+    let isLvcc (info : List (String × Json)) : Bool :=
+      match info.lookup "compiler" with | some (.str "lvcc") => true | _ => false
+    if let some ((m, _, _, _), _) := (units.zip unitInfo).find? (isLvcc ·.2) then
+      fail s!"the link exports its symbols (`-rdynamic`, for `supportInterpreter`), but the unit \
+        of `{m}` is compiled by lean-cc (`lvcc`), which cannot give its verified symbols hidden \
+        visibility"
   -- The toolchain's own link flags (Lake's `LeanInstall.ccLinkFlags` for its bundled `clang`),
   -- from the runtime this checker is linked with, which is the pinned toolchain's (checked above).
   let toolchainArgs := #["-L", (System.FilePath.mk sysroot / "lib" / "lean").toString] ++
