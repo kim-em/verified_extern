@@ -14,7 +14,10 @@
 The backend-independent part of milestone 1's `core` (#3, merged 2026-12-17): the attribute,
 the backend registry, IR-signature classification, the manifest, `#extern_info` and the reader,
 exercised through a test backend, with must-fail fixtures for the attribute and the reader. The C
-backend, the facet, the merged image check and difftest wait on the producers below.
+backend, the facet and the merged image check wait on the producers below. The compiler selector
+(#10) and the scalar difftest (this PR: every scalar binding of the tests is called against its
+compiled prototype on edge and random inputs, and a wrong one is caught; object arguments and the RC
+check wait on the C backend) are done.
 `docs/TRUST.md` (#4) is a first draft covering milestone 0 and the core.
 
 ## Milestone 0: lean-cc into asm_extern
