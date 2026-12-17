@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Forbidden-construct audit
+        run: scripts/audit.sh
+
+  # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
+  phase0:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: phase0/.lake/packages
+          key: phase0-packages-${{ runner.os }}-${{ hashFiles('phase0/lean-toolchain', 'phase0/lake-manifest.json') }}
+
+      # Our modules build with `warningAsError`; any warning outside the dependencies' sources fails.
+      - name: Build
+        working-directory: phase0
+        run: |
+          lake build Phase0 2>&1 | tee build.log
+          if grep -E '^warning:' build.log | grep -vE '^warning: (Kraken|IEEEFloat|X86Float)/'; then
+            echo "::error::unexpected warnings in the build"
+            exit 1
+          fi
+
+      # lean-cc at the commit in phase0/lean-cc-rev, built from source.
+      - name: Cache lean-cc
+        id: leancc
+        uses: actions/cache@v4
+        with:
+          path: lean-cc
+          key: lean-cc-${{ hashFiles('phase0/lean-cc-rev') }}
+
+      - name: Build lean-cc
+        if: steps.leancc.outputs.cache-hit != 'true'
+        run: |
+          git clone --quiet https://github.com/kim-em/lean-verified-c-compiler lvcc
+          git -C lvcc checkout --quiet "$(cat phase0/lean-cc-rev)"
+          (cd lvcc && lake build lean-cc)
+          mkdir -p lean-cc && cp lvcc/.lake/build/bin/lean-cc lean-cc/
+          rm -rf lvcc
+
+      # mix.s is lean-cc's output, unedited, and mix.normalised.s is normalise.sh's rewrite of it.
+      - name: Regenerate the assembly byte-identically
+        run: |
+          LEAN_CC="$PWD/lean-cc/lean-cc" phase0/Phase0/regenerate.sh
+          phase0/Phase0/normalise.sh
+          git diff --exit-code -- phase0/Phase0/mix.s phase0/Phase0/mix.normalised.s
