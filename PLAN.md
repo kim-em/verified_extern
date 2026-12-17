@@ -588,9 +588,13 @@ The selector:
     per-definition origins are unavailable; once they are, it prunes
     only definitions whose origins are all system occurrences, and the
     audit follows the producer's intake). At the `lvcc` level the
-    driver passes the proof's ordered post-intake unit list, with each
-    unit's options and tag, to the standalone checker, which compares it
-    canonically (kim-em/lean-verified-c-compiler#293's proof identity);
+    driver passes the proof's ordered inputs (the post-intake programs
+    and semantic settings, not build-specific tags) to the standalone
+    checker, which forms the tagged list from the records, validates the
+    tags against placement and compares the rest canonically
+    (kim-em/lean-verified-c-compiler#293's proof identity, section 6), so
+    a certificate is reused in another package namespace without a new
+    proof;
     the digest is only a lookup key, and an object and record agreeing
     with each other do not establish that equality. That checker accepts
     different frozen inputs that give the same post-intake unit, so the
@@ -654,9 +658,10 @@ The selector:
   safety-only entry (at both levels; it need not be a dependency of the
   entry's own proofs), on the separate evidence behind any reported
   no-allocation claim of an ordinary binding (that every reachable
-  foreign contract reports or rules out otherwise unobserved
-  allocations) when it is supplied at the image gate rather than in the
-  entry certificate,
+  foreign contract rules out otherwise unobserved allocations, and the
+  proof for any allocator defined in a verified unit, whose calls are
+  not trace events) when it is supplied at the image gate rather than in
+  the entry certificate,
   and on the coverage proof the
   reader uses to show that live Lean calls meet the bound theorem's
   entry conditions (its scalar placement condition included), all
@@ -878,13 +883,16 @@ them this repository establishes and which remain assumptions.
     `docs/PROFILE.md` there), so at the `lvcc` level such signatures are
     refused until the compiler's theorem or the image check covers the
     extension (a `[from verified_extern]` request). That covers registers and addresses, not the shared memory
-    behind them. The live shared-memory correspondence is a separate,
-    trusted premise: that the memory at those addresses matches the
-    source entry state AbiMatch relates (each object a live block of
-    its extent, heap-backed objects with the allocator provenance
-    `lean-ffi-proofs` assumes), part of Lean's runtime premise
-    (`LeanEnv.topLevel`), not proved here; representing such blocks in
-    the compiler model does not establish that live callers meet it.
+    behind them. The match between the modelled target's shared bytes
+    after the entry's operations and the source entry state is part of
+    the theorem: kim-em/lean-verified-c-compiler#293 (section 4) puts it
+    in the continuation invariant established from matching startup.
+    What stays a trusted premise is that Lean's runtime supplies live
+    objects of the stated extent and provenance (each object a live
+    block of its extent, heap-backed objects with the allocator
+    provenance `lean-ffi-proofs` assumes), part of Lean's runtime
+    premise (`LeanEnv.topLevel`); representing such blocks in the
+    compiler model does not establish that live callers meet it.
     Entry coverage, which is proved, must also give provenance to child
     pointers. Existing rules give it where the pointee is already
     announced and exposed, and tagged immediates (an `Array UInt8`'s
@@ -1499,7 +1507,10 @@ level for all of them.
    the milestone 3 ByteArray map (whose `lean_alloc_sarray` keeps a
    panic-branch string literal), the compiler's verified string-literal
    lowering, which the `clang` exit does not need (it uses the
-   source-only admission, `lean-ffi-proofs` milestone 3). Exit: the milestone 1–7 examples at the
+   source-only admission, `lean-ffi-proofs` milestone 3); and, for
+   milestone 3's object-result fixtures, the compiler's verified
+   bit-field lowering (`lean_set_st_header`'s stores; the source exits
+   need only their admission, lean-ffi-proofs#9). Exit: the milestone 1–7 examples at the
    `lvcc` level, image-checked and replayed, including a mixed image with
    one `clang` and one `lvcc` unit, and a mixed-level shared library
    that runs both checks before Lake loads it, on a fresh link and on a
