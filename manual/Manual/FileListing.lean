@@ -4,22 +4,38 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VersoManual
 
-/-! # File cards
+/-! # File listings
 
-Ported from `asm_extern`'s manual (`manual/Manual/FileListing.lean`), the C variant only.
+Ported from `asm_extern`'s manual (`manual/Manual/FileListing.lean`), with a C variant.
 
-`` ```cFile "c/examples/Examples/fnv1a.c" (name := "fnv1a.c") `` shows a C file of the repository as a
-shaded box with the file's name on a tab above it, linked to the file on GitHub. The block's
-contents must be the file's: if they differ, the build fails and shows the file, so the manual
-cannot drift from it.
+Three code blocks show a file the reader creates, as a shaded box with the file's name on a tab
+above it.
 
-The file must be an input of the `Manual` library (`requireInput`): an `input_file` of
-`manual/lakefile.lean` that the library lists in `needs`, so that a change to the file rebuilds
-the chapters that show it. -/
+`` ```leanFile "c/examples/Examples/Double.lean" (name := "Double.lean") `` shows a Lean
+file of the repository that a test builds. The block's contents are the file's body: everything
+after its header (`module`, `import` and `public import` lines, `public section`, and blank
+lines), with the copyright comment dropped. The body is elaborated like a `lean` block, in the
+current scope of the chapter, so it has hovers and later blocks can use its declarations. The
+header lines, which cannot be elaborated inside a document, are highlighted but not elaborated.
+The block must match the file: if it does not, the build fails and shows the file's body, so the
+manual cannot drift from the tested file. The tab links to the file on GitHub.
+
+A block that reads a file of the repository requires it to be an input of the `Manual` library
+(`requireInput`): an `input_file` of `manual/lakefile.lean` that the library lists in `needs`, so
+that a change to the file rebuilds the chapters that show it.
+
+`` ```fileListing "lakefile.lean" `` shows its contents as a file of that name, highlighted as
+Lean but not elaborated (used for lakefiles, whose commands are Lake's).
+
+`` ```cFile "c/examples/Examples/double.h" (name := "double.h") `` shows a C file of the
+repository, not highlighted. Like `leanFile`, it must match the file and the file must be an
+input of the library; the tab links to the file on GitHub. -/
 
 open Lean
 open Verso Doc Elab ArgParse Output Html
 open Verso.Genre.Manual
+open Verso.Genre.Manual.InlineLean
+open SubVerso.Highlighting
 
 namespace Manual.FileListing
 
@@ -28,6 +44,94 @@ def repoUrl : String := "https://github.com/kim-em/verified_extern"
 
 /-- The branch the tabs link to. -/
 def repoRef : String := "main"
+
+/-! ## Highlighting without elaboration -/
+
+/-- The words highlighted as keywords: Lean's header and command words, and Lake's. -/
+def keywords : List String :=
+  ["module", "public", "import", "section", "open", "namespace", "end", "def", "theorem", "where",
+   "fun", "if", "then", "else", "do", "let", "package", "require", "from", "git", "lean_lib",
+   "lean_exe", "module_data", "input_dir", "extern_lib", "target"]
+
+/-- Whether `c` may continue an identifier (dots join the parts of a name). -/
+def isIdChar (c : Char) : Bool := c.isAlphanum || c == '_' || c == '.' || c == '\'' || c == '!'
+  || c == '?'
+
+/-- Highlights Lean source by its tokens alone: keywords, string literals, numbers, comments,
+module names after `import`, and punctuation. Nothing is elaborated, so there are no hovers. -/
+partial def lexLean (s : String) : Highlighted := Id.run do
+  let cs := s.toList.toArray
+  let n := cs.size
+  let str (i j : Nat) : String := String.ofList (cs.extract i j).toList
+  let mut out : Array Highlighted := #[]
+  let mut i := 0
+  let mut afterImport := false
+  while i < n do
+    let c := cs[i]!
+    if c == '-' && cs[i+1]? == some '-' then
+      let mut j := i + 2
+      while j < n && cs[j]! != '\n' do j := j + 1
+      out := out.push (.token ⟨.commentDelim, "--"⟩)
+      out := out.push (.token ⟨.lineComment, str (i + 2) j⟩)
+      i := j
+    else if c == '"' then
+      let mut j := i + 1
+      while j < n && cs[j]! != '"' do
+        j := if cs[j]! == '\\' then j + 2 else j + 1
+      let stop := min (j + 1) n
+      out := out.push (.token ⟨.str (some (str (i + 1) (stop - 1))) false, str i stop⟩)
+      i := stop
+    else if c.isDigit then
+      let mut j := i + 1
+      while j < n && (cs[j]!.isAlphanum || cs[j]! == '_') do j := j + 1
+      out := out.push (.token ⟨.num none none, str i j⟩)
+      i := j
+    else if c.isAlpha || c == '_' || c == '`' then
+      let mut j := i + 1
+      while j < n && isIdChar cs[j]! do j := j + 1
+      let w := str i j
+      if afterImport then
+        out := out.push (.token ⟨.moduleName w.toName, w⟩)
+        afterImport := false
+      else if keywords.contains w then
+        out := out.push (.token ⟨.keyword none none none, w⟩)
+        afterImport := w == "import"
+      else
+        out := out.push (.text w)
+      i := j
+    else if c == '@' && cs[i+1]? == some '[' then
+      out := out.push (.token ⟨.bracket none none none, "@["⟩)
+      i := i + 2
+    else if c == '#' && cs[i+1]? == some '[' then
+      out := out.push (.token ⟨.bracket none none none, "#["⟩)
+      i := i + 2
+    else if c == ':' && cs[i+1]? == some '=' then
+      out := out.push (.token ⟨.delim none none none, ":="⟩)
+      i := i + 2
+    else if c == '=' && cs[i+1]? == some '>' then
+      out := out.push (.token ⟨.delim none none none, "=>"⟩)
+      i := i + 2
+    else if "()[]{}⟨⟩".contains c then
+      out := out.push (.token ⟨.bracket none none none, c.toString⟩)
+      i := i + 1
+    else if c == ',' then
+      out := out.push (.token ⟨.separator none none none, ","⟩)
+      i := i + 1
+    else if c == ':' then
+      out := out.push (.token ⟨.delim none none none, ":"⟩)
+      i := i + 1
+    else if "/+*<>=|&^".contains c then
+      out := out.push (.token ⟨.operator none none none, c.toString⟩)
+      i := i + 1
+    else
+      out := out.push (.text c.toString)
+      i := i + 1
+  -- Merge adjacent text.
+  let merged := out.foldl (init := #[]) fun acc h =>
+    match acc.back?, h with
+    | some (.text a), .text b => acc.pop.push (.text (a ++ b))
+    | _, _ => acc.push h
+  return .seq merged
 
 /-! ## The box -/
 
@@ -71,6 +175,7 @@ def css : String := r#"
   padding: 0.6rem 0.9rem;
   overflow-x: auto;
 }
+.file-listing > .file-body > .hl.lean.block,
 .file-listing > .file-body > pre {
   margin: 0;
 }
@@ -98,15 +203,31 @@ block_extension Block.fileListing (name : String) (url : Option String) where
         </div>
       }
 
-/-! ## The block -/
+/-! ## The blocks -/
 
-/-- The arguments of `cFile`: the path of the file in the repository, and the name shown. -/
-structure CFileConfig where
+/-- The arguments of `fileListing`: the file's name. -/
+structure ListingConfig where
+  name : String
+
+instance : FromArgs ListingConfig DocElabM where
+  fromArgs := ListingConfig.mk <$> .positional `name .string
+
+/-- Shows a file the reader creates, highlighted as Lean but not elaborated. -/
+@[code_block]
+def fileListing : CodeBlockExpanderOf ListingConfig
+  | cfg, str => do
+    let hls := lexLean str.getVersoCodeBlock
+    ``(Verso.Doc.Block.other (Block.fileListing $(quote cfg.name) none)
+        #[Verso.Doc.Block.other (Verso.Genre.Manual.InlineLean.Block.lean $(quote hls) none none)
+          #[Verso.Doc.Block.code $(quote str.getVersoCodeBlock)]])
+
+/-- The arguments of `leanFile`: the path of the file in the repository, and the name shown. -/
+structure LeanFileConfig where
   path : String
   name : String
 
-instance : FromArgs CFileConfig DocElabM where
-  fromArgs := CFileConfig.mk <$> .positional `path .string <*> .named `name .string false
+instance : FromArgs LeanFileConfig DocElabM where
+  fromArgs := LeanFileConfig.mk <$> .positional `path .string <*> .named `name .string false
 
 /-- The root of the repository: the nearest directory above the current file that has
 `manual/lakefile.lean`. -/
@@ -166,6 +287,74 @@ def requireInput (who : String) (root : System.FilePath) (path : String) : DocEl
       rebuild this chapter when it changes. Declare it in manual/lakefile.lean with \
       `input_file NAME where path := \"{rel}\"` and add NAME to the \
       `needs` of `lean_lib Manual`."
+
+/-- Whether a line belongs to a file's header: blank, `module`, an import, or `public section`. -/
+def isHeaderLine (l : String) : Bool :=
+  let t := l.trimAscii.copy
+  t.isEmpty || t == "module" || t == "public section" || t.startsWith "import " ||
+    t.startsWith "public import "
+
+/-- Splits a Lean file into its header and its body, dropping a leading copyright comment
+(a block comment that is not a doc or module comment). -/
+def splitFile (contents : String) : String × String := Id.run do
+  let mut s := contents
+  if s.startsWith "/-" && !s.startsWith "/--" && !s.startsWith "/-!" then
+    match s.splitOn "-/" with
+    | _ :: rest@(_ :: _) => s := "-/".intercalate rest
+    | _ => pure ()
+  let lines := (s.splitOn "\n").toArray
+  let k := (lines.findIdx? (!isHeaderLine ·)).getD lines.size
+  -- The header without the leading blank lines; trailing blank lines separate it from the body.
+  let header := (lines.extract 0 k).toList.dropWhile (·.trimAscii.isEmpty)
+  return ("\n".intercalate header ++ (if header.isEmpty then "" else "\n"),
+    "\n".intercalate (lines.extract k lines.size).toList)
+
+#guard splitFile "/-\nCopyright\n-/\nmodule\n\npublic import A\n\npublic section\n\ndef x := 1\n" ==
+  ("module\n\npublic import A\n\npublic section\n\n", "def x := 1\n")
+#guard splitFile "import A\n\ndef main := 1\n" == ("import A\n\n", "def main := 1\n")
+
+/-- Shows a Lean file of the repository, elaborating its body; see the module documentation. -/
+@[code_block]
+def leanFile : CodeBlockExpanderOf LeanFileConfig
+  | cfg, str => do
+    let path : System.FilePath := cfg.path
+    if path.isAbsolute || path.components.contains ".." then
+      throwError "leanFile: expected a path inside the repository, got {cfg.path}"
+    let root ← repoRoot
+    requireInput "leanFile" root cfg.path
+    let file := root / path
+    let (header, body) := splitFile (← IO.FS.readFile file)
+    let trimEnd (s : String) : String := s.dropEndWhile (·.isWhitespace) |>.copy
+    unless trimEnd body == trimEnd str.getVersoCodeBlock do
+      throwErrorAt str "leanFile: the block differs from the body of {cfg.path}, which is:\n\
+        {body}"
+    warnLongLines str
+    let config : LeanBlockConfig :=
+      { «show» := true, keep := true, name := none, error := false, fresh := false }
+    elabCommands config str (toListing cfg header)
+
+where
+  /-- The listing of the elaborated body `hls`, with the header highlighted before it. -/
+  toListing (cfg : LeanFileConfig) (header : String) (_ : Bool) (hls : Highlighted)
+      (str : VersoCodeBlock) : DocElabM Term := do
+      let col? := (← getRef).getPos? |>.map (← getFileMap).utf8PosToLspPos |>.map (·.character)
+      let hls := match col? with
+        | none => hls
+        | some col => hls.deIndent col
+      let hls := lexLean header ++ hls
+      let url := s!"{repoUrl}/blob/{repoRef}/{cfg.path}"
+      ``(Verso.Doc.Block.other (Block.fileListing $(quote cfg.name) (some $(quote url)))
+          #[Verso.Doc.Block.other
+            (Verso.Genre.Manual.InlineLean.Block.lean $(quote hls) (some $(quote (← getFileName))))
+            #[Verso.Doc.Block.code $(quote (header ++ str.getVersoCodeBlock))]])
+
+/-- The arguments of `cFile`: the path of the file in the repository, and the name shown. -/
+structure CFileConfig where
+  path : String
+  name : String
+
+instance : FromArgs CFileConfig DocElabM where
+  fromArgs := CFileConfig.mk <$> .positional `path .string <*> .named `name .string false
 
 /-- Shows a C file of the repository; see the module documentation. -/
 @[code_block]
