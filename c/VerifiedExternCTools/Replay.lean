@@ -25,8 +25,8 @@ file and every artifact the setup names (PLAN.md, *Merged image check and replay
    replay of the toolchain's `leanchecker`.
 4. On the replayed environment it walks each closure again, requires the axioms to be the standard
    three, the spec to be a theorem of the type hash the inventory records, stating
-   `LeanFFI.LeanCImplements` of the inventory's symbol, and each unit's source hash (the stand-in for
-   the AST hash, recomputed from the replayed literal) to be the inventory's.
+   `LeanFFI.LeanCImplements` of the inventory's symbol, and each unit's source hash (the stand-in
+   for the AST hash, recomputed from the replayed literal) to be the inventory's.
 5. With `--record`, it writes the replay record.
 
 What this removes is the trust that no declaration in a spec's closure skipped kernel checking (for
@@ -149,9 +149,10 @@ def run (setup inv : System.FilePath) (record? : Option System.FilePath) (modS :
       unless ci == ci' do
         throw s!"`{n}` in the closure differs from the toolchain's declaration of that name"
     | none => newConstants := newConstants.insert n ci
-  let kenv ← try base.toKernelEnv.replay newConstants
-    catch e => throw s!"the kernel rejected a declaration in the closure of the bindings of \
-      `{mod}`: {e}"
+  let kenv ← match ← (base.toKernelEnv.replay newConstants).toBaseIO with
+    | .ok k => pure k
+    | .error e => throw s!"the kernel rejected a declaration in the closure of the bindings of \
+        `{mod}`: {e}"
   -- 4. Axioms, statements and source hashes, on the replayed environment.
   let some kcl := (closure kenv.find? roots.toList).toOption
     | throw "the closure is incomplete in the replayed environment"
@@ -195,6 +196,7 @@ def main (args : List String) : IO UInt32 := do
     | ["--setup", s, "--inventory", i, "--record", r, m] => pure (s, i, some r, m)
     | ["--setup", s, "--inventory", i, m] => pure (s, i, none, m)
     | _ => IO.eprintln VerifiedExternC.Replay.usage; return 2
-  match ← (VerifiedExternC.Replay.run setup inv (record.map (⟨·⟩)) mod).run with
-  | .ok () => return 0
+  match ← (VerifiedExternC.Replay.run setup inv (record.map (⟨·⟩)) mod).run.toBaseIO with
+  | .ok (.ok ()) => return 0
+  | .ok (.error e) => IO.eprintln s!"verified_extern_replay: {mod}: {e}"; return 1
   | .error e => IO.eprintln s!"verified_extern_replay: {mod}: {e}"; return 1

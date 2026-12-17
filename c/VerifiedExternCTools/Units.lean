@@ -9,14 +9,14 @@ import VerifiedExternCTools.Common
 
 Run by the `verified_extern.o` facet, after the reader (`verified_extern_c_read`) has accepted the
 module; with `--all`, by the image check on an executable's root, for the bindings of every module
-it imports (the image's inventory). It imports the module from the exact artifacts Lake fetched (`--setup`, `importExact`), and
-writes, for each C binding whose manifest the module itself holds (with `--all`, any module of the
-environment), its module, declaration, symbol, C prototype and spec, with a hash of the spec's
-statement (`Expr.hash`, which the replay compares), and the C unit (its constant in core's name
-encoding, its file, its source: the literal, so the facet compiles the bytes the statement is
-about, and the source hash the manifest records). Each binding is first checked again here with the
-reader's own check and the C validator (`checkOne`, `cValidator`), so that everything written comes
-from a binding the reader accepts, in this very environment.
+it imports (the image's inventory). It imports the module from the exact artifacts Lake fetched
+(`--setup`, `importExact`), and writes, for each C binding whose manifest the module itself holds
+(with `--all`, any module of the environment), its module, declaration, symbol, C prototype and
+spec, with a hash of the spec's statement (`Expr.hash`, which the replay compares), and the C unit
+(its constant in core's name encoding, its file, its source: the literal, so the facet compiles the
+bytes the statement is about, and the source hash the manifest records). Each binding is first
+checked again here with the reader's own check and the C validator (`checkOne`, `cValidator`), so
+that everything written comes from a binding the reader accepts, in this very environment.
 -/
 
 open Lean VerifiedExtern VerifiedExtern.Reader VerifiedExternC

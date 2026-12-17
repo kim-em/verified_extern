@@ -836,8 +836,8 @@ def cBindingsOf (a : ModuleOutputArtifacts) : IO (Array (Lean.Name × String)) :
       let .str d "_vx_manifest" := c.name | continue
       let some (.lit (.strVal text)) := c.value? | continue
       let some j := (Lean.Json.parse text).toOption | continue
-      unless ((j.getObjVal? "backend").toOption.map (·.compress)) == some "[\"VerifiedExternC\",\"c\"]" do
-        continue
+      let backend := (j.getObjVal? "backend").toOption.map (·.compress)
+      unless backend == some "[\"VerifiedExternC\",\"c\"]" do continue
       let sym := ((j.getObjValAs? String "symbol").toOption).getD "?"
       unless out.any (·.1 == d) do out := out.push (d, sym)
   return out
@@ -982,7 +982,8 @@ def toolchainJson (lean : LeanInstall) : Lean.Json :=
 /-- The C object facets: Lake's, and this package's `verified_extern.facetcheck`, which returns
 Lake's (*The missing-facet diagnosis*). With `-DLEAN_EXPORTING` or without. -/
 def cExportFacets : Array Lean.Name := #[Module.oFacet, Module.oExportFacet, Module.coFacet,
-  Module.coExportFacet, `module.verified_extern.facetcheck, `module.verified_extern.facetcheck.export]
+  Module.coExportFacet, `module.verified_extern.facetcheck,
+  `module.verified_extern.facetcheck.export]
 
 def cNoExportFacets : Array Lean.Name := #[Module.oNoExportFacet, Module.coNoExportFacet]
 
@@ -1097,13 +1098,15 @@ def imageRequestJob (exe : LeanExe) (dir : FilePath) : FetchM (Job (FilePath × 
       let traceArgs := m.leancArgs ++ (if isExport then #["-DLEAN_EXPORTING"] else #[])
       let compile (src out : FilePath) := #["-c", "-o", out.toString, src.toString, "-I",
         lean.includeDir.toString] ++ lean.ccFlags ++ m.weakLeancArgs ++ traceArgs
-      cmds := cmds.push ({ cmd := lean.cc.toString, args := compile c.path re } : IO.Process.SpawnArgs)
+      cmds := cmds.push
+        ({ cmd := lean.cc.toString, args := compile c.path re } : IO.Process.SpawnArgs)
       let names := #[(m.cFile.fileName.getD ""), (artifactPath c.hash "c").toString].filter
         (· != (c.path.fileName.getD ""))
-      cFiles := cFiles.push (m, o, c.path, re, bytes, names.toList.eraseDups.toArray.map fun (name : String) =>
+      let alts := names.toList.eraseDups.toArray.map fun (name : String) =>
         let altDir := dir / "recompiled" / "as" / m.name.toString / name
         (name, altDir / name, altDir / s!"{name}.{ext}",
-          compile (altDir / name) (altDir / s!"{name}.{ext}")))
+          compile (altDir / name) (altDir / s!"{name}.{ext}"))
+      cFiles := cFiles.push (m, o, c.path, re, bytes, alts)
     let run (cmds : Array IO.Process.SpawnArgs) : JobM (Array IO.Process.Output) := do
       (← runPool (← parallelism) cmds).mapM fun
         | .ok out => pure out
@@ -1228,9 +1231,11 @@ def checkImageRecord (ws : Workspace) (exe : LeanExe) (recFile : FilePath) :
       let o ← rec_.getObjVal? k
       return (← o.getObjValAs? String "path", ← o.getObjValAs? String "sha256")
     let arts ← (← (← rec_.getObjVal? "artifacts").getArr?).mapM fun a => do
-      return ((← a.getObjValAs? String "path" : String), (← a.getObjValAs? String "sha256" : String))
+      return ((← a.getObjValAs? String "path" : String),
+        (← a.getObjValAs? String "sha256" : String))
     let mods ← (← (← rec_.getObjVal? "bindings").getArr?).mapM (·.getObjValAs? String "module")
-    return ((← rec_.getObjValAs? String "image" : String), (← rec_.getObjValAs? String "sha256" : String),
+    return ((← rec_.getObjValAs? String "image" : String),
+      (← rec_.getObjValAs? String "sha256" : String),
       ← file "inventory", ← file "setup", arts, mods)
   let (image, imageSha, (inv, invSha), (setup, setupSha), arts, mods) ← match r with
     | .ok x => pure x
@@ -1314,7 +1319,8 @@ script verified_extern_replay (args) do
 /-! ## Examples
 
 Milestone 1's exit, SipHash-1-3 and FNV-1a on a word; and xorshift64 (`Examples.Xorshift`, imported
-by neither of the first two executables, and called by none); and two inline units: doubling (`Examples.Double`) and tripling
+by neither of the first two executables, and called by none); and two inline units: doubling
+(`Examples.Double`) and tripling
 (`Examples.InlineInclude`, whose quoted include resolves next to its module). -/
 
 /-- The C files (`.c`, `.h`) under `rel`, traced by their paths relative to the package as well as
@@ -1374,7 +1380,7 @@ lean_lib CRejectFacet where
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Stale, `Reject.Missing,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker, `Reject.Constructor, `Reject.BomLine,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph, `Reject.BuiltinFile,
-    `Reject.Time]
+    `Reject.Time, `Reject.Override, `Reject.OtherExtern]
   needs := #[reject_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -1394,6 +1400,20 @@ lean_lib CAcceptFacet where
   needs := #[accept_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
+/-- MUST FAIL the replay (scripts/c-image.sh): a spec proved from a theorem the kernel never
+checked (`SkipKernel.Lemma`, under `debug.skipKernelTC`). Everything before the replay accepts
+it. -/
+lean_lib CSkipKernel where
+  srcDir := "tests"
+  roots := #[`SkipKernel.Lemma, `SkipKernel.Binding]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
+/-- MUST FAIL the replay (scripts/c-image.sh): see `CSkipKernel`. -/
+lean_exe c_skip_kernel where
+  srcDir := "tests"
+  root := `SkipKernel.Main
 
 /-- MUST FAIL (scripts/c-image.sh): a library with a C binding whose native facets omit
 `verified_extern.o` (Lake's default); linking `c_missing_facet` fails with the missing-facet

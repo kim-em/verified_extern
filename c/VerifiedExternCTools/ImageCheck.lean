@@ -73,7 +73,9 @@ def sha256File (f : System.FilePath) : IO String := return (← sha256Files #[f.
 def fail {α} (msg : String) : ExceptT String IO α := throw s!"verified_extern_imagecheck: {msg}"
 
 def parseFile (what : String) (f : System.FilePath) : ExceptT String IO Json := do
-  let text ← try IO.FS.readFile f catch e => fail s!"cannot read {what} {f}: {e}"
+  let text ← match ← (IO.FS.readFile f).toBaseIO with
+    | .ok t => pure t
+    | .error e => fail s!"cannot read {what} {f}: {e}"
   match Json.parse text with
   | .ok j => pure j
   | .error e => fail s!"{what} {f} is not JSON: {e}"
@@ -154,7 +156,8 @@ def allowlisted (lib p : String) : Bool :=
 
 def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let req ← parseFile "the request" reqFile
-  let field (k : String) : ExceptT String IO String := lift "the request" (req.getObjValAs? String k)
+  let field (k : String) : ExceptT String IO String :=
+    lift "the request" (req.getObjValAs? String k)
   let schema ← field "schema"
   unless schema == "verified_extern.c.imagecheck-request-1" do
     fail s!"{reqFile} is not an image-check request (schema `{schema}`)"
@@ -176,12 +179,14 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let mut units : Array (String × String × String × Array String) := #[]
   for u in unitsJ do
     let (m, o, r) ← lift "the request" do
-      return ((← u.getObjValAs? String "module" : String), (← u.getObjValAs? String "object" : String),
-        (← u.getObjValAs? String "record" : String))
+      return ((← u.getObjValAs? String "module" : String),
+        (← u.getObjValAs? String "object" : String), (← u.getObjValAs? String "record" : String))
     let rec_ ← parseFile s!"the facet record of `{m}`" r
     let (rschema, rmod, rsha, rsyms, rhashes) ← lift s!"the facet record {r}" do
-      return ((← rec_.getObjValAs? String "schema" : String), (← rec_.getObjValAs? String "module" : String),
-        (← rec_.getObjValAs? String "sha256" : String), (← rec_.getObjValAs? (Array String) "symbols"),
+      return ((← rec_.getObjValAs? String "schema" : String),
+        (← rec_.getObjValAs? String "module" : String),
+        (← rec_.getObjValAs? String "sha256" : String),
+        (← rec_.getObjValAs? (Array String) "symbols"),
         ← (← (← rec_.getObjVal? "units").getArr?).mapM (·.getObjValAs? String "sourceHash"))
     unless rschema == "verified_extern.c.unit-1" && rmod == m do
       fail s!"{r} is not the facet record of `{m}`"
@@ -209,7 +214,8 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
         fail s!"the unit object of `{m}` defines the global symbol `{s.name}`, which is not one \
           of its verified symbols"
     for s in rsyms do
-      unless (f.syms.filter fun e => e.name == s && e.shndx != 0 && e.bind == 1 && e.type == 2).size == 1 do
+      let defs := f.syms.filter fun e => e.name == s && e.shndx != 0 && e.bind == 1 && e.type == 2
+      unless defs.size == 1 do
         fail s!"the unit object of `{m}` does not define `{s}` once, as a global function"
     units := units.push (m, o, sha, rsyms)
   for b in bindings do
@@ -223,7 +229,8 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let mut callers : Array (String × String × String × String) := #[]
   for c in callersJ do
     let (m, o, re, cFile) ← lift "the request" do
-      return ((← c.getObjValAs? String "module" : String), (← c.getObjValAs? String "object" : String),
+      return ((← c.getObjValAs? String "module" : String),
+        (← c.getObjValAs? String "object" : String),
         (← c.getObjValAs? String "recompiled" : String), (← c.getObjValAs? String "c" : String))
     let bytes ← IO.FS.readBinFile o
     unless bytes == (← IO.FS.readBinFile re) do
@@ -249,7 +256,9 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
   let all := lakeArgs ++ diag ++ profile ++ #["-Wl,--no-gc-sections"]
   let rsp := dir / "link.rsp"
   IO.FS.writeFile rsp <| "".intercalate <| all.toList.map fun a =>
-    "\"" ++ (a.foldl (fun s c => if c == '\\' || c == '"' then (s.push '\\').push c else s.push c) "") ++ "\"\n"
+    let esc := a.foldl (fun s c =>
+      if c == '\\' || c == '"' then (s.push '\\').push c else s.push c) ""
+    "\"" ++ esc ++ "\"\n"
   let cmd := #[cc, "-o", out.toString, s!"@{rsp}"]
   let res ← IO.Process.output { cmd := cc, args := cmd.extract 1 cmd.size }
   IO.FS.writeFile (dir / "link.out") res.stdout
@@ -358,6 +367,7 @@ end VerifiedExternC.ImageCheck
 def main (args : List String) : IO UInt32 := do
   let [req] := args
     | IO.eprintln "usage: verified_extern_c_imagecheck <request.json>"; return 2
-  match ← (VerifiedExternC.ImageCheck.run req).run with
-  | .ok () => return 0
-  | .error e => IO.eprintln e; return 1
+  match ← (VerifiedExternC.ImageCheck.run req).run.toBaseIO with
+  | .ok (.ok ()) => return 0
+  | .ok (.error e) => IO.eprintln e; return 1
+  | .error e => IO.eprintln s!"verified_extern_imagecheck: {e}"; return 1
