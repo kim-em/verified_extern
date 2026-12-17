@@ -36,6 +36,7 @@ meta def testBackend : Backend where
   name := "test"
   head := ``TestImpl
   module := `VerifiedExternTests.TestBackend
+  token := ""
   symbolPrefix := "vx_"
   check req := do
     let args := req.stmt.getAppArgs
@@ -49,8 +50,8 @@ meta def testBackend : Backend where
     return { symbol := sym, own?, resultOwn? := Own.ofString? res,
              fields := [("test", Json.str "yes")] }
 
-meta initialize registerBackend testBackend
-
 verified_extern_backend VerifiedExternTests.test for VerifiedExternTests.TestImpl
+
+meta initialize registerBackend { testBackend with token := VerifiedExternTests.test.registrationToken }
 
 end VerifiedExternTests

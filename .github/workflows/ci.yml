@@ -45,6 +45,16 @@ jobs:
       - name: C prototypes against EmitC
         run: scripts/check-emitc-prototypes.sh
 
+      # Every declaration's axioms, overrides and extern entries; the must-fail fixtures fail it.
+      - name: Semantic audit
+        run: |
+          scripts/semantic-audit.sh core VerifiedExtern VerifiedExternTools VerifiedExternTests
+          set +e
+          (cd core && lake env lean --run ../scripts/AxiomAudit.lean VerifiedExternTests -- VerifiedExternTests.Reject) 2>&1 | tee reject.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" -eq 1 ] && grep -qF '`VerifiedExternTests.Reject.myAxiom` is an axiom' reject.log
+
       # The reader accepts the tests' externs and rejects each of its fixtures.
       - name: Reader and its fixtures
         run: |

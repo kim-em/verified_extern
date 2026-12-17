@@ -8,10 +8,10 @@ public import VerifiedExtern
 public meta import VerifiedExtern
 
 /-!
-# A backend registered in the process but not recorded in its module
+# Backends whose callbacks the attribute must not use (`Reject.lean`)
 
-Its initializer registers a callback, but the module does not run `verified_extern_backend`, so
-its artifact records no registration and the attribute must not use it (`Reject.lean`).
+`UnrecordedImpl`'s initializer registers a callback, but the module records no registration for
+it. `StaleImpl`'s registration is recorded, but its callback carries another token.
 -/
 
 open Lean VerifiedExtern
@@ -25,7 +25,19 @@ namespace VerifiedExternTests
 
 meta initialize registerBackend {
   id := `VerifiedExternTests.unrecorded, name := "unrecorded", head := ``UnrecordedImpl,
-  module := `VerifiedExternTests.UnrecordedBackend, symbolPrefix := "vx_",
+  module := `VerifiedExternTests.UnrecordedBackend, token := "", symbolPrefix := "vx_",
   check := fun _ => return { symbol := "vx_unrecorded" } }
+
+/-- A statement with no content, for tests. -/
+@[expose] def StaleImpl {α : Sort _} (_f : α) : Prop := True
+
+-- Recorded, but the callback carries another token: as a callback from another build of this
+-- module would.
+verified_extern_backend VerifiedExternTests.stale for VerifiedExternTests.StaleImpl
+
+meta initialize registerBackend {
+  id := `VerifiedExternTests.stale, name := "stale", head := ``StaleImpl,
+  module := `VerifiedExternTests.UnrecordedBackend, token := "another build",
+  symbolPrefix := "vx_", check := fun _ => return { symbol := "vx_stale" } }
 
 end VerifiedExternTests

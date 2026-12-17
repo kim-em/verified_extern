@@ -53,10 +53,10 @@ after the attribute ran, in the same module or a later one:
    - no `inline` extern pattern contains a verified prefix anywhere, or the hazardous syntax that
      could name a symbol without spelling it, or a placeholder `#N` out of range or next to an
      identifier character (`inlineHazard?`);
-   - no theorem states `@X = @g` or `@P = @g` for a verified `X` or its prototype `P`, other
-     than `@X = @P` and `@P = @X` (an equation lemma, harmless as a replacement). An
-     `attribute [local csimp]` leaves no entry in the module, but `@[csimp]` accepts only theorems
-     of exactly that form, so refusing the theorems refuses the local lemmas too. A local
+   - no declaration (of any kind) has the type `@X = @g` or `@P = @g` for a verified `X` or its
+     prototype `P`, other than `@X = @P` and `@P = @X` (such as the equation lemma `X.eq_1`).
+     An `attribute [local csimp]` leaves no entry in the module, but `@[csimp]` accepts only
+     declarations of exactly that type, so refusing them refuses the local lemmas too. A local
      `macro_inline` is not possible: Lean's `macro_inline` is global only, and only in the
      declaration's own module, where the reader sees it (3).
 
@@ -161,7 +161,7 @@ def checkOne (env : Environment) (csimp : NameMap Name) (validators : List Valid
   v.check env m stmt premised
   let head := stmt.getAppFn.constName
   unless (List.range env.header.moduleNames.size).any (fun i =>
-      (backendRegExt.getModuleEntries env i).contains (m.backend, head)) do
+      (backendRegExt.getModuleEntries env i).any fun (id, h, _) => id == m.backend && h == head) do
     throw s!"no imported module records the registration of the backend `{m.backend}` for \
       `{head}`, the head of the statement of `{m.spec}`"
   -- 5. The final IR signature.
@@ -304,14 +304,14 @@ def main (validators : List Validator) (args : List String) : IO UInt32 := do
               return ← fail s!"{mod}: `{n}` has an inline extern pattern with {why}"
           | _ => pure ()
       -- A `@[csimp]` lemma for a verified declaration or its prototype, even one used only as
-      -- `attribute [local csimp]`, which leaves no entry: `@[csimp]` accepts only a theorem whose
-      -- statement is syntactically `@f = @g` (`isConstantReplacement?`), so every such theorem is
+      -- `attribute [local csimp]`, which leaves no entry: `@[csimp]` accepts only a declaration
+      -- whose type is syntactically `@f = @g` (`isConstantReplacement?`, of any kind: a `def`
+      -- proof is accepted too), so every such declaration is
       -- refused, except `@X = @P` and `@P = @X` (such as `X`'s equation lemma `X.eq_1`), which
       -- replace one by the other: the prototype is the reference, and `X` is bound to it.
       if let some ci := env.find? n then
         if let some (_, .const f _, .const g _) := ci.type.eq? then
-          if (ci matches .thmInfo _ || ci matches .axiomInfo _) &&
-              (partner.find? f).any (· != g) then
+          if (partner.find? f).any (· != g) then
             return ← fail s!"{mod}: `{n}` states `@{f} = @{g}` for the verified declaration or \
               prototype `{f}`, so it could be a `@[csimp]` lemma for it"
       if let some ex := getExportNameFor? env n then

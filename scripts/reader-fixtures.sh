@@ -60,6 +60,7 @@ expect "the spec \`ReaderFixtures.SpecResult.other.spec\` states a \`owned\` res
 expect "\`ReaderFixtures.InlineRange.outOfRange\` has an inline extern pattern with the placeholder \`#3\` outside the 1 arguments" $F.InlineRange
 expect "\`ReaderFixtures.InlinePaste.pasted\` has an inline extern pattern with the placeholder \`#1\` next to an identifier character" $F.InlinePaste
 expect "\`ReaderFixtures.LocalCSimp.add_eq_fast\` states \`@VerifiedExternTests.Accept.add = @ReaderFixtures.LocalCSimp.fast\`" $F.LocalCSimp
+expect "\`ReaderFixtures.LocalCSimpDef.add_eq_fast\` states \`@VerifiedExternTests.Accept.add = @ReaderFixtures.LocalCSimpDef.fast\`" $F.LocalCSimpDef
 expect "\`Lake.VerifiedExternFixture.unverified\` has the extern entry \`vx_unverified_lake\`, in a verified prefix" Lake.VerifiedExternFixture
 [ "$fails" -eq 0 ] || { echo "reader-fixtures: $fails failures" >&2; exit 1; }
 echo "reader-fixtures: ok"
