@@ -129,6 +129,7 @@ jobs:
           scripts/semantic-audit.sh c VerifiedExternCTools.Units
           scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesDemo
           scripts/semantic-audit.sh c --src examples --prefix vx_ ExamplesDifftest
+          scripts/semantic-audit.sh c --src tests --prefix vx_ Accept
 
   # Milestone 0 (PLAN.md): lean-cc's output for phase0/Phase0/mix.c, read by include_asm.
   phase0:

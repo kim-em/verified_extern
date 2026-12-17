@@ -18,9 +18,10 @@
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a hand-written unit whose file differs or is missing, a
-#   `#line` directive and a `static` constructor.
-# - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, and an inline
-#   unit that includes a sibling named `unit.c`.
+#   `#line` directive, a byte-order mark, the digraph `%:`, a `#warning`, and a `static`
+#   constructor; and a caller C flag outside the allowlist (`CRejectFlags`).
+# - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
+#   that includes a sibling named `unit.c`, and `__FILE__` and `__BASE_FILE__` under the unit's name.
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 cd "$(dirname "$0")/../c"
@@ -105,6 +106,16 @@ else
   fail "with CPATH set, the facet failed, but not with the expected message:"; printf '%s\n' "$out" >&2
 fi
 
+# A caller C flag outside the allowlist refuses the build (the library `CRejectFlags`).
+if out=$(LAKE_ARTIFACT_CACHE=false lake build Flags.Fine:verified_extern.o 2>&1); then
+  fail "the facet built with a caller flag outside the allowlist"
+elif has "$out" "verified_extern: the C compiler option \`-DVX_REJECT_FLAG\` is not allowed (library \`CRejectFlags\` has it in \`moreLeancArgs\`"; then
+  echo "c-backend: moreLeancArgs: refused as expected"
+else
+  fail "with a caller flag outside the allowlist, the facet failed, but not with the expected message:"
+  printf '%s\n' "$out" >&2
+fi
+
 # The attribute's must-fail fixtures, elaborated alone (they are in no library), by `lake lean`,
 # which passes the exact artifacts of their imports.
 expectLean() {
@@ -133,7 +144,10 @@ else
       "verified_extern: the C unit of \`Reject.Undefined\` does not define \`vx_reject_undefined\`" \
       "verified_extern: the C unit \`Reject.SecondName.unit\` of \`Reject.SecondName\` uses the attribute \`alias\`" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
-      "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses a line directive (line 4)" \
+      "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
+      "verified_extern: the C unit \`Reject.BomLine.unit\` of \`Reject.BomLine\` uses the character U+feff, outside printable ASCII" \
+      "verified_extern: the C unit \`Reject.DigraphLine.unit\` of \`Reject.DigraphLine\` uses the digraph \`%:\`" \
+      "<stdin>:3:2: error: \"reject: a preprocessor warning\" [-Werror,-W#warnings]" \
       "verified_extern: the C unit of \`Reject.Constructor\` has the section \`.init_array\`, whose entries run at startup or shutdown" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
       "verified_extern: the C unit of \`Reject.Data\` defines \`vx_reject_data\` as a \`OBJECT\` symbol; a verified symbol must be a function (\`FUNC\`)" \
@@ -145,7 +159,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -155,7 +169,7 @@ fi
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done

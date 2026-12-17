@@ -67,22 +67,33 @@ For a module `M`, the facet:
    startup or shutdown section (`.init_array`, `.ctors`, …); and no undefined reference to a
    verified prefix (milestone 1's units call no verified symbol; the full link audit is later);
 7. scans that snapshot (`sourceProblem?`), and the raw bytes of the unit and of every header outside
-   the toolchain (`lineDirective?`): no line directive (so clang's line markers say which file each
+   the toolchain (`lexProblem?`): no line directive (so clang's line markers say which file each
    line came from), no `asm` (so no assembler label), no pragma, and no attribute that aliases,
    weakens or renames a symbol or runs code at startup.
 
 Milestone 1 allows one unit per module (Lake's `nativeFacets` gives one file per facet). A module
 with no C binding gets an empty object. Nothing is cached as evidence.
 
-A consumer declares the facet and adds it to its library's native facets:
+A consumer declares the facet, adds it to its library's native facets, and makes the library's
+C files (`include_c`'s, and every header a unit includes) Lake inputs of its modules with a `needs`
+target. `include_c` reads its file while the module is elaborated, so without that target, editing
+only the C file would not re-elaborate the module, and the facet would refuse the recorded bytes as
+stale. `cSources` (below) traces the files by path and raw bytes:
 
 ```
 module_data verified_extern.o : FilePath
 
+target my_c_sources pkg : Array FilePath := cSources pkg "MyLib"  -- the C files' directory
+
 lean_lib MyLib where
+  needs := #[my_c_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
 ```
+
+(`cSources` is this lakefile's; a consumer copies it, or uses an `input_file` per C file, which
+traces bytes but not paths.) The library's, its package's and the root package's `moreLeancArgs`
+must be in `leancAllowlist`, and their `weakLeancArgs` empty.
 -/
 
 /-- The pinned clang flags of the `clang` level. -/
@@ -117,6 +128,31 @@ def compilerEnvVars : Array String :=
     "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
     "LIBRARY_PATH", "SDKROOT", "SOURCE_DATE_EPOCH", "DEPENDENCIES_OUTPUT",
     "SUNPRO_DEPENDENCIES", "TMPDIR_FOR_CLANG"]
+
+/-- The options allowed in a library's, its package's or the root package's `moreLeancArgs`, as
+asm_extern's `leancAllowlist`; `weakLeancArgs` must be empty. Lake compiles the Lean-generated
+callers with these, so anything else (a `-D`, a forced include, an ABI option) could make the
+callers disagree with the configuration the C unit is checked in. -/
+def leancAllowlist : Array String :=
+  #["-O0", "-O1", "-O2", "-O3", "-Os", "-g", "-g0", "-fomit-frame-pointer",
+    "-fno-omit-frame-pointer"]
+
+/-- The first caller C flag outside `leancAllowlist` for `mod`'s library, its package and the
+root package, described. -/
+def callerFlagProblem? (mod : Module) : FetchM (Option String) := do
+  let root := (← getWorkspace).root
+  let lib := mod.lib
+  let sources := #[("library", lib.name, lib.config.moreLeancArgs, lib.config.weakLeancArgs),
+    ("package", mod.pkg.baseName, mod.pkg.moreLeancArgs, mod.pkg.weakLeancArgs),
+    ("package", root.baseName, root.moreLeancArgs, root.weakLeancArgs)]
+  for (kind, name, more, weak) in sources do
+    if let some a := more.find? (!leancAllowlist.contains ·) then
+      return some s!"the C compiler option `{a}` is not allowed ({kind} `{name}` has it in \
+        `moreLeancArgs`; allowed: {" ".intercalate leancAllowlist.toList})"
+    unless weak.isEmpty do
+      return some s!"`weakLeancArgs` must be empty ({kind} `{name}` has \
+        `{" ".intercalate weak.toList}`)"
+  return none
 
 /-- The first compiler-affecting variable set in Lake's environment (`compilerEnvVars`, `CCC_*`),
 with its value. The environment is listed by `env -0`, since Lean has no call that lists it. -/
@@ -291,8 +327,9 @@ against EmitC's prototype.
 
 Which file a line comes from is read from clang's line markers. A `#line` directive (or its
 `# <n> "file"` form) writes such a marker with any file name, so the unit's own bytes and every
-header outside the toolchain, as clang's dependency list names them physically, may contain none
-(`lineDirective?`); and every marker must name a file of that list. -/
+header outside the toolchain, as clang's dependency list names them physically, must be source the
+scan reads as clang does, with no such directive (`lexProblem?`); and every marker must name a file
+of that list. -/
 
 /-- The C tokens of a line: identifiers and single punctuators, skipping literals. -/
 def cTokens (l : String) : Array String := Id.run do
@@ -389,45 +426,73 @@ def sourceProblem? (pp : String) (files : Array (String × Bool)) : Option Strin
       i := i + 1
   return none
 
-/-- A line directive (`#line`, or `# <digits>`) in the C source `src`, after line splicing, with
-`#` spelled `#`, `%:` or `??=` and comments allowed around it: its line, if there is one. -/
-def lineDirective? (src : String) : Option Nat := Id.run do
-  let cs := ((src.replace "\\\r\n" "").replace "\\\n" "").toList.toArray
+/-- The directives `lexProblem?` admits: those whose effect the scan understands. -/
+def knownDirectives : List String :=
+  ["include", "define", "undef", "if", "ifdef", "ifndef", "elif", "else", "endif", "error",
+    "warning", "pragma"]
+
+/-- Why the C source `src` is not one the scan reads exactly as clang does, if it is not. The scan
+is a stand-in for the frontend's elaborated AST, so it does not follow every lexical corner of C; it
+refuses what it cannot follow instead (fail closed):
+- any byte outside printable ASCII, tab, newline, vertical tab and form feed (so no byte-order mark,
+  no carriage return, which clang also reads as a line end, and no non-ASCII text, even in
+  comments);
+- trigraphs (`??=`, `??/`, …, which `-std=c11` enables, even in comments and strings) and the
+  digraph `%:`, another spelling of `#`;
+- a directive (a line whose first token, after line splicing of `\` and a newline and after
+  comments, is `#`) other than an empty one or one of `knownDirectives`: so no `#line`, no
+  `# <digits>`, no `#include_next`, `#ident` or `#assert`.
+A backslash that is followed by spaces and then a newline makes clang warn, which `-Werror` turns
+into an error. -/
+def lexProblem? (src : String) : Option String := Id.run do
+  for c in src.toList do
+    unless (c.toNat ≥ 0x20 && c.toNat < 0x7f) || c == '\t' || c == '\n' || c == '\x0b' ||
+        c == '\x0c' do
+      return some s!"the character U+{String.ofList (Nat.toDigits 16 c.toNat)}, outside printable \
+        ASCII"
+  for t in ["??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-"] do
+    if (src.splitOn t).length > 1 then return some s!"the trigraph `{t}`"
+  if (src.splitOn "%:").length > 1 then return some "the digraph `%:`"
+  let cs := (src.replace "\\\n" "").toList.toArray
   let mut i := 0
-  let mut line := 1
   let mut atStart := true
-  -- Skip whitespace (not newlines) and comments from `k`.
-  let skipWs (k : Nat) : Nat := Id.run do
-    let mut k := k
-    while k < cs.size do
-      if cs[k]! == ' ' || cs[k]! == '\t' || cs[k]! == '\x0b' || cs[k]! == '\x0c' then k := k + 1
-      else if cs[k]! == '/' && cs[k+1]? == some '*' then
-        k := k + 2
-        while k < cs.size && !(cs[k]! == '*' && cs[k+1]? == some '/') do k := k + 1
-        k := k + 2
-      else break
-    return k
   while i < cs.size do
     let c := cs[i]!
     if c == '\n' then
-      line := line + 1; atStart := true; i := i + 1
-    else if c == ' ' || c == '\t' || c == '\r' || c == '\x0b' || c == '\x0c' then i := i + 1
+      atStart := true; i := i + 1
+    else if c == ' ' || c == '\t' || c == '\x0b' || c == '\x0c' then i := i + 1
     else if c == '/' && cs[i+1]? == some '*' then
+      -- A comment that spans a line end leaves the next token at the start of a line, for this
+      -- check (conservatively).
       i := i + 2
       while i < cs.size && !(cs[i]! == '*' && cs[i+1]? == some '/') do
-        if cs[i]! == '\n' then line := line + 1
+        if cs[i]! == '\n' then atStart := true
         i := i + 1
       i := i + 2
     else if c == '/' && cs[i+1]? == some '/' then
       while i < cs.size && cs[i]! != '\n' do i := i + 1
+    else if c == '#' && atStart then
+      -- The directive's name, after spaces and comments on the same line.
+      let mut k := i + 1
+      let mut go := true
+      while go && k < cs.size do
+        if cs[k]! == ' ' || cs[k]! == '\t' || cs[k]! == '\x0b' || cs[k]! == '\x0c' then k := k + 1
+        else if cs[k]! == '/' && cs[k+1]? == some '*' then
+          k := k + 2
+          while k < cs.size && !(cs[k]! == '*' && cs[k+1]? == some '/') do
+            if cs[k]! == '\n' then return some "a comment across a line end in a directive"
+            k := k + 1
+          k := k + 2
+        else go := false
+      let mut j := k
+      while j < cs.size && (cs[j]!.isAlphanum || cs[j]! == '_') do j := j + 1
+      let name := String.ofList (cs.extract k j).toList
+      let empty := name.isEmpty && (k ≥ cs.size || cs[k]! == '\n' ||
+        (cs[k]! == '/' && cs[k+1]? == some '/'))
+      unless empty || knownDirectives.contains name do
+        return some s!"the directive `#{if name.isEmpty then "…" else name}`"
+      atStart := false; i := j
     else
-      let hash := if c == '#' then 1 else if c == '%' && cs[i+1]? == some ':' then 2
-        else if c == '?' && cs[i+1]? == some '?' && cs[i+2]? == some '=' then 3 else 0
-      if atStart && hash > 0 then
-        let k := skipWs (i + hash)
-        let isLine := cs[k]? == some 'l' && cs[k+1]? == some 'i' && cs[k+2]? == some 'n' &&
-          cs[k+3]? == some 'e' && !((cs[k+4]?.map fun d => d.isAlphanum || d == '_').getD false)
-        if isLine || (cs[k]?.map Char.isDigit).getD false then return some line
       atStart := false
       if c == '"' || c == '\'' then
         i := i + 1
@@ -467,6 +532,7 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     error s!"verified_extern: `{v}` is set (`{x}`); it changes which C compiler runs or what it \
       does, and the `clang` level compiles with the Lean toolchain's own clang in a fixed \
       configuration only, so unset `{v}`"
+  if let some why ← callerFlagProblem? mod then error s!"verified_extern: {why}"
   let lean ← getLeanInstall
   let pinnedCc := lean.sysroot / "bin" / "clang"
   if lean.customCc || lean.cc != pinnedCc then
@@ -557,63 +623,94 @@ module_facet verified_extern.o (mod : Module) : FilePath := do
     -- module's for an inline unit. Clang reads the unit from its standard input, run from that
     -- directory, so it looks there first exactly as it would next to the original, and no staged
     -- copy can shadow a sibling (PLAN.md, *Freeze, manifest and build*).
-    let (lookupDir, source) ← match unit? with
-    | none => pure (dir, "/* no verified C unit */\n")
+    -- The unit's logical name (`__FILE__`, `__BASE_FILE__`): the original file's name, or
+    -- `<inline:M>` for an inline unit; and the directory its quoted includes resolve against.
+    let (lookupDir, logical, source) ← match unit? with
+    | none => pure (dir, "<none>", "/* no verified C unit */\n")
     | some (_, _, none, source) =>
       -- An inline unit (`inline_c`, recorded by the constructor's flag, not by its file name) has
       -- no file to compare.
-      pure (srcDir, source)
+      pure (srcDir, s!"<inline:{mod.name}>", source)
     | some (_, n, some file, source) =>
       -- 4. The recorded bytes are the file's (as asm_extern's `include_asm` guard requires).
       let orig := srcDir / file
+      let needsHint := if mod.lib.config.needs.isEmpty then s!" The library `{mod.lib.name}` \
+        has no `needs` input target, so editing a C file does not re-elaborate the module: add \
+        one for its C files (see the consumer setup in verified_extern's `c/lakefile.lean`)."
+        else ""
       unless ← orig.pathExists do
         error s!"verified_extern: the C unit `{n}` of `{mod.name}` records the file \
           `{file}`, but `{orig}` does not exist; rebuild the module (`lake build {mod.name}`) \
-          after restoring it, or fix the unit"
+          after restoring it, or fix the unit.{needsHint}"
       unless (← IO.FS.readBinFile orig) == source.toUTF8 do
         error s!"verified_extern: the C unit `{n}` of `{mod.name}` differs from its file \
           `{orig}` on disk (its bytes are those recorded when the module was elaborated); rebuild \
-          the module (`lake build {mod.name}`) so that `include_c` reads the file again"
-      pure (orig.parent.getD srcDir, source)
+          the module (`lake build {mod.name}`) so that `include_c` reads the file again.\
+          {needsHint}"
+      pure (orig.parent.getD srcDir, orig.fileName.getD file, source)
     IO.FS.writeFile cFile source
     let declsFile := dir / "decls.h"
     IO.FS.writeFile declsFile decls
-    -- 5. Preprocess once, then compile that snapshot. The toolchain's `lean.h` and its own C
-    -- flags (`lean.ccFlags`: its sysroot, and its freestanding headers only, `-nostdinc`), as Lake
-    -- compiles the Lean-generated callers; then the pinned flags; EmitC's declarations first.
+    -- 5. Preprocess, then compile that snapshot. The toolchain's `lean.h` and its own C flags
+    -- (`lean.ccFlags`: its sysroot, and its freestanding headers only, `-nostdinc`), as Lake
+    -- compiles the Lean-generated callers; then the pinned flags and the warning policy (in both
+    -- passes, so a `#warning` fails); EmitC's declarations first. Clang reads the unit from its
+    -- standard input, run from `lookupDir`, so quoted includes resolve exactly as next to the
+    -- original and no staged copy shadows a sibling; `-fmacro-prefix-map` gives `__FILE__` and
+    -- `__BASE_FILE__` the unit's logical name instead of `<stdin>`.
+    let flags := #["-I", lean.includeDir.toString] ++ lean.ccFlags ++ pinnedFlags ++
+      #["-Wall", "-Wmissing-prototypes", "-Werror"]
+    let preprocess (i d : FilePath) : JobM Unit := do
+      let ppArgs := #["-E", "-x", "c", "-", "-o", i.toString, "-MD", "-MF", d.toString,
+        "-MT", "x", "-include", declsFile.toString, s!"-fmacro-prefix-map=<stdin>={logical}"] ++
+        flags
+      -- `/bin/sh` only redirects the staged bytes to clang's standard input, in the cleared
+      -- environment.
+      discard <| runOut "/bin/sh" (#["-c", "f=$1; shift; exec \"$@\" < \"$f\"", "sh",
+        cFile.toString, lean.cc.toString] ++ ppArgs) (cwd := some lookupDir)
     let iFile := dir / "unit.i"
     let depsFile := dir / "unit.d"
-    let flags := #["-I", lean.includeDir.toString] ++ lean.ccFlags ++ pinnedFlags
-    let ppArgs := #["-E", "-x", "c", "-", "-o", iFile.toString, "-MD", "-MF", depsFile.toString,
-      "-MT", "x", "-include", declsFile.toString] ++ flags
-    -- `/bin/sh` only redirects the staged bytes to clang's standard input, in the cleared
-    -- environment.
-    discard <| runOut "/bin/sh" (#["-c", "f=$1; shift; exec \"$@\" < \"$f\"", "sh",
-      cFile.toString, lean.cc.toString] ++ ppArgs) (cwd := some lookupDir)
+    preprocess iFile depsFile
     discard <| runOut lean.cc.toString (#["-c", "-x", "cpp-output", iFile.toString, "-o",
-      oFile.toString, "-Wall", "-Wmissing-prototypes", "-Werror"] ++ flags) (cwd := some dir)
+      oFile.toString] ++ flags) (cwd := some dir)
     -- 6. The symbols.
     if let some p ← objectProblem? mod.name oFile syms then error s!"verified_extern: {p}"
-    -- 7. The source scan, on the same snapshot. The files clang read, physically; those under
-    -- the toolchain are skipped, every other one may contain no line directive.
+    -- 7. The source scan, on the same snapshot.
     if let some (_, n, _, _) := unit? then
       let bad (why : String) : JobM Unit :=
         error s!"verified_extern: the C unit `{n}` of `{mod.name}` uses {why}; a unit may not use \
-          line directives, assembler labels, `asm`, pragmas, or attributes that alias, weaken or \
-          rename symbols or run code at startup"
-      if let some l := lineDirective? source then bad s!"a line directive (line {l})"
+          line directives, assembler labels, `asm`, pragmas, attributes that alias, weaken or \
+          rename symbols or run code at startup, or text the scan cannot read as clang does"
+      if let some why := lexProblem? source then bad why
+      -- The files clang read, physically, by their real paths: those of the toolchain and the
+      -- facet's own declarations are skipped; every other one is read once (`headers`), and its
+      -- bytes are the ones checked.
       let sysroot := (← IO.FS.realPath lean.sysroot).toString ++ "/"
       let declsReal ← IO.FS.realPath declsFile
-      -- Each file clang read, by its real path: skipped (the toolchain's, the facet's own), or
-      -- scanned, with no line directive.
+      let deps := (depFiles (← IO.FS.readFile depsFile)).filter (· != "-")
       let mut read : Array (FilePath × Bool) := #[]
-      for d in (depFiles (← IO.FS.readFile depsFile)).filter (· != "-") do
+      let mut headers : Array (FilePath × ByteArray) := #[]
+      for d in deps do
         let real ← IO.FS.realPath (lookupDir / d)
         let skipped := real == declsReal || real.toString.startsWith sysroot
         unless skipped do
-          if let some l := lineDirective? (← IO.FS.readFile real) then
-            bad s!"a line directive (`{d}`, line {l})"
+          let bytes ← IO.FS.readBinFile real
+          match String.fromUTF8? bytes with
+          | none => bad s!"the header `{d}`, which is not UTF-8"
+          | some text => if let some why := lexProblem? text then bad s!"{why}, in `{d}`"
+          headers := headers.push (real, bytes)
         read := read.push (real, skipped)
+      -- The same bytes are the ones clang preprocessed: a second pass gives the same snapshot and
+      -- the same files, and the headers still hold the bytes checked. (A header changed during
+      -- the first pass changes the second pass's output; one changed after it is seen when it is
+      -- read again. What remains is a change made and undone within the second pass.)
+      preprocess (dir / "unit2.i") (dir / "unit2.d")
+      unless (← IO.FS.readBinFile iFile) == (← IO.FS.readBinFile (dir / "unit2.i")) &&
+          (← IO.FS.readFile depsFile) == (← IO.FS.readFile (dir / "unit2.d")) do
+        bad "headers that changed while the facet read them"
+      for (real, bytes) in headers do
+        unless (← IO.FS.readBinFile real) == bytes do
+          bad s!"the header `{real}`, which changed while the facet read it"
       -- Each marker's file, by its real path, must be one of them.
       let pp ← IO.FS.readFile iFile
       let mut files := #[]
@@ -685,7 +782,8 @@ lean_lib CRejectFacet where
   srcDir := "tests"
   roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined, `Reject.SecondName,
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Stale, `Reject.Missing,
-    `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker, `Reject.Constructor]
+    `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker, `Reject.Constructor, `Reject.BomLine,
+    `Reject.DigraphLine, `Reject.Warning]
   needs := #[reject_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -693,14 +791,24 @@ lean_lib CRejectFacet where
 /-! ## Must-build fixtures (scripts/c-backend.sh)
 
 Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attribute argument named
-`alias` (`Accept.AttrArgs`), and an inline unit that includes a sibling named `unit.c`
-(`Accept.SiblingUnit`). -/
+`alias` (`Accept.AttrArgs`), an inline unit that includes a sibling named `unit.c`
+(`Accept.SiblingUnit`), and `__FILE__` and `__BASE_FILE__` under the unit's own name
+(`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit). -/
 
 target accept_sources pkg : Array FilePath := cSources pkg "tests/Accept"
 
 lean_lib CAcceptFacet where
   srcDir := "tests"
-  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit]
+  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName]
   needs := #[accept_sources]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
+/-- MUST FAIL (scripts/c-backend.sh): a C compiler option outside `leancAllowlist`, which Lake
+would pass to the Lean-generated callers. -/
+lean_lib CRejectFlags where
+  srcDir := "tests"
+  roots := #[`Flags.Fine]
+  moreLeancArgs := #["-DVX_REJECT_FLAG"]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
