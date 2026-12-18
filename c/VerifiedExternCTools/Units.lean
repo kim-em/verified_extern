@@ -341,7 +341,10 @@ deprecated` in its output, and lean-c-frontend does; so these are dropped from b
 they are compared. Every other pragma is refused (`pragmaProblem?`): `STDC FENV_ACCESS`,
 `STDC FP_CONTRACT`, `STDC CX_LIMITED_RANGE`, `pack`, `GCC optimize` and the rest change what the
 program means or how it is compiled, to one compiler and not necessarily to the other. (A unit and
-its own headers may have no pragma at all, not even these: `lexProblem?` in the facet.) -/
+its own headers may have no pragma at all, not even these: `lexProblem?` in the facet. On the
+snapshot lines of a system header these are the only directives admitted, by the facet's
+`sourceProblem?`, whose `inertPragma` is this definition, word for word: scripts/c-backend.sh
+checks that they agree.) -/
 def inertPragma (ts : Array String) : Bool :=
   match ts.toList with
   | ["once"] => true

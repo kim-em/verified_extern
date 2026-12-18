@@ -70,9 +70,9 @@ guarantee.
   `__COUNTER__`, …) in the unit or a header of a user root. A system root's headers (glibc's
   `sys/cdefs.h` asks `__has_attribute`, and spells `_Pragma` in macros) are left out of the
   raw-text scan for queries; the lexical scan keeps its character, trigraph and digraph
-  refusals there (NUL, carriage returns, other control characters and non-ASCII bytes, which clang
-  may read as whitespace or a line end, quietly in a system header) and, of the directives, refuses
-  only line directives, with lines spliced as clang splices them (a backslash, spaces and a newline
+  refusals there (NUL, carriage returns, other control characters, and non-ASCII characters
+  outside a comment, which clang may read as whitespace or a line end, quietly in a system header;
+  `Reject.SysNonAscii`) and, of the directives, refuses only line directives, with lines spliced as clang splices them (a backslash, spaces and a newline
   included, in the query scan too); the rest is checked after expansion instead:
   what an answer or a pragma there changes reaches the unit's tokens, its reads, its pragmas or its
   predefined macros, which the token, record and macro checks compare (the argument is at
@@ -87,8 +87,13 @@ guarantee.
   have the flag `3` (`Reject.SysHeaderPragma`: a system header's macro that expands to
   `_Pragma("GCC system_header")` in a user header), a file is entered and left only by the flags
   `1` and `2`, matching the include stack, and every marker names a file clang read; so a
-  directive the raw scan misses in a system header cannot give a user file's lines to a skipped
-  file. A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
+  directive the raw scan misses in a system header cannot give a user file's lines to a system
+  header. No file is skipped: there are two levels, and the toolchain's and the frontend's headers
+  are read at the system level like a system root's (raw text: non-ASCII characters in comments
+  only, for `lean.h`; snapshot lines: the inert pragmas `--same-tokens` admits, `inertPragma`, one
+  definition in both, checked by scripts/c-backend.sh), so a system header's lines that pass for a
+  toolchain header's gain nothing (`Reject.SysImpersonate`: a GNU marker pair around an `__asm__`
+  label, which the raw scan refuses, and the snapshot scan would). A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
   or a roots file, never checked in; a relative directory in `M.local.json` is read from the
   build's working directory, by the record check, the elaboration and the units check alike):
   clang searches them in the manifest's order (`-isystem` for a system

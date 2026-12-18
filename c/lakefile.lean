@@ -138,11 +138,14 @@ For a module `M`, the facet:
    executable `.text` or `.text.*` section, with no other symbol at its section and address; no
    startup or shutdown section (`.init_array`, `.ctors`, …); and no undefined reference to a
    verified prefix (milestone 1's units call no verified symbol; the full link audit is later);
-7. scans that snapshot (`sourceProblem?`), and the raw bytes of the unit and of every header outside
-   the toolchain and the frontend's headers (`lexProblem?`; for a system root's header, line
-   directives only): no line directive (so clang's line markers say which file each
-   line came from), no `asm` (so no assembler label), no pragma, no source-location builtin, and
-   no attribute that aliases, weakens or renames a symbol or runs code at startup;
+7. scans that snapshot (`sourceProblem?`), and the raw bytes of the unit and of every header clang
+   read (`lexProblem?`), at two levels: a system header's (the toolchain's, the frontend's, or one
+   read through a system root only) with, of the directives, line directives only refused, and
+   non-ASCII text admitted in comments; every other file's strictly. No file is skipped: no line
+   directive (so clang's line markers say which file each line came from, `markerProblem?`), no
+   `asm` (so no assembler label), no pragma (but an inert one, `inertPragma`, on a system header's
+   line), no source-location builtin, and no attribute that aliases, weakens or renames a symbol
+   or runs code at startup;
 8. writes the record `unit.json`: the object's SHA-256, its verified symbols, the unit's identity
    hash (`UnitRecord.hash`, under the key `sourceHash`), its logical name, manifest and expected
    record, and the compiler; for `lvcc`, also the pin, the AST record and the digests of the record, of its unit
@@ -455,8 +458,8 @@ def objectProblem? (mod : Lean.Name) (o : FilePath) (syms : Array String)
 
 The unit is preprocessed once (`clang -E`), and that snapshot is what the facet scans and compiles
 (`-x cpp-output`), so that macros and token pasting cannot hide a construct, and no header can
-change in between. The scan covers every line that comes from the unit or from a header outside
-the Lean toolchain: no `asm` (an assembler label renames a declaration, so a function never
+change in between. The scan covers every line of the snapshot, whichever file it comes from (a
+system header's lines may also be inert pragmas): no `asm` (an assembler label renames a declaration, so a function never
 checked against EmitC's declaration could take the bound name; top-level `asm` can define or rename
 symbols; in every spelling, `asm`, a keyword in the pinned GNU dialect, `__asm` and `__asm__`), no `#pragma` (`weak`, `redefine_extname`), and no attribute (`__attribute__((…))` or
 `[[…]]`) named `alias`, `ifunc`, `weak`, `weakref`, `symver`, `constructor` or `destructor`. With no
@@ -465,9 +468,9 @@ against EmitC's prototype.
 
 Which file a line comes from is read from clang's line markers. A `#line` directive (or its
 `# <n> "file"` form) writes such a marker with any file name, so the unit's own bytes and every
-header outside the toolchain, as clang's dependency list names them physically, must be source the
-scan reads as clang does, with no such directive (`lexProblem?`); and every marker must name a file
-of that list. -/
+header, as clang's dependency list names them physically, must be source the scan reads as clang
+does, with no such directive (`lexProblem?`); and every marker must name a file of that list, in a
+real include structure (`markerProblem?`). -/
 
 /-- The C tokens of a line: identifiers and single punctuators, skipping literals. -/
 def cTokens (l : String) : Array String := Id.run do
@@ -578,12 +581,11 @@ marker:
 (`lexProblem?`) misses in a system root's header is a directive clang obeys; if it named another
 file, that file would either be a user file, given the flag `3` by clang because the directive is
 in a system header (refused here), or with a flag `1` or `2` that must match the include stack
-(refused unless balanced); or a system header, whose lines are scanned or skipped by its own class
-(`sourceProblem?`), where content of the C library's headers (scanned) could pass for a toolchain
-header's (skipped) only through a balanced pair of a pushing and a popping marker that both
-preprocessors obey. A user file's lines are never attributed to a skipped file without such a
-directive in the user file itself, which the strict scan (every directive but the known ones)
-refuses. -/
+(refused unless balanced); or a system header, whose lines `sourceProblem?` scans at the same
+level as the header the directive is in. No file's lines are skipped, so a system header's lines
+passing for another system header's (a balanced pair of a pushing and a popping marker around them)
+gain nothing, and a user file's lines pass for a system header's only through such a directive in
+the user file itself, which the strict scan (every directive but the known ones) refuses. -/
 def markerProblem? (pp : String) (system : Array (String × Bool)) : Option String := Id.run do
   let mut stack : Array String := #[]
   for l in pp.splitOn "\n" do
@@ -621,26 +623,50 @@ def markerProblem? (pp : String) (system : Array (String × Bool)) : Option Stri
     return some s!"line markers that leave `{stack.back?.getD ""}` open at the end"
   return none
 
-/-- The first forbidden construct in the preprocessed unit `pp`. `files` says, for the file name of
-each marker other than `<built-in>`, `<command line>` and `<stdin>`, whether its lines are skipped
-(`true`: the toolchain's headers, the facet's own forced declarations) or scanned; a marker for a
-file it does not know is a problem. -/
+/-- The pragmas that change nothing either compiler does with the program (`once`, `GCC`/`clang`
+`diagnostic push`, `pop`, `ignored "-W…"`, `clang deprecated(<macro>)`): the units check's
+`VerifiedExternC.Units.inertPragma`, which drops them from both preprocessed texts, word for word
+(a lakefile imports no module of its package; scripts/c-backend.sh checks that they agree). Here,
+on the snapshot lines of a system header (`sourceProblem?`), the only directives admitted. -/
+def inertPragma (ts : Array String) : Bool :=
+  match ts.toList with
+  | ["once"] => true
+  | [c, "diagnostic", "push"] | [c, "diagnostic", "pop"] => c == "GCC" || c == "clang"
+  | [c, "diagnostic", "ignored", opt] =>
+    (c == "GCC" || c == "clang") && opt.length ≥ 4 && opt.startsWith "\"-W" &&
+      opt.endsWith "\"" &&
+      ((opt.toList.drop 1).dropLast).all fun ch => ch.isAlphanum || ch == '-' || ch == '='
+  | ["clang", "deprecated", "(", m, ")"] => m.all fun ch => ch.isAlphanum || ch == '_'
+  | _ => false
+
+/-- The first forbidden construct in the preprocessed unit `pp`. Every line is scanned; `files`
+says, for the file name of each marker other than `<built-in>`, `<command line>` (system level)
+and `<stdin>` (the unit, user level), whether it is a system header (system level: the toolchain's,
+the frontend's, or one read through a system root only) or a user file; a marker for a file it does
+not know is a problem. The two levels differ in one thing: a line of a system header may be an
+inert pragma (`inertPragma`, tokens split at spaces, so a pragma spelled otherwise is refused), a
+user file's line may be no directive at all. -/
 def sourceProblem? (pp : String) (files : Array (String × Bool)) : Option String := Id.run do
-  let mut scan := true
+  let mut sys := false
   let mut toks : Array String := #[]
   for l in pp.splitOn "\n" do
     if l.startsWith "# " then
       -- A line marker: `# <line> "<file>" <flags>`.
       let file := ((l.splitOn "\"")[1]?).getD ""
       let builtin := file == "<built-in>" || file == "<command line>"
-      let skipped ← if builtin then pure true else if file == "<stdin>" then pure false else
+      sys ← if builtin then pure true else if file == "<stdin>" then pure false else
         match files.find? (·.1 == file) with
         | some (_, b) => pure b
         | none => return some s!"a line marker for `{file}`, which is not a file clang read"
-      scan := !skipped
       continue
-    unless scan do continue
-    if l.trimAscii.toString.startsWith "#" then return some s!"the directive `{l.trimAscii}`"
+    let t := l.trimAscii.toString
+    if t.startsWith "#" then
+      let words := ((t.drop 1).toString.splitOn " ").filter (· != "")
+      let inert := match words with
+        | "pragma" :: rest => inertPragma rest.toArray
+        | _ => false
+      unless sys && inert do return some s!"the directive `{t}`"
+      continue
     toks := toks ++ cTokens l
   let mut i := 0
   while i < toks.size do
@@ -714,27 +740,36 @@ spells `_Pragma` in macros and uses `#include_next`), the scan keeps every lexic
 characters, trigraphs, the digraph `%:`, lines spliced as clang splices them), so that it reads
 lines and directives as clang does, and of the directives refuses only those that could make
 clang's line markers lie about which file a line came from: a line directive (`#line`,
-`# <digits>`), so that `sourceProblem?` still scans that header's lines of the snapshot, and no
-other file's lines can pass for a skipped one's. What clang reads as whitespace or a line end is
-then exactly the scan's: space, tab, vertical tab, form feed, newline, and a backslash-newline
-splice with spaces before the newline. NUL (whitespace to clang, quietly in a system header), a
-carriage return (a line end), other control characters, non-ASCII bytes (Unicode spaces, a
-byte-order mark) and trigraphs (`??/` is a splice where trigraphs are on; off at the pinned
-`-std=gnu17`) are refused; the C library's headers that lean-ffi-proofs' profile reads have none
-(glibc 2.34 here, 2.39 on Ubuntu 24.04). The rest is checked after preprocessing: a
-pragma (from `#pragma` or `_Pragma`) is a directive line of the snapshot, which `sourceProblem?`
-refuses, and in either preprocessed text, which `--same-tokens` refuses unless it is inert; so is
+`# <digits>`), so that `markerProblem?` and `sourceProblem?` read the snapshot's lines as coming
+from the files they did come from. What clang reads as whitespace or a line end is then exactly
+the scan's: space, tab, vertical tab, form feed, newline, and a backslash-newline splice with
+spaces before the newline. NUL (whitespace to clang, quietly in a system header), a carriage
+return (a line end), other control characters and trigraphs (`??/` is a splice where trigraphs
+are on; off at the pinned `-std=gnu17`) are refused, and so is a non-ASCII character (a Unicode
+space, a byte-order mark) outside a comment: in a comment (`lean.h` has `⟨` and `⟩` in one) it is
+neither whitespace nor a line end to the scan's comment, which ends only at an ASCII `*/` or line
+end, and the header is valid UTF-8 (the facet refuses one that is not). The C library's headers
+that lean-ffi-proofs' profile reads have none of these (glibc 2.34 here, 2.39 on Ubuntu 24.04);
+the Lean toolchain's and the frontend's headers are read at this level too. The rest is checked
+after preprocessing: a pragma (from `#pragma` or `_Pragma`) is a directive line of the snapshot,
+which `sourceProblem?` refuses unless it is an inert one on a system header's line, and in either preprocessed text, which `--same-tokens` refuses unless it is inert; so is
 an unknown directive clang prints (`#ident`); an `#include_next` is a read, pinned by the record
 and compared with clang's dependency list. -/
 def lexProblem? (src : String) (system : Bool := false) : Option String := Id.run do
+  let outsideComment (c : Char) : String :=
+    s!"the character U+{String.ofList (Nat.toDigits 16 c.toNat)}, outside printable ASCII, \
+      outside a comment"
   let spliced := spliceLines src
   -- The bytes clang reads as whitespace or a line end beyond the scan's own (NUL, a carriage
   -- return, other control characters, Unicode spaces, a byte-order mark), and trigraphs: refused
   -- in every file the scan reads, a system root's headers included, so that its view of lines and
-  -- directives is clang's.
+  -- directives is clang's. At the system level a non-ASCII character is admitted in a comment
+  -- only (`lean.h` has one), which the scan below checks: it is not whitespace or a line end
+  -- there, a comment ends only at an ASCII `*/` or line end, and the text is valid UTF-8 (the
+  -- facet refuses a header that is not), so no byte sequence can end a comment early.
   for c in src.toList do
-    unless (c.toNat ≥ 0x20 && c.toNat < 0x7f) || c == '\t' || c == '\n' || c == '\x0b' ||
-        c == '\x0c' do
+    unless (system && c.toNat ≥ 0x80) || (c.toNat ≥ 0x20 && c.toNat < 0x7f) || c == '\t' ||
+        c == '\n' || c == '\x0b' || c == '\x0c' do
       return some s!"the character U+{String.ofList (Nat.toDigits 16 c.toNat)}, outside \
         printable ASCII"
   for t in ["??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-"] do
@@ -801,16 +836,24 @@ def lexProblem? (src : String) (system : Bool := false) : Option String := Id.ru
           if opener == '<' || opener == '"' then
             let close := if opener == '<' then '>' else '"'
             i := i + 1
-            while i < cs.size && cs[i]! != close && cs[i]! != '\n' do i := i + 1
+            while i < cs.size && cs[i]! != close && cs[i]! != '\n' do
+              if cs[i]!.toNat ≥ 0x80 then return some (outsideComment cs[i]!)
+              i := i + 1
             if cs[i]? == some close then i := i + 1
     else
       atStart := false
+      if c.toNat ≥ 0x80 then return some (outsideComment c)
       if c == '"' || c == '\'' then
         -- A string or character literal ends at its closing quote or, unterminated, before the
         -- line end, which then still starts a line.
         i := i + 1
         while i < cs.size && cs[i]! != c && cs[i]! != '\n' do
-          i := i + (if cs[i]! == '\\' then 2 else 1)
+          if cs[i]!.toNat ≥ 0x80 then return some (outsideComment cs[i]!)
+          if cs[i]! == '\\' then
+            if let some e := cs[i+1]? then
+              if e.toNat ≥ 0x80 then return some (outsideComment e)
+            i := i + 2
+          else i := i + 1
         if cs[i]? == some c then i := i + 1
       else i := i + 1
   return none
@@ -1965,43 +2008,43 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
           that alias, weaken or rename symbols or run code at startup, or text the scan cannot \
           read as clang does"
       if let some why := lexProblem? source then bad why
-      -- The files clang read, physically, by their real paths: those of the toolchain, the
-      -- frontend's headers (whose digests are checked above) and the facet's own declarations are
-      -- skipped; every other one is read once (`headers`), and its bytes are the ones checked.
+      -- The files clang read, physically, by their real paths: each is read once (`headers`), and
+      -- its bytes are the ones checked.
       let sysroot := (← IO.FS.realPath lean.sysroot).toString ++ "/"
       let feRoot := feReal.toString ++ "/"
-      let declsReal ← IO.FS.realPath declsFile
       let deps := (depFiles declsD ++ depFiles unitD).filter (· != "-")
       -- The real paths of the files the record reads through a system root (`system`, from
       -- `verified_extern_c_units`): a machine root's, such as the C library's `usr`. Their raw
-      -- text is scanned for line directives only (`lexProblem? … true`: glibc's `sys/cdefs.h`
-      -- spells `_Pragma` in macros, and system headers use `#include_next`), as the raw query scan
+      -- text is scanned at the system level (`lexProblem? … true`: of the directives, line
+      -- directives only, since glibc's `sys/cdefs.h` spells `_Pragma` in macros, and system
+      -- headers use `#include_next`; non-ASCII in comments only), as the raw query scan
       -- skips them (`VerifiedExternC.Units.systemRoot`): what else they can change reaches the
       -- checks after expansion. Their lines in the snapshot are still scanned (`sourceProblem?`),
       -- which the line-directive scan keeps sound. A file also read through a user root is
-      -- scanned in full. The toolchain's headers and the frontend's are skipped by both scans, as
-      -- before.
+      -- scanned strictly. The toolchain's headers and the frontend's are system headers too.
       let disk (r : Lean.Json) : Option String :=
         (r.getObjVal? "at").toOption.bind (·.getObjValAs? String "disk" |>.toOption)
       let isSystem (r : Lean.Json) := (r.getObjValAs? Bool "system").toOption.getD false
       let userReads := reads.filterMap fun r => if isSystem r then none else disk r
       let systemReads := (reads.filterMap fun r => if isSystem r then disk r else none).filter
         (!userReads.contains ·)
-      let mut read : Array (FilePath × Bool) := #[]
+      let mut read : Array FilePath := #[]
       let mut headers : Array (FilePath × ByteArray) := #[]
       for d in deps do
         let real ← IO.FS.realPath (lookupDir / d)
-        let skipped := real == declsReal || real.toString.startsWith sysroot ||
-          real.toString.startsWith feRoot
-        unless skipped do
-          let bytes ← IO.FS.readBinFile real
-          match String.fromUTF8? bytes with
-          | none => bad s!"the header `{d}`, which is not UTF-8"
-          | some text =>
-            if let some why := lexProblem? text (systemReads.contains real.toString) then
-              bad s!"{why}, in `{d}`"
-          headers := headers.push (real, bytes)
-        read := read.push (real, skipped)
+        -- Two levels, and no file skipped: a system header (the toolchain's, the frontend's, or
+        -- one read through a system root only) is scanned at the system level, every other file
+        -- (the unit's own headers, the facet's declarations) strictly.
+        let sysLevel := real.toString.startsWith sysroot || real.toString.startsWith feRoot ||
+          systemReads.contains real.toString
+        let bytes ← IO.FS.readBinFile real
+        match String.fromUTF8? bytes with
+        | none => bad s!"the header `{d}`, which is not UTF-8"
+        | some text =>
+          if let some why := lexProblem? text sysLevel then
+            bad s!"{why}, in `{d}`"
+        headers := headers.push (real, bytes)
+        read := read.push real
       -- The same bytes are the ones clang preprocessed: a second pass gives the same snapshot and
       -- the same files, and the headers still hold the bytes checked. (A header changed during
       -- the first pass changes the second pass's output; one changed after it is seen when it is
@@ -2020,25 +2063,24 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
       -- Each marker's file, by its real path, must be one of them.
       let pp ← IO.FS.readFile iFile
       let mut files := #[]
-      let mut classes := #[]
       for m in markerFiles pp do
         if m.startsWith "<" || files.any (·.1 == m) then continue
         let real? : Option FilePath ←
           try some <$> IO.FS.realPath (lookupDir / m) catch _ => pure none
         if let some real := real? then
-          if let some (_, b) := read.find? (fun (p : FilePath × Bool) => p.1 == real) then
-            files := files.push (m, b)
+          if read.contains real then
             -- A system header: the toolchain's or the frontend's, or one the record read through
             -- a system root only; the unit (`<stdin>`), the declarations and every other file are
             -- user files.
-            classes := classes.push (m, real.toString.startsWith sysroot ||
-              real.toString.startsWith feRoot || systemReads.contains real.toString)
+            let sys := real.toString.startsWith sysroot || real.toString.startsWith feRoot ||
+              systemReads.contains real.toString
+            files := files.push (m, sys)
       -- The include structure the markers give, in each pass apart (`markerProblem?`).
       for (what, text) in [("the declarations' preprocessing", declsI), ("the unit's", unitI)] do
         match String.fromUTF8? text with
         | none => bad s!"{what}, which is not UTF-8"
         | some t =>
-          if let some why := markerProblem? t (classes.push ("<stdin>", false)) then
+          if let some why := markerProblem? t (files.push ("<stdin>", false)) then
             bad s!"{why}, in {what}"
       if let some why := sourceProblem? pp files then bad why
     -- 8. The record the image check reads (`unit.json`): the object's digest, its verified
@@ -3043,7 +3085,10 @@ a `#warning` that only the frontend reports, a `#line` split by a backslash, a s
 newline, which clang splices, and a query clang answers otherwise that changes only the files read
 (`Reject.SysQueryRead`), a NUL byte before a `#line` (`Reject.SysNul`), and a `#line` after a header name with an
 apostrophe (`Reject.SysApostrophe`); `Reject.SysHeaderPragma` makes a user root's header
-(`sysuser.json`'s `vxuser`) a system header through a system header's macro. `Reject.WideEnum` has an elaboration warning of the frontend's. -/
+(`sysuser.json`'s `vxuser`) a system header through a system header's macro. `Reject.SysNonAscii`
+has a non-ASCII character in a system root's header outside a comment (one in a comment is
+admitted), and `Reject.SysImpersonate` gives an assembler label's line to the toolchain's
+`<stdint.h>` by a pair of GNU line markers in a system root's header. `Reject.WideEnum` has an elaboration warning of the frontend's. -/
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
@@ -3063,7 +3108,8 @@ lean_lib CRejectFacet where
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
     `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm, `Reject.SysWarning,
     `Reject.SysSplice, `Reject.SysQueryRead, `Reject.WideEnum,
-    `Reject.SysNul, `Reject.SysApostrophe, `Reject.SysHeaderPragma]
+    `Reject.SysNul, `Reject.SysApostrophe, `Reject.SysHeaderPragma, `Reject.SysNonAscii,
+    `Reject.SysImpersonate]
   extraDepTargets := #[`reject_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

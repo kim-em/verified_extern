@@ -128,6 +128,12 @@ spliceDef() { awk '/^def spliceLines/{p=1} p&&/^$/{exit} p' "$1"; }
 [ -n "$(spliceDef lakefile.lean)" ] &&
   [ "$(spliceDef lakefile.lean)" = "$(spliceDef VerifiedExternCTools/Units.lean)" ] ||
   fail "\`spliceLines\` differs between lakefile.lean and VerifiedExternCTools/Units.lean"
+# And of the inert pragmas: the units check drops these, the snapshot scan admits these on a
+# system header's lines.
+inertDef() { awk '/^def inertPragma/{p=1} p&&/^$/{exit} p' "$1"; }
+[ -n "$(inertDef lakefile.lean)" ] &&
+  [ "$(inertDef lakefile.lean)" = "$(inertDef VerifiedExternCTools/Units.lean)" ] ||
+  fail "\`inertPragma\` differs between lakefile.lean and VerifiedExternCTools/Units.lean"
 
 # The pinned lean-cc.
 "$root/scripts/lean-cc-pin.sh" --check || fail "the pinned lean-cc is not installed (scripts/lean-cc-pin.sh)"
@@ -367,6 +373,8 @@ else
       "verified_extern: the C unit \`Reject.SysApostrophe.unit\` of \`Reject.SysApostrophe\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_apos.h\`" \
       "verified_extern: the C unit \`Reject.SysHeaderPragma.unit\` of \`Reject.SysHeaderPragma\` uses the line marker \`# 4 \"$(pwd)/tests/Reject/user_inc/vx_user_pragma.h\" 3\`, which gives \`$(pwd)/tests/Reject/user_inc/vx_user_pragma.h\`, a user file, the status of a system header, in the unit's" \
       "verified_extern: the C unit \`Reject.SysNul.unit\` of \`Reject.SysNul\` uses the character U+0, outside printable ASCII, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_nul.h\`" \
+      "verified_extern: the C unit \`Reject.SysNonAscii.unit\` of \`Reject.SysNonAscii\` uses the character U+e9, outside printable ASCII, outside a comment, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_nonascii.h\`" \
+      "verified_extern: the C unit \`Reject.SysImpersonate.unit\` of \`Reject.SysImpersonate\` uses the directive \`#1\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_impersonate.h\`" \
       "verified_extern: the C unit \`Reject.SysQueryRead.unit\` of \`Reject.SysQueryRead\`: clang read the file $(pwd)/tests/Reject/sys_inc/vx_sys_empty.h, which its record does not pin (the frontend did not read it)" \
       "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.WideEnum.unit\`: src/wide_enum.c:4:13: warning: enumerator value for 'WIDE_A' is outside the range of int [enum.value-out-of-range]" \
       "verified_extern: the C unit \`Reject.SplitDigraph.unit\` of \`Reject.SplitDigraph\` uses the digraph \`%:\`" \
@@ -381,7 +389,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice SysNul SysQueryRead WideEnum SysApostrophe SysHeaderPragma; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice SysNul SysQueryRead WideEnum SysApostrophe SysHeaderPragma SysNonAscii SysImpersonate; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
