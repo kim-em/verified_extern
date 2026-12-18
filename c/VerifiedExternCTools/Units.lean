@@ -112,6 +112,14 @@ def checkUnit (u : UnitRecord) (leanFile sysroot : String) : ExceptT String IO J
     throw s!"the manifest {manifest} of {what} gives the dialect `{m.dialect.name}`; the C \
       backend compiles `{pinnedDialect}` only (`-std={pinnedDialect}`), so the manifest must give \
       it"
+  -- `NDEBUG` is required for C externs (PLAN.md, *The supported configuration*): the last of the
+  -- manifest's macros that names it must define it.
+  let ndebug := m.macros.toList.reverse.find? fun
+    | .define a => (a.splitOn "=").head! == "NDEBUG"
+    | .undef n => n == "NDEBUG"
+  unless ndebug matches some (.define _) do
+    throw s!"the manifest {manifest} of {what} does not define `NDEBUG`; the C backend requires \
+      it for C externs, so the manifest's macros must end with `\{\"define\": \"NDEBUG\"}`"
   unless m.target.name == pinnedTarget do
     throw s!"the manifest {manifest} of {what} gives the target `{m.target.name}`; the C backend \
       compiles for `{pinnedTarget}` only"

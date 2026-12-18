@@ -45,7 +45,7 @@ guarantee.
   written by `lake exe lean-cfront-embed update` (and `update-inline`) only, and checked into the
   repository; a consumer library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
   Must-fail: the record drifted (C edited after `update`), a missing or symlinked manifest, a
-  header digest mismatch, a `c17` manifest.
+  header digest mismatch, a `c17` manifest, a manifest that defines no `NDEBUG`.
 - The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
   omit `verified_extern.o` fails before the link, with the lakefile lines to add.
 - The link audit, `lake run verified_extern_imagecheck EXE`: the link in the checked profile

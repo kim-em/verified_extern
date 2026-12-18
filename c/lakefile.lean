@@ -2547,14 +2547,17 @@ Each module of `CRejectFacet` is accepted by the attribute but must fail its `ve
 facet. Not part of any default target. The attribute's must-fail fixtures (`Reject.NotLiteral`,
 `Reject.InlineNotLiteral`, `Reject.CrossModule`, `Reject.NotScalar`) are elaborated by the script
 alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names, with no binding.
-`Reject.Dialect`'s manifest gives a dialect other than `gnu17`. -/
+`Reject.Dialect`'s manifest gives a dialect other than `gnu17`; `Reject.Debug`'s defines no
+`NDEBUG`. -/
 
-target reject_records pkg : Unit := cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json"]
+target reject_records pkg : Unit :=
+  cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
   roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined, `Reject.SecondName,
-    `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Dialect, `Reject.InlineSource,
+    `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Dialect, `Reject.Debug,
+    `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
     `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm]
