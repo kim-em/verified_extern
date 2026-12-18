@@ -36,7 +36,14 @@ are built, link-audited and replayed against a stand-in statement
 specs are `trivial` and say nothing about what the C computes. The
 example above, `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
-replaced by `lean-ffi-proofs`' statement.
+replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
+integration branch, to be merged back into `main` once the stand-in can
+be replaced, which waits on this chain:
+kim-em/lean-verified-c-compiler#236 (milestone 14's plan), then #239
+(`C.CallInTotal`, `C.CImplements`) and #241 (`VerifiedCCLogic`, a
+minimal `c_exec`), then `lean-ffi-proofs` defining the real
+`LeanCImplements`; this repository then replaces the stand-in, proves
+the example bindings, and merges into `main`.
 
 There are two backends, chosen by the spec's head:
 - **C:** `LeanFFI.LeanCImplements` (from `lean-ffi-proofs`), compiled by
@@ -239,10 +246,14 @@ image-checked or replay-checked.
   only by `lake exe lean-cfront-embed update` (or `update-inline`). The
   frontend's lakefile pattern (`cRecords`, below) revalidates the lookups
   and bytes whenever a compiled literal is reused. It hashes
-  host headers too; every manifest sets `elementwiseBuiltins`, so that
-  `lean.h` does not include glibc's `<math.h>`, which is absent from the
-  pinned roots. On a host whose headers differ, rebuilding the module
-  that uses `include_c` fails with an error naming the file. `NDEBUG`
+  host headers too. Every manifest is `lean-ffi-proofs`' profile:
+  `"minimalMath": true`, with the elementwise builtins off, so `lean.h`
+  includes the frontend's minimal `<math.h>` (written by
+  `lean-cfront-embed headers --minimal-math`; it defines `isnan` and
+  `signbit` only), which includes the C library's, read through a
+  machine root and pinned like any other file. On a host whose headers
+  differ, rebuilding the module that uses `include_c` fails with an
+  error naming the file. `NDEBUG`
   comes from the manifest, which must define it, since a flag given only
   when generating the object cannot change a frozen AST. For the same
   reason a unit whose
@@ -273,22 +284,49 @@ image-checked or replay-checked.
     manifest defines `NDEBUG` and rejects `bit-field-type` (GCC's types
     of bit-fields, which the frontend uses and clang does not); no
     bit-field has a type wider than `int` and a narrower width;
-  - no machine root, no two roots at one directory, user roots before
-    system roots, and every include or `__has_include` name a plain
-    relative path;
+  - machine roots are bound outside the repository, by `M.local.json`
+    (a relative directory read from the build's working directory, by
+    the record check, the elaboration and the units check alike) or a
+    roots file, and searched in the manifest's order (`-isystem` for a
+    system root); a record then pins this host's headers, so such a
+    unit is not portable;
+  - no two roots at one directory, user roots before system roots, and
+    every include or `__has_include` name a plain relative path;
   - clang preprocesses with the frontend's own macro command line for a
     host clang (`-undef`, its predefined macros, the manifest's macros,
     its features header), and the frontend's headers come from the
     pinned `lean-cfront-embed headers`, digest-checked;
+  - clang's predefined macros under the facet's flags (`clang -dM -E`,
+    and `__FLT_EVAL_METHOD__`, which `-dM` omits) must be exactly the
+    frontend's predefined-macro set for the manifest
+    (`lean-cfront-embed predefines`, lean-c-frontend#279 and #284, whose
+    digest the record keeps), beside the frontend's features header
+    (`--same-macros`);
   - clang's preprocessed tokens must be the frontend's, with no pragma
     in either text but the inert ones of the toolchain's and the
     frontend's headers, and none at all in a unit or its own headers;
     no universal character name, and ASCII outside literals; no builtin
     outside `clangBuiltins` (those clang and the frontend evaluate
-    alike), and no unit declaring a builtin's name;
+    alike; not the `__builtin_elementwise_*` ones, which `lean.h` does
+    not use with the elementwise builtins off), and no unit declaring a
+    builtin's name;
+  - the raw-text and snapshot scans have two levels and skip no file:
+    the unit and its user roots' headers are scanned strictly (no query
+    clang answers itself, no pragma or `_Pragma`, ASCII outside
+    literals); the toolchain's, the frontend's and a system or machine
+    root's headers at the system level (the character, trigraph, digraph and
+    line-directive refusals; what a query or pragma there changes is
+    left to the checks after expansion); clang's line markers are
+    checked against its include stack and its read set
+    (`markerProblem?`);
+  - a warning of the frontend's preprocessing or elaboration fails the
+    facet, as clang's do under `-Werror`, so a unit with, say, an
+    enumerator outside `int` is refused;
   - `__DATE__` and `__TIME__` are refused;
-  - EmitC's declarations are preprocessed apart from the unit, with the
-    toolchain's headers only;
+  - EmitC's declarations are preprocessed apart from the unit, with no
+    header: `uint*_t` and `size_t` are `#define`d to clang's
+    `__UINT*_TYPE__` and `__SIZE_TYPE__`, so they declare no typedef
+    that could clash with the unit's headers;
   - `lean-c-frontend` is at the pinned commit, and the packages it
     requires at the commits the workspace's `lake-manifest.json` gives
     (so a consumer's workspace decides those), with each checkout's
@@ -775,8 +813,9 @@ level image-checked for all of them.
      milestone 16 (`include_c`, the expected record, and the typedef-name
      field that milestone 2 reads). The frontend's part is published:
      `include_c` and `inline_c` with the expected record
-     (kim-em/lean-c-frontend#271, #272), pinned at `e29a7060c`, and the
-     typedef-name field (#193). Compiler milestone 14 is proposed in
+     (kim-em/lean-c-frontend#271, #272), the predefined-macro set (#279,
+     #284) and the minimal `<math.h>` (#296, #299), pinned at
+     `85c8b066b`, and the typedef-name field (#193). Compiler milestone 14 is proposed in
      kim-em/lean-verified-c-compiler#236. `STATUS.md` lists each under
      `Waiting on` until its interface is published, and this milestone
      waits for them. Until then the `c` part is built on the statement
