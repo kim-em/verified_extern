@@ -181,8 +181,11 @@ stays a compatible alias. This lets each backend live in the
 package that owns its dependencies.
 
 **`#extern_info f`** prints the symbol, backend, signature and ownership,
-C prototype, spec, inputs and their hashes, and the build level the build
-directories show, as `#asm_extern_info` does.
+C prototype, spec, inputs and their hashes, and the compiler the manifest
+selects. Planned, as `#asm_extern_info` does: the build level the build
+directories show. Today it reads only the stored manifest, so neither it
+nor the reader's `--min-level` attests that a binding was object-built,
+image-checked or replay-checked.
 
 ## IR signatures
 
@@ -214,12 +217,16 @@ directories show, as `#asm_extern_info` does.
   `inline_c ⸨c| … ⸩ using "M.json"` (decision 13a), whose value is the
   frontend's freeze (`LeanCFrontend.Embed.Included`): the elaborated
   program, the record that pins every file it read, the manifest's path
-  and the source bytes. The attribute checks that each is that literal
-  (the kernel confirms the value) and records its identity hash: Lean's
+  and the source bytes. The attribute checks only the literal's shape
+  (its type, `Included.mk` around a literal record, path and bytes; the
+  kernel confirms the value), not that the frontend produced it: a
+  hand-built value of that shape passes the attribute and the reader
+  (`Reject.Payload`). It records its identity hash: Lean's
   hash of the manifest's path, the record's literal and the source bytes
   (`UnitRecord.hash`). That hash is not cryptographic and does not cover
   the elaborated program; it binds a proof to a unit only together with
-  the following checks of the facet. It re-elaborates the unit with the
+  the following checks of the facet, which alone establishes that the
+  frozen payload corresponds to the source. It re-elaborates the unit with the
   pinned frontend against the expected record and requires the
   frontend's own freeze of the result to be the constant's value exactly,
   so the program proved is the one the bytes give. It checks the bytes
@@ -250,10 +257,17 @@ directories show, as `#asm_extern_info` does.
   proof assumes (effective default visibility and the other options
   `lean-verified-c-compiler` milestone 14 makes inputs of `srcOf` and
   source startup).
-- **The supported configuration**, checked once per library as
-  `asm_extern` checks it: the C backend of Lean, an x86-64 Linux target,
-  no compiler-affecting environment variables, and C and link flags in an
-  allowlist. For each unit's manifest and preprocessing:
+- **The supported configuration.** The facet, for each module with C
+  bindings, checks the C backend of Lean, an x86-64 Linux target, no
+  compiler-affecting environment variables, and the C flags
+  (`moreLeancArgs`, `weakLeancArgs`) of every package, library and
+  executable of the workspace against an allowlist. Link flags are
+  different: an ordinary `lake build` link of `clang` units is not
+  restricted, and only the image check refuses consumer link arguments
+  and links in its own profile (*Merged image check and replay*); for
+  `lvcc` units the Lake build adds best-effort guards against exporting
+  links. So an ordinary `lake build` does not enforce the audited link
+  profile. For each unit's manifest and preprocessing:
   - the dialect is `gnu17` (GNU C17, the extern C profile's, and
     `-std=gnu17` a pinned flag), the target `x86_64-linux`, and the
     manifest defines `NDEBUG` and rejects `bit-field-type` (GCC's types
@@ -317,10 +331,12 @@ directories show, as `#asm_extern_info` does.
   that runs the pinned `lean-cfront-embed check` on its manifests, in
   the library's `extraDepTargets`, so that a change to a C file or a
   header re-elaborates the module and a restored module is revalidated
-  against its record. `cRecords` is a helper defined in this package's
-  lakefile (`c/lakefile.lean`), not something the dependency brings into
-  scope: a consumer copies it into its own lakefile, or writes the
-  upstream pattern:
+  against its record. The recipe to follow is lean-c-frontend's
+  *Rebuilds* (docs/INTERFACE.md upstream). This package's `cRecords`
+  (`c/lakefile.lean`), used in the sketch below, is not portable as is:
+  it is not brought into scope by the dependency, and it depends on this
+  lakefile's own helpers and on `__name__` naming this package, so it
+  does not work copied into a consumer's lakefile:
 
   ```
   module_data verified_extern.o : FilePath
@@ -379,10 +395,13 @@ how far the guarantee reaches.
   check, PIE/PIC or the startup proof.
 - **`lvcc`**. The facet compiles the unit with `lean-cc`. It comes in
   two stages, by build level (decision 11):
-  - *object-built* (milestone 1b, early): `lean-cc`'s compile theorem
+  - *object-built* (milestone 1b, early): clang no longer generates the
+    unit's code; it still checks the unit (its gate) and compiles the
+    Lean-generated callers. `lean-cc`'s compile theorem
     (`compile_refines`, `compile_no_stuck`) connects the C semantics to
-    the object's x86-64 code, so clang leaves the trusted base once the
-    proof's unit is compared with the record's proof identity (below).
+    the object's x86-64 code; that becomes a semantic guarantee only once
+    the proof's unit is compared with the record's proof identity and the
+    theorem's premises hold (below).
     The link, the loader and the Lean runtime's interaction stay
     trusted, as at the `clang` level. It needs only a stable way to
     compile one frozen unit with its record, and that theorem stated for
@@ -417,13 +436,17 @@ how far the guarantee reaches.
     components' fit (`Open.LinkLoaded`), and footprint coverage, which
     this branch does not discharge: they stay assumptions (docs/TRUST.md).
     The per-call result a binding needs, carrying `C.CImplements` to the
-    image (`CImplements.toImage`), does not exist yet (milestone 8). So
-    object-built removes clang's code generation from the trusted base
-    only in that conditional sense, and only for the AST: that the AST
-    means what the C text says still rests on the frontend's
-    elaboration.
-  - *image-checked* (milestone 8): the image check carries the proof to
-    the linked bytes through `CImplements.toImage` (*The trust story*). It
+    image (`CImplements.toImage`), does not exist yet (milestone 8).
+    Removing clang's code generation is a fact of the build; verifying
+    its replacement is conditional on those, and only for the AST: that
+    the AST means what the C text says still rests on the frontend's
+    elaboration. A call from Lean also assumes that the clang-compiled
+    callers and the `lean-cc` object agree at the native ABI boundary
+    (argument passing and results), which no check here compares.
+  - *image-checked* (milestone 8, planned): the image check will carry
+    the AST-level proof to the linked bytes through `CImplements.toImage`
+    (*The trust story*); that the AST is what the C text means still rests
+    on the frontend. It
     needs everything that milestone 8 lists. #290 asks for its narrow
     needs (the PIE reader accepting the runtime's foreign `PT_TLS`, PIE
     linking) to be scheduled independently of the compiler's optimisation
@@ -434,9 +457,10 @@ The selector:
   or `set_option`) sets the default;
 - `@[verified_extern (compiler := lvcc) spec]` overrides it for one
   declaration (`clang` likewise);
-- the manifest records each symbol's level, `#extern_info` prints it,
+- the manifest records each symbol's compiler, `#extern_info` prints it,
   and the reader can require a minimum level for a target (for example
-  `lvcc` for every symbol a release executable links);
+  `lvcc` for every symbol a release executable links). Both read the
+  manifest's selection only, not the build level;
 - one image can mix levels. Both compilers follow the x86-64 SysV calling
   convention, so the objects link together. The image check applies the
   `lvcc` checks to the `lvcc` units and the link audit to all of them.
@@ -459,14 +483,17 @@ The selector:
   be empty: the driver refuses any consumer link argument, and derives
   the toolchain's link flags from the installation it was built with.
   It then checks:
-  - the link inputs: this driver owns the audit. It admits Lean's caller
-    objects, C objects only through their verified unit records,
-    `asm_extern.o`, and an allowlist of the pinned toolchain's own
+  - the link inputs: this driver owns the audit. Today it is C-only: it
+    admits Lean's caller objects, C objects only through their verified
+    unit records, and an allowlist of the pinned toolchain's own
     inputs: startup objects, the Lean runtime and the system libraries,
     as `asm_extern` allows them. Allowlisted inputs are still audited:
-    none may define or reference a verified symbol. It then runs the backends' checks (`asm_extern`'s own
-    link-input audit would refuse `verified_extern.o`, so it is not used
-    for mixed images);
+    none may define or reference a verified symbol, and any other native
+    facet (`asm_extern.o` included) is refused. Planned for milestone 5:
+    admitting `asm_extern.o` and running the backends' checks
+    (`asm_extern`'s own link-input audit would refuse
+    `verified_extern.o`, so it is not used for mixed images). An
+    executable with an assembly extern cannot use this command yet;
   - the binding of inputs to proofs: the actual linker inputs,
     selected archive members included, are reconciled with the facet's
     inventory. For each C unit the driver recomputes the digest of the
@@ -595,17 +622,23 @@ reference-counting discipline*, modulo the components above,
 `lean-ffi-proofs`' trusted definitions, the C semantics and the frontend's
 elaboration, and clang as *Compilers and guarantee levels* lists.
 
-At the `lvcc` level, for an image-checked build, it adds: *and `lean-cc`'s
-correctness theorem carries that proof to the bytes linked into the
-executable*, so the C semantics, the frontend's elaboration and the
-compiler leave the trusted base, which then holds the components above,
+None of this holds on the `c-backend` branch today (the stand-in); it is
+the planned guarantee.
+
+At the `lvcc` level, for an image-checked build (milestone 8, planned),
+it adds: *and `lean-cc`'s correctness theorem carries that proof to the
+bytes linked into the executable*, so the C semantics and the compiler
+leave the trusted base, and so does the frontend's elaboration for a
+claim about the AST (a claim about the C text still trusts it); the
+trusted base then holds the components above,
 `lean-ffi-proofs`' trusted definitions and
 `lean-verified-c-compiler`'s trusted base. The rest of this section is
 about the `lvcc` level.
 
-`CImplements.toImage` has premises, and `docs/TRUST.md` says which of
+`CImplements.toImage` (planned) has premises, and `docs/TRUST.md` says which of
 them this repository establishes and which remain assumptions.
-- **Established:**
+- **Established** (by the planned milestone 8 checks; none of these is
+  established today):
   - the linked image is the one the theorem talks about (the image
     check);
   - every reference to a verified symbol comes from a checked caller
@@ -758,15 +791,18 @@ level image-checked for all of them.
    lvcc)` makes the facet compile the unit with `lean-cc` instead of
    clang, for units inside `lean-cc`'s current language slices, with no
    change to their proofs. The manifest, `#extern_info` and the reader's
-   minimum level record it as before; *image-checked* at `lvcc` stays
+   minimum level record the selection as before (not the build level); *image-checked* at `lvcc` stays
    milestone 8. Needs: from `lean-verified-c-compiler`, a stable way to
    compile one frozen unit and get the object with a record tying it to
    the AST, and `compile_refines`/`compile_no_stuck` stated for that unit
    in the C semantics `C.CImplements` uses (kim-em/lean-verified-c-compiler#290).
-   The first is published (`lvcc-compile`, #298) and pinned
-   (`c/lean-cc-rev`); the theorem, and the comparison of the record's
-   proof identity with the proof's unit, wait on it and on the real
-   statement. `lean-cc` compiles clang's checked snapshot of the unit
+   Both are published: `lvcc-compile` (#298), pinned (`c/lean-cc-rev`),
+   whose docs/LVCC-COMPILE.md identifies the post-intake unit and states
+   what the existing whole-execution theorems `compile_refines` and
+   `compile_no_stuck` give for it. What waits is the integration with a
+   real binding proof: the real statement, and the comparison of the
+   record's proof identity with the proof's unit. The per-call bridge
+   (`CImplements.toImage`) is milestone 8. `lean-cc` compiles clang's checked snapshot of the unit
    (*Compilers and guarantee levels*); an `lvcc` unit is for executables
    only until the pin has PIC, and lives in a library whose archive is
    not built, since an archive cannot record how it will be linked.
