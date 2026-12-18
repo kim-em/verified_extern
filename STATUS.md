@@ -81,7 +81,14 @@ guarantee.
   preprocessing or elaboration fails the facet, as clang's do (`-Werror`), also in a system
   header, where clang keeps quiet (`Reject.SysWarning`, and `Reject.WideEnum` for an elaboration
   warning); `Reject.SysSplice` and `Reject.SysNul` hide a `#line` in a system root's header, and
-  `Reject.SysQueryRead` answers a query otherwise there so that only the files read differ. A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
+  `Reject.SysQueryRead` answers a query otherwise there so that only the files read differ;
+  `Reject.SysApostrophe` hides a `#line` after a header name with an apostrophe. Clang's line
+  markers are checked against the include structure (`markerProblem?`): only a system header may
+  have the flag `3` (`Reject.SysHeaderPragma`: a system header's macro that expands to
+  `_Pragma("GCC system_header")` in a user header), a file is entered and left only by the flags
+  `1` and `2`, matching the include stack, and every marker names a file clang read; so a
+  directive the raw scan misses in a system header cannot give a user file's lines to a skipped
+  file. A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
   or a roots file, never checked in; a relative directory in `M.local.json` is read from the
   build's working directory, by the record check, the elaboration and the units check alike):
   clang searches them in the manifest's order (`-isystem` for a system

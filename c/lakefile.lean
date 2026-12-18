@@ -534,6 +534,93 @@ def markerFiles (pp : String) : Array String :=
   (pp.splitOn "\n").toArray.filterMap fun l =>
     if l.startsWith "# " then (l.splitOn "\"")[1]? else none
 
+/-- The parts of the line marker `l` (`# <line> "<file>" <flags>`, as `clang -E` writes them): its
+file name and its flags, or none if `l` is not one in that form (a file name with a backslash, which
+would be an escape, or flags other than increasing ones of `1`, `2`, `3` and `4`, included). -/
+def parseMarker? (l : String) : Option (String × List Nat) := Id.run do
+  let cs := l.toList.toArray
+  unless cs[0]? == some '#' && cs[1]? == some ' ' do return none
+  let mut i := 2
+  while i < cs.size && cs[i]!.isDigit do i := i + 1
+  unless i > 2 && cs[i]? == some ' ' && cs[i+1]? == some '"' do return none
+  i := i + 2
+  let start := i
+  while i < cs.size && cs[i]! != '"' do
+    if cs[i]! == '\\' then return none
+    i := i + 1
+  unless cs[i]? == some '"' do return none
+  let name := String.ofList (cs.extract start i).toList
+  let ws := (String.ofList (cs.extract (i + 1) cs.size).toList |>.splitOn " ").filter (· != "")
+  let mut flags : List Nat := []
+  for w in ws do
+    let some f := w.toNat? | return none
+    unless f ≥ 1 && f ≤ 4 && flags.all (· < f) do return none
+    flags := flags ++ [f]
+  return some (name, flags)
+
+/-- Why the line markers of one preprocessing pass `pp` (the facet's declarations' or the unit's,
+each a `clang -E` output of its own) do not describe a real include structure of files clang read,
+if they do not. `system` gives, for each file name a marker may give other than `<built-in>` and
+`<command line>`, whether it is a system header (a file of the toolchain or the frontend, or one the
+record read through a system root, `"system": true`, the C library's machine root among them: and
+no other file, the unit, the declarations and every file of a user root being user files). Each
+marker:
+- is `# <line> "<file>" <flags>` (`parseMarker?`);
+- names a file clang read (`system` has it), or `<built-in>` or `<command line>`;
+- gives the system-header flag `3` only to a system header: a user file never has it, so a
+  `#pragma GCC system_header` or `_Pragma("GCC system_header")` (from a system header's macro
+  expanded in a user file) cannot give a user file system status;
+- enters a file only with the flag `1`, which pushes it, and leaves one only with `2`, which pops
+  back to the file that included it (the marker's file must be the one now on top); a marker with
+  neither stays in the file on top. The first marker, with no flag, is the pass's main file, which
+  is the only one left at the end.
+**Why this makes a missed directive harmless.** A `#line` or GNU line marker that the raw scan
+(`lexProblem?`) misses in a system root's header is a directive clang obeys; if it named another
+file, that file would either be a user file, given the flag `3` by clang because the directive is
+in a system header (refused here), or with a flag `1` or `2` that must match the include stack
+(refused unless balanced); or a system header, whose lines are scanned or skipped by its own class
+(`sourceProblem?`), where content of the C library's headers (scanned) could pass for a toolchain
+header's (skipped) only through a balanced pair of a pushing and a popping marker that both
+preprocessors obey. A user file's lines are never attributed to a skipped file without such a
+directive in the user file itself, which the strict scan (every directive but the known ones)
+refuses. -/
+def markerProblem? (pp : String) (system : Array (String × Bool)) : Option String := Id.run do
+  let mut stack : Array String := #[]
+  for l in pp.splitOn "\n" do
+    unless l.startsWith "#" do continue
+    unless l.startsWith "# " do continue
+    let some (f, flags) := parseMarker? l
+      | return some s!"the line marker `{l.take 200}`, which is not in clang's form"
+    let builtin := f == "<built-in>" || f == "<command line>"
+    let sys? : Option Bool := if builtin then some true else (system.find? (·.1 == f)).map (·.2)
+    let some sys := sys?
+      | return some s!"a line marker for `{f}`, which is not a file clang read"
+    if flags.contains 3 && !sys then
+      return some s!"the line marker `{l.take 200}`, which gives `{f}`, a user file, the status \
+        of a system header"
+    if stack.isEmpty then
+      unless flags.isEmpty do
+        return some s!"the first line marker `{l.take 200}`, which is not the main file's"
+      stack := #[f]
+    else if flags.contains 1 then
+      if flags.contains 2 then return some s!"the line marker `{l.take 200}`, which both enters and \
+        leaves a file"
+      stack := stack.push f
+    else if flags.contains 2 then
+      unless stack.size ≥ 2 do
+        return some s!"the line marker `{l.take 200}`, which leaves the main file"
+      stack := stack.pop
+      unless stack.back? == some f do
+        return some s!"the line marker `{l.take 200}`, which returns to `{f}`, not to the file \
+          that included the one it leaves"
+    else
+      unless stack.back? == some f do
+        return some s!"the line marker `{l.take 200}`, which names `{f}` inside \
+          `{stack.back?.getD ""}` without entering it"
+  unless stack.size ≤ 1 do
+    return some s!"line markers that leave `{stack.back?.getD ""}` open at the end"
+  return none
+
 /-- The first forbidden construct in the preprocessed unit `pp`. `files` says, for the file name of
 each marker other than `<built-in>`, `<command line>` and `<stdin>`, whether its lines are skipped
 (`true`: the toolchain's headers, the facet's own forced declarations) or scanned; a marker for a
@@ -703,13 +790,29 @@ def lexProblem? (src : String) (system : Bool := false) : Option String := Id.ru
           knownDirectives.contains name) do
         return some s!"the directive `#{if name.isEmpty then "…" else name}`"
       atStart := false; i := j
+      -- The header name of an `#include` or `#include_next`, one token for clang (C17 6.4.7):
+      -- `<…>` or `"…"`, in which `'`, `"`, `\` and `//` are plain characters. It ends at its
+      -- closing delimiter or, unterminated, before the line end.
+      if name == "include" || name == "include_next" then
+        while i < cs.size && (cs[i]! == ' ' || cs[i]! == '\t' || cs[i]! == '\x0b' ||
+            cs[i]! == '\x0c') do
+          i := i + 1
+        if let some opener := cs[i]? then
+          if opener == '<' || opener == '"' then
+            let close := if opener == '<' then '>' else '"'
+            i := i + 1
+            while i < cs.size && cs[i]! != close && cs[i]! != '\n' do i := i + 1
+            if cs[i]? == some close then i := i + 1
     else
       atStart := false
       if c == '"' || c == '\'' then
+        -- A string or character literal ends at its closing quote or, unterminated, before the
+        -- line end, which then still starts a line.
         i := i + 1
         while i < cs.size && cs[i]! != c && cs[i]! != '\n' do
           i := i + (if cs[i]! == '\\' then 2 else 1)
-      i := i + 1
+        if cs[i]? == some c then i := i + 1
+      else i := i + 1
   return none
 
 /-- The files of a make-style dependency file (`-MD -MF`, with the target `-MT x`). -/
@@ -1917,6 +2020,7 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
       -- Each marker's file, by its real path, must be one of them.
       let pp ← IO.FS.readFile iFile
       let mut files := #[]
+      let mut classes := #[]
       for m in markerFiles pp do
         if m.startsWith "<" || files.any (·.1 == m) then continue
         let real? : Option FilePath ←
@@ -1924,6 +2028,18 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
         if let some real := real? then
           if let some (_, b) := read.find? (fun (p : FilePath × Bool) => p.1 == real) then
             files := files.push (m, b)
+            -- A system header: the toolchain's or the frontend's, or one the record read through
+            -- a system root only; the unit (`<stdin>`), the declarations and every other file are
+            -- user files.
+            classes := classes.push (m, real.toString.startsWith sysroot ||
+              real.toString.startsWith feRoot || systemReads.contains real.toString)
+      -- The include structure the markers give, in each pass apart (`markerProblem?`).
+      for (what, text) in [("the declarations' preprocessing", declsI), ("the unit's", unitI)] do
+        match String.fromUTF8? text with
+        | none => bad s!"{what}, which is not UTF-8"
+        | some t =>
+          if let some why := markerProblem? t (classes.push ("<stdin>", false)) then
+            bad s!"{why}, in {what}"
       if let some why := sourceProblem? pp files then bad why
     -- 8. The record the image check reads (`unit.json`): the object's digest, its verified
     -- symbols, and the unit's identity hash, logical name, manifest and expected record (with its
@@ -2925,12 +3041,15 @@ alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names,
 `Reject.SysWarning` and `Reject.SysSplice` include headers of a system root (`sys.json`'s `vxsys`):
 a `#warning` that only the frontend reports, a `#line` split by a backslash, a space and a
 newline, which clang splices, and a query clang answers otherwise that changes only the files read
-(`Reject.SysQueryRead`), and a NUL byte before a `#line` (`Reject.SysNul`). `Reject.WideEnum` has an elaboration warning of the frontend's. -/
+(`Reject.SysQueryRead`), a NUL byte before a `#line` (`Reject.SysNul`), and a `#line` after a header name with an
+apostrophe (`Reject.SysApostrophe`); `Reject.SysHeaderPragma` makes a user root's header
+(`sysuser.json`'s `vxuser`) a system header through a system header's macro. `Reject.WideEnum` has an elaboration warning of the frontend's. -/
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
     "tests/Reject/alias.json", "tests/Reject/qalias.json", "tests/Reject/nobf.json",
-    "tests/Reject/predef.json", "tests/Reject/undef.json", "tests/Reject/sys.json"]
+    "tests/Reject/predef.json", "tests/Reject/undef.json", "tests/Reject/sys.json",
+    "tests/Reject/sysuser.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
@@ -2944,7 +3063,7 @@ lean_lib CRejectFacet where
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
     `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm, `Reject.SysWarning,
     `Reject.SysSplice, `Reject.SysQueryRead, `Reject.WideEnum,
-    `Reject.SysNul]
+    `Reject.SysNul, `Reject.SysApostrophe, `Reject.SysHeaderPragma]
   extraDepTargets := #[`reject_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

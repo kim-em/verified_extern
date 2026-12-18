@@ -32,7 +32,9 @@
 #   `#warning` (a warning of the frontend's, refused also in a system root's header, where clang
 #   keeps quiet), an enumerator outside `int` (an elaboration warning of the frontend's), a
 #   `#line` in a system root's header split by a backslash, a space and a newline (which clang
-#   splices) or after a NUL byte (whitespace to clang), a system root's header whose query clang
+#   splices), after a NUL byte (whitespace to clang) or after a header name with an apostrophe,
+#   a user root's header that a system header's macro makes a system header (the line markers'
+#   flag `3` on a user file), a system root's header whose query clang
 #   answers otherwise changes only the files read (the dependency check), and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
 #   clang's under the facet's flags (`Reject.PredefModule`, and `Reject.ExplicitUndef`, a name the
 #   set undefines that clang's features header defines), and its reader refuses an
@@ -362,6 +364,8 @@ else
       "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.Warning.unit\`: src/warning.c:3:2: warning: #warning \"reject: a preprocessor warning\" [cpp.warning]" \
       "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.SysWarning.unit\`: vxsys/vx_sys_warning.h:3:2: warning: #warning \"reject: a warning in a system header\" [cpp.warning]" \
       "verified_extern: the C unit \`Reject.SysSplice.unit\` of \`Reject.SysSplice\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_splice.h\`" \
+      "verified_extern: the C unit \`Reject.SysApostrophe.unit\` of \`Reject.SysApostrophe\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_apos.h\`" \
+      "verified_extern: the C unit \`Reject.SysHeaderPragma.unit\` of \`Reject.SysHeaderPragma\` uses the line marker \`# 4 \"$(pwd)/tests/Reject/user_inc/vx_user_pragma.h\" 3\`, which gives \`$(pwd)/tests/Reject/user_inc/vx_user_pragma.h\`, a user file, the status of a system header, in the unit's" \
       "verified_extern: the C unit \`Reject.SysNul.unit\` of \`Reject.SysNul\` uses the character U+0, outside printable ASCII, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_nul.h\`" \
       "verified_extern: the C unit \`Reject.SysQueryRead.unit\` of \`Reject.SysQueryRead\`: clang read the file $(pwd)/tests/Reject/sys_inc/vx_sys_empty.h, which its record does not pin (the frontend did not read it)" \
       "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.WideEnum.unit\`: src/wide_enum.c:4:13: warning: enumerator value for 'WIDE_A' is outside the range of int [enum.value-out-of-range]" \
@@ -377,7 +381,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice SysNul SysQueryRead WideEnum; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice SysNul SysQueryRead WideEnum SysApostrophe SysHeaderPragma; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
