@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): an `lvcc` unit whose snapshot
 names `__PIE__`, an ordinary identifier for clang at the pinned flags (`-fPIC` defines `__PIC__`
@@ -13,7 +14,7 @@ namespace RejectLvcc.Reserved
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit := include_c "reserved.c"
+noncomputable def unit := include_c "reserved.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_lvcc_reserved" f.prototype := trivial
 

@@ -3,8 +3,8 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # The C backend's image check and replay (c/lakefile.lean, PLAN.md *Merged image check and
-# replay*), milestone 1 at the `clang` level, on stand-ins (decision 9 a), with milestone 1b's
-# `lvcc` units in a mixed image. Run in c/ after `scripts/lean-cc-pin.sh` and
+# replay*), milestone 1 at the `clang` level, on lean-c-frontend's units and the statement
+# stand-in (decision 9 a), with milestone 1b's `lvcc` units in a mixed image. Run in c/ after `scripts/lean-cc-pin.sh` and
 # `lake build verified_extern_c_read verified_extern_c_units verified_extern_c_imagecheck
 # verified_extern_c_replay c_examples_demo c_examples_difftest c_examples_unreferenced
 # c_examples_postponed`.

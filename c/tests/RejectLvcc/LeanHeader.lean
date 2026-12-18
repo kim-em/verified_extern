@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): an `lvcc` unit that includes
 `lean.h`. After clang's preprocessing, `lean.h` leaves `#pragma clang diagnostic` lines in the
@@ -15,7 +16,7 @@ namespace RejectLvcc.LeanHeader
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit := include_c "lean_header.c"
+noncomputable def unit := include_c "lean_header.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_lvcc_lean_h" f.prototype := trivial
 

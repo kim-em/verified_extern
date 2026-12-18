@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! The wrong-pin fixtures (scripts/c-backend.sh): an `lvcc` unit of `CLvccPin`, whose modules take
 the lean-cc under `c/.lake/lean-cc-fixture`, where the script installs scratch copies of the pinned
@@ -13,7 +14,7 @@ namespace Pin.Lvcc
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit := include_c "pin_lvcc.c"
+noncomputable def unit := include_c "pin_lvcc.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_pin_lvcc" f.prototype := trivial
 

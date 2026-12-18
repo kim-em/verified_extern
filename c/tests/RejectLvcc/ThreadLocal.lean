@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): an `lvcc` unit outside
 `lean-cc`'s current language slices (a thread-local object, which clang compiles). `lean-cc`
@@ -12,7 +13,7 @@ namespace RejectLvcc.ThreadLocal
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit := include_c "thread_local.c"
+noncomputable def unit := include_c "thread_local.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_lvcc_tls" f.prototype := trivial
 

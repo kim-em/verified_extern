@@ -13,7 +13,7 @@ public import VerifiedExternC.Statement
 # The C backend
 
 `@[verified_extern spec]` with `spec : LeanFFI.LeanCImplements [u] "vx_f" f` binds `f` to the
-symbol `vx_f` of the C unit `u` (`include_c` or `inline_c`). The backend's checks, on top of
+symbol `vx_f` of the C unit `u` (lean-c-frontend's `include_c` or `inline_c`). The backend's checks, on top of
 the shared ones (`VerifiedExtern.Attr`):
 - the statement decodes (`Statement.decode`): one C unit, a literal symbol;
 - the statement is about `f`;
@@ -21,9 +21,10 @@ the shared ones (`VerifiedExtern.Attr`):
 - `f`'s signature is all scalars (milestone 1; objects are milestones 2–4);
 - the compiler is `clang` (the default) or `lvcc` (milestone 1b, *object-built*).
 
-The manifest records the unit's constant, file, whether it is inline, and source hash, and the
-compiler. The `verified_extern.o` facet (`c/lakefile.lean`) compiles the unit's bytes with clang,
-or, for `lvcc`, with the pinned `lean-cc`, and checks its AST record.
+The manifest records the unit's constant, logical name, manifest and identity hash, and the
+compiler. The `verified_extern.o` facet (`c/lakefile.lean`) checks the unit's record against its
+manifest and the disk, compiles the unit's bytes with clang in the pinned environment the manifest
+gives, or, for `lvcc`, with the pinned `lean-cc`, and checks its AST record.
 -/
 
 open Lean Meta VerifiedExtern

@@ -2,7 +2,10 @@
 
 ## Toolchain
 
-`leanprover/lean4:v4.37.0` (`phase0/lean-toolchain`).
+`leanprover/lean4:v4.38.0-rc1` for `core/` and `c/` (`core/lean-toolchain`, `c/lean-toolchain`:
+lean-c-frontend's `inline_c` needs it); `leanprover/lean4:v4.37.0` for `phase0/`
+(`phase0/lean-toolchain`). On rc1 the attribute leaves the axioms of imported proofs, which a module
+cannot see, to the reader, which imports at the private level and refuses any it cannot resolve.
 
 ## Milestones complete
 
@@ -22,15 +25,27 @@ values (non-canonical NaN inputs, an assembly binding's canonical NaN result, a 
 exactly `0` or `1`) wait on the C backend's call shims.
 `docs/TRUST.md` (#4) is a first draft covering milestone 0 and the core.
 
-## The C backend, on stand-ins (draft, #12)
+## The C backend, on lean-c-frontend's `include_c` (draft, #12)
 
-Milestone 1's `c` part at the `clang` level, built ahead of its producers against the stand-ins in
-`c/StandIn/`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a guarantee.
+Milestone 1's `c` part at the `clang` level. The C units are lean-c-frontend's own (decision 13a):
+a file unit is `include_c "f.c" using "c.json"`, an inline unit `inline_c … using "c.json"`, at
+lean-c-frontend `e29a7060c` (#271, #272). The binding's statement is still the stand-in
+`c/StandIn/LeanFFI.lean`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a
+guarantee.
 
 - The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
-  unit with the toolchain's clang at the pinned flags (`-O2 -DNDEBUG -fPIC -std=gnu17`, GNU C17,
-  the extern C profile's dialect) and records the object's digest
-  (`scripts/c-backend.sh`).
+  unit with the toolchain's clang at the pinned flags (`-O2 -fPIC -std=gnu17`, GNU C17, the extern
+  C profile's dialect) and the flags its manifest gives (macros, then the search list in order;
+  a manifest whose dialect is not `gnu17` is refused), and records the object's digest
+  (`scripts/c-backend.sh`). It decodes the frozen `Included` value, checks the expected record
+  against the disk (the manifest, found at the path the value records and not through a symlink,
+  and the pinned `lean-cfront-embed`'s replay), writes the frontend's own headers with the pinned
+  `lean-cfront-embed headers` and checks their digests, and compiles exactly the files the record
+  pins: clang's dependency list of the unit alone must be the record's reads. The records are
+  written by `lake exe lean-cfront-embed update` (and `update-inline`) only, and checked into the
+  repository; a consumer library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
+  Must-fail: the record drifted (C edited after `update`), a missing or symlinked manifest, a
+  header digest mismatch, a `c17` manifest.
 - The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
   omit `verified_extern.o` fails before the link, with the lakefile lines to add.
 - The link audit, `lake run verified_extern_imagecheck EXE`: the link in the checked profile
@@ -44,11 +59,11 @@ Milestone 1's `c` part at the `clang` level, built ahead of its producers agains
   the image-level must-fail fixtures (among them a changed unit object, a changed image, a missing
   facet, and a spec proved from a theorem the kernel never checked).
 
-What remains for milestone 1 is to replace the stand-ins by the producers' interfaces (*Waiting
-on*): then the facet compiles the frontend's elaborated unit and revalidates its header record, the
-source hash becomes the AST hash, and the specs are real proofs.
+What remains for milestone 1 is to replace the statement stand-in by `lean-ffi-proofs`'
+`LeanCImplements` and `lean-verified-c-compiler`'s `C.CImplements` (*Waiting on*): then the specs
+are real proofs about the elaborated unit.
 
-## Milestone 1b: the `lvcc` compiler, object-built (draft, on the stand-ins)
+## Milestone 1b: the `lvcc` compiler, object-built (draft, on the statement stand-in)
 
 On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c-compiler#290 item
 1, landed in #298 at `920b53e6a`, docs/LVCC-COMPILE.md there).
@@ -107,9 +122,9 @@ On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c
   Lake's own PIE link with four clang units into `c_examples_difftest` (six bindings, zero
   disagreements), which is image-checked, replayed and run from its checked image. In
   `CAcceptLvcc`, `Accept.LvccView` builds only if `lean-cc` compiles clang's view (no host
-  `<stdio.h>`, clang's `__PIE__` and `__OPTIMIZE__`); `Accept.LvccAt`, in the file `@lvcc_at.c`,
-  calls allowed builtins; `Accept.LvccLong254` and `Accept.LvccLong255` are `lvcc` units in files
-  with names of 254 and 255 bytes.
+  `<stdio.h>`, clang's `__PIE__`); `Accept.LvccAt`, in the file `@lvcc_at.c`,
+  calls allowed builtins; `Accept.LvccLong249` and `Accept.LvccLong250` are `lvcc` units in files
+  with names of 249 and 250 bytes (the longest whose expected records, `<file>.json`, fit a name).
 - Must-fail: a unit outside `lean-cc`'s slices (a thread-local object, refused with `lean-cc`'s
   error naming it), a unit that includes `lean.h`, a unit naming a reserved identifier (`__PIE__`),
   a unit naming `linux` after undefining clang's GNU-mode macro,
@@ -131,7 +146,7 @@ On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c
   bytes under a new record and key, leaving the first publication intact.
 
 Not covered: nothing compares the record's proof identity with the unit a proof is about until
-the stand-ins give way to the frontend's elaborated unit and `C.CImplements`; and `lean-cc` has no
+the statement stand-in gives way to `C.CImplements`; and `lean-cc` has no
 PIC yet, so an `lvcc` unit is for executables (compiled with `-fno-pie`, linked into Lake's PIE);
 and a link outside Lake of an `lvcc` object can export its symbols with nothing to refuse it but
 the image check, if it is run. The real fix is `lean-cc` supporting `-fvisibility=hidden`
@@ -180,7 +195,7 @@ lists them; each stays here until its interface is published. Since decision 6d 
 | `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs | milestone 1 | planning only; session started 2026-12-17 (kim-em/lean-ffi-proofs#2 for the two levels) |
 | `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
 | `lean-verified-c-compiler` milestone 14's C-level part: `C.CImplements`, `CallInTotal`, `c_exec` | milestone 1 | to be milestone 14's first exit (kim-em/lean-verified-c-compiler#261, accepted; #236 proposed) |
-| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | planned (kim-em/lean-c-frontend#188, merged); milestones 1–14 complete, 16 not started |
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | `include_c` and `inline_c` published (#271, #272); pinned at `e29a7060c` |
 | `lean-verified-c-compiler` milestone 14's rest: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 (`lvcc`) | proposed, #236 |
 | `lean-ffi-proofs`' `LeanCImplements.link` and `.transport`, and a checked `StartupOK` proof for the linked C unit list | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
