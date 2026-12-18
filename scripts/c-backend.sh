@@ -95,9 +95,10 @@ has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
 # it is absent (and removed at the end), used if it is this one, and otherwise left alone, and the
 # fixture fails.
 machineBinding=tests/Accept/machine.local.json
+machineFile="$root/c/$machineBinding"
 machineWant='{"format":"cfrontend/roots","version":1,"roots":{"vx_fixture":"tests/Accept/machine_inc"}}'
 machineOurs=0
-trap '[ "$machineOurs" = 1 ] && rm -f "$root/c/$machineBinding"' EXIT
+trap '[ "$machineOurs" = 1 ] && rm -f "$machineFile"' EXIT
 if [ ! -e "$machineBinding" ]; then
   printf '%s\n' "$machineWant" > "$machineBinding"; machineOurs=1
 elif [ "$(cat "$machineBinding")" != "$machineWant" ]; then
@@ -125,7 +126,7 @@ has "$out" "verified_extern_difftest: 6 bindings, 0 with disagreements" ||
 # build (`--setup`): the facet keeps its report, `read.txt`. Each example module, and each
 # executable root with its imports (an extern entry of the root itself is checked too).
 tmp=$(mktemp -d /var/tmp/c-backend.XXXXXX)
-trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ "$machineOurs" = 1 ] && rm -f "$root/c/$machineBinding"' EXIT
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ "$machineOurs" = 1 ] && rm -f "$machineFile"' EXIT
 if ! out=$(lake build Examples:static Examples.Mix:verified_extern.o Examples.Rotl:verified_extern.o \
     ExamplesDemo:verified_extern.o ExamplesDifftest:verified_extern.o 2>&1); then
   fail "the facets of the examples and the executable roots failed:"; printf '%s\n' "$out" >&2
