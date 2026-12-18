@@ -1,0 +1,4 @@
+{"format":"cfrontend/record","version":1,"manifest":"614f349db5f8c96b0d2af39bc24edbb9703476c7c873af808dbb240e17dc5e6e","main":"src/no_stdint.c","events":[
+{"read":"src/no_stdint.c","sha256":"6724b2fbf5b4921074c9490793d26f8a7e944527852bcaf5aaf476237b5ac45d"},
+{"identity":"src/no_stdint.c","canonical":"src/no_stdint.c"}
+]}

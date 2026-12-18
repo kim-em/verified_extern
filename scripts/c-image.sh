@@ -294,7 +294,7 @@ if out=$(LAKE_ARTIFACT_CACHE=false lake run verified_extern_imagecheck c_reject_
   fail "c_reject_link_args was image-checked"
 elif has "$out" "$want"; then echo "c-image: a consumer link argument: refused"
 else fail "c_reject_link_args was refused, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
-want="verified_extern: the module \`Examples.Fnv1a\` of package \`verified_extern_c\` is the root of the executables [c_ambiguous_root] and a module of the libraries [Examples]"
+want="verified_extern: the module \`Ambiguous.Root\` of package \`verified_extern_c\` is the root of the executables [c_ambiguous_root] and a module of the libraries [CAmbiguousRoot]"
 if out=$(LAKE_ARTIFACT_CACHE=false lake build c_ambiguous_root 2>&1); then fail "c_ambiguous_root linked"
 elif has "$out" "$want"; then echo "c-image: an executable root that is a library's module: refused"
 else fail "c_ambiguous_root failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi

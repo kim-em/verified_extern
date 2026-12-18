@@ -1,0 +1,5 @@
+{"format":"cfrontend/manifest","version":1,"target":"x86_64-linux","dialect":"gnu17",
+ "macros":[{"define":"NDEBUG"}],
+ "roots":[{"name":"src","package":".","search":false},
+          {"name":"frontend"}],
+ "source":"src","elementwiseBuiltins":true}

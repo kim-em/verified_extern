@@ -1141,8 +1141,9 @@ def lvccCompile (mod : Lean.Name) (n : String) (leanCc : LeanCc) (cc : FilePath)
 /-- The pinned `lean-cfront-embed`: the executable of the package `LeanCFrontend` that this
 package requires, which Lake builds from it at the required commit. The facet runs this build and
 no other copy (no path, option or variable selects another). The package's checkout must be at
-`frontendRev` (`git rev-parse HEAD` in its directory): the units check (`verified_extern_c_units`)
-is built from the same package, so it is that commit's code too. -/
+`frontendRev` (`git rev-parse HEAD` in its directory), with no change to its files (`git status
+--porcelain` empty, `git diff --quiet HEAD`): the units check (`verified_extern_c_units`) is built
+from the same package, so it is that commit's code too. -/
 def frontendEmbedExe : FetchM LeanExe := do
   let some p := (← getWorkspace).findPackageByName? `LeanCFrontend
     | error "verified_extern: the package `LeanCFrontend` (lean-c-frontend) is not in the workspace"
@@ -1153,6 +1154,15 @@ def frontendEmbedExe : FetchM LeanExe := do
       `{if out.exitCode == 0 then rev else "unknown: " ++ out.stderr.trimAscii.toString}`, not \
       `{frontendRev}`, which verified_extern's C backend requires; require lean-c-frontend at \
       that commit (or drop your own requirement of it)"
+  -- And its files are that commit's: no change to a tracked file, and no file git does not ignore
+  -- (an untracked source Lake would build, or a header beside the frontend's).
+  let st ← IO.Process.output { cmd := "git", args := #["status", "--porcelain"], cwd := p.dir }
+  let diff ← IO.Process.output { cmd := "git", args := #["diff", "--quiet", "HEAD"], cwd := p.dir }
+  unless st.exitCode == 0 && st.stdout.isEmpty && diff.exitCode == 0 do
+    error s!"verified_extern: the workspace's `LeanCFrontend` ({p.dir}) is at `{frontendRev}` \
+      but its files are not that commit's ({if st.exitCode == 0 then
+        st.stdout.trimAscii.toString else st.stderr.trimAscii.toString}); verified_extern's C \
+      backend runs lean-c-frontend's code at that commit only"
   let some e := p.findLeanExe? `«lean-cfront-embed»
     | error "verified_extern: the package `LeanCFrontend` has no executable `lean-cfront-embed`"
   return e
@@ -1173,10 +1183,12 @@ def toolchainFlags (cc : Array String) : Array String := Id.run do
 
 /-- The two preprocessing passes of the facet (step 5), each alone, with the clang `cc` at
 `flags`: the unit `cFile` from clang's standard input, run in `lookupDir` (`/bin/sh` only
-redirects the staged bytes, in the cleared environment), and the declarations `declsFile`. Writes
+redirects the staged bytes, in the cleared environment); and the declarations `declsFile` at
+`declFlags`, the toolchain's fixed header configuration, whatever the unit's manifest gives. Writes
 `unit<tag>.i`/`.d` and `decls<tag>.i`/`.d` in `privDir`, and returns the declarations' output, the
 unit's, and their dependency files. -/
-def preprocessApart (cc : FilePath) (flags : Array String) (cFile declsFile lookupDir privDir : FilePath)
+def preprocessApart (cc : FilePath) (flags declFlags : Array String)
+    (cFile declsFile lookupDir privDir : FilePath)
     (tag : String) : JobM (ByteArray × ByteArray × String × String) := do
   let (ui, ud) := (privDir / s!"unit{tag}.i", privDir / s!"unit{tag}.d")
   let (di, dd) := (privDir / s!"decls{tag}.i", privDir / s!"decls{tag}.d")
@@ -1184,7 +1196,7 @@ def preprocessApart (cc : FilePath) (flags : Array String) (cFile declsFile look
     cFile.toString, cc.toString, "-E", "-x", "c", "-", "-o", ui.toString, "-MD", "-MF",
     ud.toString, "-MT", "x"] ++ flags) (cwd := some lookupDir)
   discard <| runOut cc.toString (#["-E", "-x", "c", declsFile.toString, "-o", di.toString,
-    "-MD", "-MF", dd.toString, "-MT", "x"] ++ flags) (cwd := some privDir)
+    "-MD", "-MF", dd.toString, "-MT", "x"] ++ declFlags) (cwd := some privDir)
   return (← IO.FS.readBinFile di, ← IO.FS.readBinFile ui, ← IO.FS.readFile dd,
     ← IO.FS.readFile ud)
 
@@ -1226,7 +1238,10 @@ def manifestFlags (roots : Array Lean.Json) (macroArgs : Option (Array String)) 
     let search ← r.getObjValAs? Bool "search"
     let frontend ← r.getObjValAs? Bool "frontend"
     let d : String ← if frontend then pure feDir.toString else r.getObjValAs? String "dir"
-    maps := maps.push s!"-fmacro-prefix-map={d}={name}"
+    -- With the separator on both sides, so that the map of `outer` does not match the directory
+    -- `outer_extra` (clang compares the raw prefix).
+    let dSep := if d.endsWith "/" then d else d ++ "/"
+    maps := maps.push s!"-fmacro-prefix-map={dSep}={name}/"
     unless search do continue
     if system || frontend then
       out := out ++ #["-isystem", d]
@@ -1529,12 +1544,24 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
     -- declarations (`declsFile`). The snapshot compiled is the declarations' output, then the
     -- unit's, byte for byte: the unit's preprocessing is the one whose reads are checked against
     -- the record, with nothing of the declarations in it.
-    let preprocess := preprocessApart lean.cc flags cFile declsFile lookupDir privDir
+    -- The declarations: the toolchain's own headers and clang's own macros, as for the
+    -- Lean-generated callers (clang's resource headers only, none of the manifest's roots or
+    -- macros), so the unit's manifest cannot change the types of EmitC's prototypes.
+    let declFlags := toolchainFlags lean.ccFlags ++
+      #["-isystem", (lean.includeDir / "clang").toString] ++ pinnedFlags ++
+      #["-Wall", "-Wmissing-prototypes", "-Wdate-time", "-Werror"]
+    let preprocess := preprocessApart lean.cc flags declFlags cFile declsFile lookupDir privDir
     let (declsI, unitI, declsD, unitD) ← preprocess "0"
     -- The files the unit reads are exactly those its record pins, each with the record's SHA-256
-    -- (`readsProblem?`).
-    if unit?.isSome then
+    -- (`readsProblem?`), and its preprocessed tokens are the frontend's (`--same-tokens`: so
+    -- every conditional, query and expansion went the frontend's way).
+    if let some u := unit? then
       checkReads (privDir / "unit0.d") lookupDir reads feReal n mod.name
+      let feText := (u.getObjValAs? String "frontendText").toOption.getD ""
+      let sameArgs := #["--same-tokens", feText, (privDir / "unit0.i").toString]
+      let same ← IO.Process.output { cmd := lister.toString, args := sameArgs }
+      unless same.exitCode == 0 do
+        error s!"verified_extern: the C unit `{n}` of `{mod.name}`: {same.stderr.trimAscii}"
     let iFile := privDir / "unit.i"
     IO.FS.writeBinFile iFile (declsI ++ unitI)
     -- The `lvcc` part of the record (`unit.json`), what the trace mixes in, the snapshot lean-cc
@@ -2607,13 +2634,14 @@ alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names,
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
-    "tests/Reject/alias.json"]
+    "tests/Reject/alias.json", "tests/Reject/qalias.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
   roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined, `Reject.SecondName,
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Dialect, `Reject.Debug, `Reject.Payload,
     `Reject.HasIncludeDots, `Reject.HasAttribute, `Reject.AliasRoot,
+    `Reject.QueryAlias,
     `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
@@ -2625,8 +2653,9 @@ lean_lib CRejectFacet where
 /-- The records' must-fail fixtures (scripts/c-backend.sh): each module of `CRejectRecords` builds,
 and must then fail its `verified_extern.o` facet once the script, in a disposable copy of the
 checkout, edits its C file (`Drift.Edit`), removes its manifest (`Drift.Missing`), replaces its
-manifest by a symbolic link (`Drift.Symlink`), or makes the pinned `lean-cfront-embed headers` write
-a frontend header it reads with other bytes (`Drift.Header`). The library deliberately has no
+manifest by a symbolic link (`Drift.Symlink`), or patches the copy's checkout of lean-c-frontend
+so that `lean-cfront-embed headers` writes a frontend header it reads with other bytes
+(`Drift.Header`, refused as a checkout whose files are not the pinned commit's). The library deliberately has no
 `cRecords` target in its `extraDepTargets`, so that the change does not re-elaborate the modules
 (where `include_c` would report it) and reaches the facet's own checks. Each module has a manifest
 of its own, so that each change concerns one module only. -/
@@ -2675,12 +2704,14 @@ and 250 bytes long (the longest a unit can have: its expected record's name is 5
 which the facet stages under a bounded name (`Accept.LvccLong249`,
 `Accept.LvccLong250`). -/
 
-target accept_records pkg : Unit := cRecords pkg #["tests/Accept/c.json"]
+target accept_records pkg : Unit :=
+  cRecords pkg #["tests/Accept/c.json", "tests/Accept/prefix.json", "tests/Accept/nostdint.json"]
 
 lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader,
-    `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf]
+    `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
+    `Accept.PrefixSep, `Accept.NoStdint]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -2793,11 +2824,26 @@ lean_lib CRejectLvccShared where
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
 
+/-- The records of `Ambiguous.Root`. -/
+target ambiguous_records pkg : Unit := cRecords pkg #["tests/Ambiguous/c.json"]
+
+/-- The library of `Ambiguous.Root`, the root of `c_ambiguous_root`. -/
+lean_lib CAmbiguousRoot where
+  srcDir := "tests"
+  roots := #[`Ambiguous.Root]
+  extraDepTargets := #[`ambiguous_records]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
 /-- MUST FAIL (scripts/c-image.sh): an executable whose root is also a module of a library
-(`Examples.Fnv1a`, of `Examples`), so Lake links the module once for both targets. -/
+(`Ambiguous.Root`, of `CAmbiguousRoot`), so Lake links the module once for both targets. A module
+of its own (not one of the examples): a direct `lake build` of a module takes an executable's root
+first, whose trace has the executable's `extraDepTargets`, not the library's; this one has the
+records too. -/
 lean_exe c_ambiguous_root where
-  srcDir := "examples"
-  root := `Examples.Fnv1a
+  srcDir := "tests"
+  root := `Ambiguous.Root
+  extraDepTargets := #[`ambiguous_records]
 
 /-- MUST FAIL (scripts/c-image.sh): a library with a C binding whose native facets omit
 `verified_extern.o` (Lake's default); linking `c_missing_facet` fails with the missing-facet

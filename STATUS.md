@@ -44,19 +44,23 @@ guarantee.
   with the pinned `lean-cfront-embed headers` and checks their digests, and compiles exactly the
   files the record pins: clang's dependency list of the unit alone must be the record's reads.
   Clang preprocesses with the frontend's macros (lean-c-frontend's own command line for a host
-  clang: `-undef`, its predefined macros, the manifest's, its features header), and EmitC's
-  declarations are preprocessed apart from the unit. Refused: two roots at one directory, a file
-  read through an outer root, an include or `__has_include` name that is not a plain relative
-  path, and a query clang answers itself (`__has_attribute`, `__COUNTER__`, …). The facet refuses a
-  workspace whose `LeanCFrontend` is not at the pinned commit. The records are written by `lake exe
+  clang: `-undef`, its predefined macros, the manifest's, its features header), and its
+  preprocessed tokens must be the frontend's own preprocessed text's, token for token; EmitC's
+  declarations are preprocessed apart from the unit, with the toolchain's headers. Refused: two
+  roots at one directory, a file read through an outer root, an include or `__has_include` name
+  that is not a plain relative path, and a query clang answers itself (`__has_attribute`,
+  `__COUNTER__`, …). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
+  commit, or whose checkout's files are not that commit's. The records are written by `lake exe
   lean-cfront-embed update` (and `update-inline`) only, and checked into the repository; a consumer
   library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
   Must-fail: the record drifted (C edited after `update`), a missing or symlinked manifest, a
   header digest mismatch, a `c17` manifest, a manifest that defines no `NDEBUG`, a forged value
-  (the record and source of one file, the elaborated program of another), the queries above, two
-  roots at one directory, and `LeanCFrontend` at another commit; must-build: a unit branching on
-  a macro of `lean.h`, one branching on clang's own predefined macros, and an inline unit that
-  includes the file at its own logical name. In core, a binding whose spec is proved from an axiom
+  (the record and source of one file, the elaborated program of another), the queries above, a
+  query through a manifest macro (caught by the token comparison), two roots at one directory,
+  `LeanCFrontend` at another commit, and its checkout patched; must-build: a unit branching on a
+  macro of `lean.h`, one branching on clang's own predefined macros, an inline unit that includes
+  the file at its own logical name, a header whose path starts with an inner root's directory
+  name, and a unit whose manifest has no `<stdint.h>`. In core, a binding whose spec is proved from an axiom
   in an imported module's private part builds, and the reader refuses it.
 - The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
   omit `verified_extern.o` fails before the link, with the lakefile lines to add.

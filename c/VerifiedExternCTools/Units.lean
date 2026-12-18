@@ -189,6 +189,80 @@ def frontendMacroArgs (m : LeanCFrontend.Pinned.Manifest) (cc : String) :
     throw s!"lean-c-frontend's command line for {cc} has no `-undef` or no features header"
   return (out, hostOnly)
 
+/-- The punctuators of C17 (6.4.6), longest first, for `ppTokens`' maximal munch. -/
+def punctuators : Array String :=
+  #["%:%:", "...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
+    "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "##", "<:", ":>", "<%", "%>", "%:"]
+
+/-- The preprocessing tokens of the preprocessed text `s` (C17 6.4, maximal munch), with their
+spellings, in order; whitespace and newlines separate them and are dropped, and so are line markers
+(a line `# <digits> …`), which say where a token came from, not what it is, and `#pragma` lines,
+which clang keeps for some pragmas and the frontend for others (a unit and its own headers may have
+none: `lexProblem?` and `sourceProblem?` in the facet; those of the toolchain's and the frontend's
+headers are theirs). A character that starts
+no token is a token of its own. Two texts with the same tokens are the same translation unit. -/
+def ppTokens (s : String) : Array String := Id.run do
+  let cs := s.toList.toArray
+  let n := cs.size
+  let mut out := #[]
+  let mut i := 0
+  let mut lineStart := true
+  let identStart (c : Char) := c.isAlpha || c == '_' || c == '$'
+  let identChar (c : Char) := c.isAlphanum || c == '_' || c == '$'
+  while i < n do
+    let c := cs[i]!
+    if c == '\n' then lineStart := true; i := i + 1; continue
+    if c == ' ' || c == '\t' || c == '\r' || c == '\x0b' || c == '\x0c' then i := i + 1; continue
+    if lineStart && c == '#' then
+      let mut k := i + 1
+      while k < n && (cs[k]! == ' ' || cs[k]! == '\t') do k := k + 1
+      let isPragma := String.ofList (cs.extract k (min n (k + 7))).toList == "pragma " ||
+        String.ofList (cs.extract k (min n (k + 7))).toList == "pragma\t"
+      if k < n && (cs[k]!.isDigit || isPragma) then
+        while i < n && cs[i]! != '\n' do i := i + 1
+        continue
+    lineStart := false
+    let start := i
+    if identStart c then
+      while i < n && identChar cs[i]! do i := i + 1
+      let id := String.ofList (cs.extract start i).toList
+      -- An encoding prefix and the literal it starts are one token.
+      if ["L", "u", "U", "u8"].contains id && i < n && (cs[i]! == '"' || cs[i]! == '\'') then
+        let q := cs[i]!
+        i := i + 1
+        while i < n && cs[i]! != q && cs[i]! != '\n' do i := i + (if cs[i]! == '\\' then 2 else 1)
+        i := min n (i + 1)
+      out := out.push (String.ofList (cs.extract start i).toList)
+    else if c.isDigit || (c == '.' && i + 1 < n && cs[i+1]!.isDigit) then
+      i := i + 1
+      while i < n && (identChar cs[i]! || cs[i]! == '.' ||
+          ((cs[i]! == '+' || cs[i]! == '-') && "eEpP".contains cs[i-1]!)) do
+        i := i + 1
+      out := out.push (String.ofList (cs.extract start i).toList)
+    else if c == '"' || c == '\'' then
+      i := i + 1
+      while i < n && cs[i]! != c && cs[i]! != '\n' do i := i + (if cs[i]! == '\\' then 2 else 1)
+      i := min n (i + 1)
+      out := out.push (String.ofList (cs.extract start i).toList)
+    else
+      let rest := String.ofList (cs.extract i (min n (i + 4))).toList
+      match punctuators.find? (fun (p : String) => rest.startsWith p) with
+      | some p => i := i + p.length; out := out.push p
+      | none => i := i + 1; out := out.push c.toString
+  return out
+
+/-- Where the token streams of the frontend's preprocessed text `fe` and clang's `cl` first differ
+(`ppTokens`), if they do. -/
+def tokensProblem? (fe cl : String) : Option String := Id.run do
+  let a := ppTokens fe
+  let b := ppTokens cl
+  for i in [0:max a.size b.size] do
+    if a[i]? != b[i]? then
+      let ctx (t : Array String) := " ".intercalate (t.extract (i - min i 8) (i + 4)).toList
+      return some s!"at token {i}, lean-c-frontend has `{(a[i]?).getD "<end>"}` and clang \
+        `{(b[i]?).getD "<end>"}` (lean-c-frontend: … {ctx a} …; clang: … {ctx b} …)"
+  return none
+
 /-- The checks of the unit `u` of the module whose source is `leanFile`, against lean-c-frontend's
 pinned environment, and what the facet compiles (see the module doc). In order: the manifest the
 unit's locator names, in the Lake package of `leanFile`, is a file there and not a symbolic link
@@ -200,8 +274,8 @@ of that record against the disk (`LeanCFrontend.Pinned.replay`, every lookup, re
 `lean-cfront-embed check` does) observes it again; the pinned frontend elaborates the unit again
 and freezes the constant's value exactly; and a primary file's bytes, `Included.source`,
 are those of the record's first read. -/
-def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String) :
-    ExceptT String IO Json := do
+def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
+    (textFile : System.FilePath) : ExceptT String IO Json := do
   let what := s!"the unit `{u.const}`"
   let rootE : Except String String ← (LeanCFrontend.Embed.packageRoot leanFile : IO _)
   let root ← match rootE with
@@ -271,6 +345,13 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String) :
     | .ok x => pure x
     | .error ds => throw s!"the pinned frontend does not elaborate {what} again: \
         {"; ".intercalate (ds.toList.map (·.render))}"
+  -- The frontend's preprocessed text of the unit, the text it elaborated (`elaborateBytes` on the
+  -- run's environment reproduces the run, `checkRun`): the facet requires clang's to have the same
+  -- tokens (`--same-tokens`).
+  let pp := LeanCFrontend.InternalCpp.runPure run.env run.file run.source (track := true)
+  unless pp.ok do
+    throw s!"the pinned frontend does not preprocess {what} again"
+  IO.FS.writeFile textFile pp.text
   let again : LeanCFrontend.Embed.Included :=
     { elaborated := e, record := run.record, manifestPath := u.manifestPath, source := run.source }
   let want := LeanCFrontend.Embed.freezeLit again
@@ -352,13 +433,20 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String) :
   return Json.mkObj [("kind", if file then "file" else "inline"), ("source", text),
     ("manifestFile", manifest), ("record", recPath), ("lookupDir", lookup),
     ("dialect", m.dialect.name), ("roots", Json.arr roots), ("macros", Json.arr macros),
-    ("macroArgs", Json.arr (macroArgs.map Json.str)),
+    ("macroArgs", Json.arr (macroArgs.map Json.str)), ("frontendText", textFile.toString),
     ("reads", Json.arr reads)]
 
 end VerifiedExternC.Units
 
 open VerifiedExternC.Units in
 def main (args : List String) : IO UInt32 := do
+  if let ["--same-tokens", fe, cl] := args then
+    match tokensProblem? (← IO.FS.readFile fe) (← IO.FS.readFile cl) with
+    | none => return 0
+    | some why =>
+      IO.eprintln s!"verified_extern_c_units: clang's preprocessing of the unit is not \
+        lean-c-frontend's: {why}"
+      return 1
   let (mode, args) := match args with
     | "--setup" :: setup :: "--all" :: rest => (some none, "--setup" :: setup :: rest)
     | "--setup" :: setup :: "--lean-file" :: f :: "--cc" :: cc :: rest =>
@@ -409,7 +497,8 @@ def main (args : List String) : IO UInt32 := do
           | some (f, cc) =>
             let some (.defnInfo { value, .. }) := env.find? u
               | IO.eprintln s!"verified_extern_c_units: the unit `{u}` is not a definition"; return 1
-            match ← (checkUnit c value f sysroot.toString cc).run with
+            match ← (checkUnit c value f sysroot.toString cc
+                (System.FilePath.mk (out ++ ".frontend.i"))).run with
             | .ok (.obj kvs) => pure (kvs.toList.map fun (k, v) => (k, v))
             | .ok _ => pure []
             | .error e => IO.eprintln s!"verified_extern_c_units: {e}"; return 1

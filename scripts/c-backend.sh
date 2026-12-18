@@ -58,16 +58,18 @@
 #   edit of a clang unit (`Stable.Comment`, with its record updated) gives a second record under its
 #   own key, beside the first, unchanged; and the records' must-fail fixtures (`CRejectRecords`,
 #   which builds first): a C file edited after its record was written, a missing manifest, a
-#   manifest replaced by a symbolic link, and a frontend header that the pinned
-#   `lean-cfront-embed headers` (patched in the copy) writes with other bytes than the record's;
-#   and a workspace whose `LeanCFrontend` is at another commit than the pin (a commit of the same
-#   tree, in the copy).
+#   manifest replaced by a symbolic link, and the copy's checkout of lean-c-frontend patched so that
+#   `lean-cfront-embed headers` writes a header with other bytes than the record's (refused as a
+#   checkout whose files are not the pinned commit's); and a workspace whose `LeanCFrontend` is at
+#   another commit than the pin (a commit of the same tree, in the copy).
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
 #   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, a
 #   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`), a unit that
 #   branches on a macro of `lean.h` (`Accept.DeclsApart`: the declarations are preprocessed
 #   apart), one that branches on clang's own predefined macros (`Accept.Predefined`), and an
-#   inline unit that includes the file at its own logical name (`Accept.InlineSelf`);
+#   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
+#   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
+#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's);
 #   and of `CAcceptLvcc`: an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing
 #   decide differently (`Accept.LvccView`: lean-cc compiles clang's branch), and an `lvcc` unit in
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
@@ -304,6 +306,7 @@ else
       "the unit \`Reject.HasIncludeDots.unit\` looks for \`no_such_dir/../stddef.h\`" \
       "the unit \`Reject.HasAttribute.unit\` names \`__has_attribute\`: clang evaluates it itself" \
       "of the unit \`Reject.AliasRoot.unit\` has the roots \`src\` and \`inc\` at one directory" \
+      "the C unit \`Reject.QueryAlias.unit\` of \`Reject.QueryAlias\`: verified_extern_c_units: clang's preprocessing of the unit is not lean-c-frontend's" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
       "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
       "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
@@ -321,7 +324,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -492,14 +495,25 @@ if lake build Stable.Comment:verified_extern.o >/dev/null 2>&1; then
   else fail "Stable.Comment did not build after a comment-only edit"; fi
 else fail "Stable.Comment did not build"; fi
 # The records' must-fail fixtures (`CRejectRecords`, which has no `cRecords` target, so that the
-# change reaches the facet): each builds, then fails its facet once its file, its manifest, or the
-# pinned `lean-cfront-embed headers` is changed.
+# change reaches the facet): each builds, then fails its facet once its file or its manifest is
+# changed; and every facet fails once the pinned `lean-cfront-embed headers` is changed in the
+# copy's checkout of lean-c-frontend (`Drift.Header`, whose record reads a frontend header): the
+# checkout's files are not the pinned commit's.
 if out=$(lake build CRejectRecords:static 2>&1); then
   echo "c-backend: CRejectRecords builds before its changes"
   printf '/* an edit after the record was written */\n' >> tests/Drift/edit.c
   rm tests/Drift/missing.json
   cp tests/Drift/symlink.json tests/Drift/symlink-copy.json
   rm tests/Drift/symlink.json && ln -s symlink-copy.json tests/Drift/symlink.json
+  drift() {
+    m=$1; want=$2
+    if out=$(lake build "Drift.$m:verified_extern.o" 2>&1); then fail "Drift.$m built after its change"
+    elif has "$out" "$want"; then echo "c-backend: Drift.$m: refused as expected"
+    else fail "Drift.$m failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+  }
+  drift Edit "the record $(pwd)/tests/Drift/edit.records/edit.c.json of the unit \`Drift.Edit.unit\` does not hold on the disk any more: src/edit.c: the file's bytes differ from the expected record"
+  drift Missing "the manifest $(pwd)/tests/Drift/missing.json of the unit \`Drift.Missing.unit\` does not exist"
+  drift Symlink "the manifest of the unit \`Drift.Symlink.unit\`: $(pwd)/tests/Drift/symlink.json: the manifest is a symbolic link"
   # The pinned `lean-cfront-embed headers`, patched in this copy only: it writes `stddef.h` with
   # other bytes, and prints their digest.
   main=.lake/packages/LeanCFrontend/LeanCFrontendEmbed/Main.lean
@@ -515,15 +529,8 @@ new = ("    let other := \"/* not the frontend's */\\n\"\n"
 assert old in s
 open(p, "w").write(s.replace(old, new))
 PY
-  for spec in "Edit|the record $(pwd)/tests/Drift/edit.records/edit.c.json of the unit \`Drift.Edit.unit\` does not hold on the disk any more: src/edit.c: the file's bytes differ from the expected record" \
-      "Missing|the manifest $(pwd)/tests/Drift/missing.json of the unit \`Drift.Missing.unit\` does not exist" \
-      "Symlink|the manifest of the unit \`Drift.Symlink.unit\`: $(pwd)/tests/Drift/symlink.json: the manifest is a symbolic link" \
-      "Header|the C unit \`Drift.Header.unit\` of \`Drift.Header\` read the frontend header \`frontend/stddef.h\` with the SHA-256"; do
-    IFS='|' read -r m want <<< "$spec"
-    if out=$(lake build "Drift.$m:verified_extern.o" 2>&1); then fail "Drift.$m built after its change"
-    elif has "$out" "$want"; then echo "c-backend: Drift.$m: refused as expected"
-    else fail "Drift.$m failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
-  done
+  drift Header "is at \`${pin//\"/}\` but its files are not that commit's (M LeanCFrontendEmbed/Main.lean)"
+  git -C .lake/packages/LeanCFrontend checkout -q -- LeanCFrontendEmbed/Main.lean
 else fail "CRejectRecords did not build before its changes:"; printf '%s\n' "$out" >&2; fi
 # A workspace whose `LeanCFrontend` is at another commit: a commit of the same tree, which the
 # copy's lake-manifest.json pins, so that Lake takes it as resolved.
@@ -549,7 +556,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done
