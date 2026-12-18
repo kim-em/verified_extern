@@ -284,16 +284,21 @@ lists them; each stays here until its interface is published. Since decision 6d 
 |---|---|---|
 | `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs | milestone 1 | planning only; session started 2026-12-17 (kim-em/lean-ffi-proofs#2 for the two levels) |
 | `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
-| `lean-verified-c-compiler` milestone 14's C-level part: `C.CImplements`, `CallInTotal`, `c_exec` | milestone 1 | to be milestone 14's first exit (kim-em/lean-verified-c-compiler#261, accepted; #236 proposed) |
-| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | `include_c` and `inline_c` published (#271, #272), the predefined-macro set (#279, #284), the minimal `<math.h>` (#296, #299); pinned at `85c8b066b` |
+| `lean-verified-c-compiler` milestone 14's C-level part: `C.CImplements`, `CallInTotal`, `c_exec` | milestone 1 | `C.CallInTotal` and `C.CImplements` published (#495, `946415805`, the #239 part), not yet used here; `VerifiedCCLogic` and `c_exec` (#241) not done; milestone 14's plan (#236) still open |
 | `lean-verified-c-compiler` milestone 14's rest: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 (`lvcc`) | proposed, #236 |
 | `lean-ffi-proofs`' `LeanCImplements.link` and `.transport`, and a checked `StartupOK` proof for the linked C unit list | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
 | `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started (#290 item 2) |
-| `lean-verified-c-compiler`'s `lvcc-compile`: one unit compiled with an AST record, and its check | milestone 1b | published (#290 item 1, #298); pinned at `920b53e6a` (`c/lean-cc-rev`) |
 | `lean-verified-asm`: the Kraken changes `asm_extern` relies on, in the compiler's pin | milestone 5 | not requested yet |
 | `lean-verified-c-compiler` milestone 6's PIC and milestone 14's shared objects | milestone 6 at the `lvcc` level (milestone 8) | not started |
 | Two Lake changes: interception of the `Module.dynlib` and `LeanLib.shared` link jobs (the checking wrapper, with its inputs on a cache restore), and an importer-side hook that validates the complete ordered load scope before each load | milestone 6 | to be drafted for the human |
 | `lean-ffi-proofs` milestone 5: the closure and thunk contracts, the relaxed-atomic RC change in a Lean release, the compiler's milestone-10 concurrency theorem | milestone 7 | planning only |
 | The concurrent per-call corollary covering Lean's relaxed RC operations (a `[from verified_extern]` request) | milestone 7 at the `lvcc` level (milestone 8) | not requested yet |
 | The per-invocation difftest harness, instrumenting RC operations inlined into the frozen units | milestone 7 | this repository, after milestone 4 |
+
+Published, and pinned here, so no longer waited on:
+
+| Needs | For | State |
+|---|---|---|
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | the typedef-name field (#193, via #225: `DeclLoc.spelling`), `include_c` and `inline_c` (#271, #272), the predefined-macro set (#279, #284) and the minimal `<math.h>` (#296, #299) published; package and namespace `LeanCFrontend` (#221); pinned at `85c8b066b` |
+| `lean-verified-c-compiler`'s `lvcc-compile`: one unit compiled with an AST record, and its check | milestone 1b | published (#290 item 1, #298); pinned at `920b53e6a` (`c/lean-cc-rev`) |
