@@ -1,5 +1,5 @@
 {"format":"cfrontend/record","version":1,"manifest":"0a225190c335d0bc98acc3858028f0414cd443953c6521d27a8494bb345474fd","main":"src/impl_choices.c","predefines":"3708a1ce198becc98035ffc56d1f25e44f44f9b3d122216532fa8f28b0603a95","events":[
-{"read":"src/impl_choices.c","sha256":"51c3a4c7e37d74b9ab69600b7be1877625d014e435251b5da330e7975cc91f80"},
+{"read":"src/impl_choices.c","sha256":"55b8c6c721736c6edf252199ff2f58dc3867955f102a58ca74d3ad25226aa832"},
 {"identity":"src/impl_choices.c","canonical":"src/impl_choices.c"},
 {"lookup":"lean/stddef.h","found":false},
 {"lookup":"frontend/stddef.h","found":true},

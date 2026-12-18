@@ -577,6 +577,29 @@ def knownDirectives : List String :=
   ["include", "define", "undef", "if", "ifdef", "ifndef", "elif", "else", "endif", "error",
     "warning"]
 
+/-- The source `src` with its lines spliced as clang splices them (translation phase 2): a
+backslash, then any spaces, tabs, vertical tabs and form feeds, then a newline, is removed. Clang
+takes the whitespace too, and says so (`-Wbackslash-newline-escape`) only outside system headers,
+so a scan that removed only a backslash right before a newline could miss a directive split
+across such a splice in a system root's header (`#li\ ` and `ne` on the next line is `#line`). -/
+def spliceLines (src : String) : String := Id.run do
+  let cs := src.toList.toArray
+  let mut out := ""
+  let mut i := 0
+  while i < cs.size do
+    let c := cs[i]!
+    if c == '\\' then
+      let mut j := i + 1
+      while j < cs.size && (cs[j]! == ' ' || cs[j]! == '\t' || cs[j]! == '\x0b' ||
+          cs[j]! == '\x0c') do
+        j := j + 1
+      if cs[j]? == some '\n' then
+        i := j + 1
+        continue
+    out := out.push c
+    i := i + 1
+  return out
+
 /-- Why the C source `src` is not one the scan reads exactly as clang does, if it is not. The scan
 is a stand-in for the frontend's elaborated AST, so it does not follow every lexical corner of C; it
 refuses what it cannot follow instead (fail closed):
@@ -587,15 +610,15 @@ refuses what it cannot follow instead (fail closed):
   `-std=gnu17` disables them (clang warns, and `-Werror` refuses, outside comments), but a
   strictly conforming dialect would read them, so the scan refuses them whatever the dialect; and
   the digraph `%:`, another spelling of `#`, in the spliced source;
-- a directive (a line whose first token, after line splicing of `\` and a newline and after
-  comments, is `#`) other than an empty one or one of `knownDirectives`: so no `#line`, no
+- a directive (a line whose first token, after line splicing as clang splices (`spliceLines`) and
+  after comments, is `#`) other than an empty one or one of `knownDirectives`: so no `#line`, no
   `# <digits>`, no `#include_next`, `#ident` or `#assert`, and no `#pragma` (not even `once`: a
   pragma may mean one thing to clang and another to lean-c-frontend, `STDC FENV_ACCESS` to the
   frontend's AST and nothing to clang's code);
 - the pragma operators `_Pragma` and `__pragma`, as whole identifiers, anywhere (in comments and
   literals too, so conservatively).
 A backslash that is followed by spaces and then a newline makes clang warn, which `-Werror` turns
-into an error.
+into an error, outside system headers; the scan splices it as clang does in either case.
 
 For a header of a system root (`system`: the C library's, such as glibc's `sys/cdefs.h`, which
 spells `_Pragma` in macros and uses `#include_next`), the scan refuses only what could make clang's
@@ -610,7 +633,7 @@ and compared with clang's dependency list; a non-ASCII character outside a liter
 `--same-tokens`, and in a comment changes nothing; and trigraphs are off at the pinned
 `-std=gnu17`, on both sides. -/
 def lexProblem? (src : String) (system : Bool := false) : Option String := Id.run do
-  let spliced := src.replace "\\\n" ""
+  let spliced := spliceLines src
   unless system do
     for c in src.toList do
       unless (c.toNat ≥ 0x20 && c.toNat < 0x7f) || c == '\t' || c == '\n' || c == '\x0b' ||
@@ -2893,12 +2916,15 @@ facet. Not part of any default target. The attribute's must-fail fixtures (`Reje
 `Reject.InlineNotLiteral`, `Reject.CrossModule`, `Reject.NotScalar`) are elaborated by the script
 alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names, with no binding.
 `Reject.Dialect`'s manifest gives a dialect other than `gnu17`; `Reject.Debug`'s defines no
-`NDEBUG`; `Reject.PredefModule`'s gives a predefined-macro set that clang's differs from. -/
+`NDEBUG`; `Reject.PredefModule`'s gives a predefined-macro set that clang's differs from.
+`Reject.SysWarning` and `Reject.SysSplice` include headers of a system root (`sys.json`'s `vxsys`):
+a `#warning` that only the frontend reports, and a `#line` split by a backslash, a space and a
+newline, which clang splices. -/
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
     "tests/Reject/alias.json", "tests/Reject/qalias.json", "tests/Reject/nobf.json",
-    "tests/Reject/predef.json", "tests/Reject/undef.json"]
+    "tests/Reject/predef.json", "tests/Reject/undef.json", "tests/Reject/sys.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
@@ -2910,7 +2936,8 @@ lean_lib CRejectFacet where
     `Reject.PredefModule, `Reject.ExplicitUndef, `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
-    `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm]
+    `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm, `Reject.SysWarning,
+    `Reject.SysSplice]
   extraDepTargets := #[`reject_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

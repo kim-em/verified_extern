@@ -29,7 +29,9 @@
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a manifest whose dialect is not `gnu17`, a
 #   `#line` directive, the digraph `%:` (also split by a line continuation), a
-#   `#warning` and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
+#   `#warning` (a warning of the frontend's, refused also in a system root's header, where clang
+#   keeps quiet), a `#line` in a system root's header split by a backslash, a space and a newline
+#   (which clang splices), and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
 #   clang's under the facet's flags (`Reject.PredefModule`, and `Reject.ExplicitUndef`, a name the
 #   set undefines that clang's features header defines), and its reader refuses an
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
@@ -348,7 +350,9 @@ else
       "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
       "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
       "verified_extern: the C unit \`Reject.DigraphLine.unit\` of \`Reject.DigraphLine\` uses the digraph \`%:\`" \
-      "<stdin>:3:2: error: \"reject: a preprocessor warning\" [-Werror,-W#warnings]" \
+      "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.Warning.unit\`: src/warning.c:3:2: warning: #warning \"reject: a preprocessor warning\" [cpp.warning]" \
+      "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.SysWarning.unit\`: vxsys/vx_sys_warning.h:3:2: warning: #warning \"reject: a warning in a system header\" [cpp.warning]" \
+      "verified_extern: the C unit \`Reject.SysSplice.unit\` of \`Reject.SysSplice\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_splice.h\`" \
       "verified_extern: the C unit \`Reject.SplitDigraph.unit\` of \`Reject.SplitDigraph\` uses the digraph \`%:\`" \
       "error: expansion of date or time macro is not reproducible [-Werror,-Wdate-time]" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
@@ -361,7 +365,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -634,6 +638,14 @@ if ! out=$(lake exe lean-cfront-embed update tests/Glibc/lean.json fnv1a.c lean_
     lvcc_lean_header.c 2>&1); then
   fail "the records of CGlibc could not be written:"; printf '%s\n' "$out" >&2
 else
+  # Each record reads the frontend's minimal `<math.h>` and, through its `#include_next`, the C
+  # library's: the path these fixtures are for.
+  for c in fnv1a.c lean_header.c lvcc_lean_header.c; do
+    for h in frontend/math.h vx_usr/math.h; do
+      jq -e --arg h "$h" 'any(.events[]; .read == $h)' "tests/Glibc/lean.records/$c.json" >/dev/null ||
+        fail "CGlibc: the record of $c does not read $h"
+    done
+  done
   if out=$(lake build Glibc.Fnv1a:verified_extern.o Glibc.LeanHeader:verified_extern.o 2>&1); then
     for spec in Fnv1a:vx_glibc_fnv1a LeanHeader:vx_glibc_lean_header; do
       m=Glibc.${spec%%:*}; s=${spec#*:}

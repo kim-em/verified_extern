@@ -160,8 +160,11 @@ what such an answer can change, all of which the facet checks after expansion:
   and `__has_include` query is in the record;
 - a pragma it emits: none but the inert ones may be in either text, and those are dropped from both;
   no `_Pragma` may be left;
-- a `#warning` or `#error` on clang's side fails the facet (`-Werror`); on the frontend's, the
-  record was not written;
+- a diagnostic: an `#error` fails either side (the frontend then writes no record); a warning
+  changes no token, and clang keeps quiet about one in a system header even under `-Werror`, but
+  any warning of the frontend's preprocessing or elaboration is refused anyway (`checkUnit`: the
+  frontend writes a record for a run that warns, and reports `#warning` in a system header too),
+  so a branch that warns on the frontend's side only fails the facet;
 - the predefined macros: clang's own, which a header might test, are the frontend's set exactly
   (`macrosProblem?`), so `hostOnly` names are checked there too.
 A macro still defined at the end of the unit, and never expanded, changes nothing clang compiles:
@@ -638,6 +641,14 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
   let pp := LeanCFrontend.InternalCpp.runPure run.env run.file run.source (track := true)
   unless pp.ok do
     throw s!"the pinned frontend does not preprocess {what} again"
+  -- A warning of the frontend's, in its preprocessing or its elaboration, is refused, as clang's
+  -- are (`-Werror`): clang says nothing about a system header, and the frontend (which also keeps
+  -- quiet there, but for `#warning`, which it reports anyway) may warn where clang does not, for
+  -- example in a branch only its own answer to a query takes. The record is written for a run
+  -- that warns, so the warning is looked for here.
+  if let some d := (pp.diagnostics ++ e.diagnostics).find? (·.severity != .note) then
+    throw s!"lean-c-frontend warns about {what}: {d.render}; a unit must preprocess and elaborate \
+      without a warning, on either side"
   IO.FS.writeFile textFile pp.text
   let again : LeanCFrontend.Embed.Included :=
     { elaborated := e, record := run.record, manifestPath := u.manifestPath, source := run.source }
