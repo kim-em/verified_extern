@@ -23,20 +23,22 @@ package verified_extern_c where
 
 require verified_extern_core from "../core"
 
-/-- lean-c-frontend at #272 (e29a706): milestone 16's `include_c` with the freeze (#225),
+/-- lean-c-frontend at #291 (e6b879d): milestone 16's `include_c` with the freeze (#225),
 provenance (#236), the manifest's locator `Included.manifestPath` (#247),
-`lean-cfront-embed headers` (#248, both #271), and `inline_c` with `Included.source` (#220). The
+`lean-cfront-embed headers` (#248, both #271), `inline_c` with `Included.source` (#220, #272), and
+the predefined-macro set a manifest elaborates under (`Pinned.Manifest.predefines`, the record's
+`predefines` digest; #279, #284). The
 `verified_extern.o` facet runs this package's `lean-cfront-embed`, as Lake builds it at this
 commit, and no other copy; it refuses a workspace whose `LeanCFrontend` is at another commit
 (`frontendRev`, which must be this one). -/
 require LeanCFrontend from git
-  "https://github.com/kim-em/lean-c-frontend" @ "e29a7060c88255cdca0d8e051db98234b5878ad7"
+  "https://github.com/kim-em/lean-c-frontend" @ "e6b879d0a0f539f5b8aedc866301e842dbf01508"
 
 /-- The commit of lean-c-frontend that the `require` above pins (the same text: scripts/c-backend.sh
 checks that they agree). A consumer's workspace may resolve `LeanCFrontend` to another commit (Lake
 keeps the first requirement of a package name it meets, which may be the consumer's own); the
 facet, `cRecords` and the units check refuse it (`frontendEmbedExe`). -/
-def frontendRev : String := "e29a7060c88255cdca0d8e051db98234b5878ad7"
+def frontendRev : String := "e6b879d0a0f539f5b8aedc866301e842dbf01508"
 
 /-- STAND-INS for `lean-c-frontend` milestone 16 and `lean-ffi-proofs` milestone 1. -/
 lean_lib StandIn where
@@ -83,8 +85,10 @@ For a module `M`, the facet:
 4. checks the unit against lean-c-frontend's pinned environment (`verified_extern_c_units
    --lean-file`, with the frontend's own code at the commit this package requires): its manifest,
    found through the unit's locator (`Included.manifestPath`) in `M`'s Lake package, exists, is not
-   a symbolic link, gives the dialect `gnu17` (`pinnedFlags`) and the target `x86_64-linux`, binds
-   no machine root, and is the manifest the unit's record was made with; the record is the expected
+   a symbolic link, gives the dialect `gnu17` (`pinnedFlags`) and the target `x86_64-linux` (a
+   machine root, such as `usr`, bound by `M.local.json` or a roots file, is a root like the others:
+   the record pins each file read through it, which ties the record to this host's headers), and
+   is the manifest the unit's record was made with; the record is the expected
    record checked in beside it (`M.records/…`, or `M.inline-records/…` for `inline_c`); the replay of
    that record against the disk observes it again (every lookup, misses included, every read's
    SHA-256, every query); the pinned frontend elaborates the unit again (from the disk, or from
@@ -114,8 +118,13 @@ For a module `M`, the facet:
    one check of both texts): the same preprocessing tokens; no pragma in either but the inert ones
    of the toolchain's and the frontend's headers (`inertPragma`: so no `STDC FENV_ACCESS`, `pack`,
    …), no `_Pragma` left, no universal character name or other character outside ASCII outside a
-   literal, and no builtin but those both compilers evaluate alike (`clangBuiltins`); and clang's
-   AST of the unit declares no builtin's name and has no label of one (`unitReservedDecls`);
+   literal, and no builtin but those both compilers evaluate alike (`clangBuiltins`); clang's
+   predefined macros under exactly these flags (`clang -dM -E` on an empty unit, and the expansion
+   of the macros `-dM` does not list, `unlistedMacros`) are lean-c-frontend's predefined-macro set
+   for the manifest (`Pinned.Manifest.predefines`, lean-c-frontend#279, whose SHA-256 the record
+   keeps), beside the definitions of the frontend's features header (`checkMacros`,
+   `verified_extern_c_units --same-macros`); and clang's AST of the unit declares no builtin's name
+   and has no label of one (`unitReservedDecls`);
    preprocesses EmitC's declaration of each bound symbol apart (`preprocessApart`), and compiles
    the declarations' output followed by the unit's, byte for byte, as one snapshot (`-x cpp-output`, `-Wmissing-prototypes -Werror`) with the toolchain's clang at the
    pinned flags, in a cleared environment (`toolEnv`): a definition of another type, or of a
@@ -1353,6 +1362,11 @@ def preprocessApart (cc : FilePath) (flags declFlags : Array String)
   return (← IO.FS.readBinFile di, ← IO.FS.readBinFile ui, ← IO.FS.readFile dd,
     ← IO.FS.readFile ud)
 
+/-- The macros clang predefines that its `-dM` does not list (`__FLT_EVAL_METHOD__`): the facet
+expands them with the unit's flags, for `verified_extern_c_units --same-macros`, which requires
+this list to be its own `unlistedMacros`. -/
+def unlistedMacros : Array String := #["__FLT_EVAL_METHOD__"]
+
 /-- lean-c-frontend's features header (`Headers.featuresName` there), which its own command line
 for a host clang includes first. -/
 def featuresHeader : String := "__lean_cfront_features.h"
@@ -1503,6 +1517,29 @@ def checkReads (deps : FilePath) (lookupDir : FilePath) (reads : Array Lean.Json
     got := got.push (real.toString, ← sha256File real)
   if let some why := readsProblem? reads feDir.toString got then
     error s!"verified_extern: the C unit `{n}` of `{mod}`: {why}"
+
+/-- Clang's predefined macros, with exactly the unit's flags (`flags`), on an empty unit from its
+standard input in `lookupDir` (`-dM -E`), and its expansions of the macros `-dM` does not list
+(`unlistedMacros`), are lean-c-frontend's set for the unit's manifest, `preFile`
+(`verified_extern_c_units --same-macros`, `lister`: `Pinned.Manifest.predefines`,
+lean-c-frontend#279, whose digest the record keeps), with the definitions of the frontend's
+features header beside it. -/
+def checkMacros (cc : FilePath) (flags : Array String) (lister lookupDir privDir : FilePath)
+    (preFile n : String) (mod : Lean.Name) : JobM Unit := do
+  let macrosFile := privDir / "unit-macros.h"
+  discard <| runOut "/bin/sh" (#["-c", "exec \"$@\" < /dev/null", "sh", cc.toString,
+    "-dM", "-E", "-x", "c", "-", "-o", macrosFile.toString] ++ flags) (cwd := some lookupDir)
+  let probeIn := privDir / "unit-probe.c"
+  let probeOut := privDir / "unit-probe.i"
+  IO.FS.writeFile probeIn (String.join (unlistedMacros.toList.map (s!"( {·} )\n")))
+  discard <| runOut "/bin/sh" (#["-c", "f=$1; shift; exec \"$@\" < \"$f\"", "sh",
+    probeIn.toString, cc.toString, "-E", "-P", "-x", "c", "-", "-o", probeOut.toString] ++
+    flags) (cwd := some lookupDir)
+  let args := #["--same-macros", preFile, macrosFile.toString, "--unlisted",
+    ",".intercalate unlistedMacros.toList, probeOut.toString]
+  let out ← IO.Process.output { cmd := lister.toString, args }
+  unless out.exitCode == 0 do
+    error s!"verified_extern: the C unit `{n}` of `{mod}`: {out.stderr.trimAscii}"
 
 module_data verified_extern.unit : FilePath
 
@@ -1718,6 +1755,8 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
       let same ← IO.Process.output { cmd := lister.toString, args := sameArgs }
       unless same.exitCode == 0 do
         error s!"verified_extern: the C unit `{n}` of `{mod.name}`: {same.stderr.trimAscii}"
+      checkMacros lean.cc flags lister lookupDir privDir
+        ((u.getObjValAs? String "predefinesFile").toOption.getD "") n mod.name
     let iFile := privDir / "unit.i"
     IO.FS.writeBinFile iFile (declsI ++ unitI)
     -- The `lvcc` part of the record (`unit.json`), what the trace mixes in, the snapshot lean-cc
@@ -2794,11 +2833,12 @@ facet. Not part of any default target. The attribute's must-fail fixtures (`Reje
 `Reject.InlineNotLiteral`, `Reject.CrossModule`, `Reject.NotScalar`) are elaborated by the script
 alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names, with no binding.
 `Reject.Dialect`'s manifest gives a dialect other than `gnu17`; `Reject.Debug`'s defines no
-`NDEBUG`. -/
+`NDEBUG`; `Reject.PredefModule`'s gives a predefined-macro set that clang's differs from. -/
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
-    "tests/Reject/alias.json", "tests/Reject/qalias.json", "tests/Reject/nobf.json"]
+    "tests/Reject/alias.json", "tests/Reject/qalias.json", "tests/Reject/nobf.json",
+    "tests/Reject/predef.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
@@ -2807,7 +2847,7 @@ lean_lib CRejectFacet where
     `Reject.HasIncludeDots, `Reject.HasAttribute, `Reject.AliasRoot,
     `Reject.QueryAlias, `Reject.Fenv, `Reject.PragmaOp, `Reject.ConstantP, `Reject.Ucn,
     `Reject.NoBitFieldProfile, `Reject.WideBitField, `Reject.ExpectHint, `Reject.PragmaOnce,
-    `Reject.InlineSource,
+    `Reject.PredefModule, `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
     `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm]
@@ -2864,7 +2904,9 @@ Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attrib
 `alias` (`Accept.AttrArgs`), an inline unit that includes a sibling named `unit.c`
 (`Accept.SiblingUnit`), and `__FILE__` and `__BASE_FILE__` under the unit's own name
 (`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit that includes `lean.h`
-(`Accept.LeanHeader`), whose file-scope `;` the pinned GNU dialect takes. Each module of `CAcceptLvcc`
+(`Accept.LeanHeader`), whose file-scope `;` the pinned GNU dialect takes, and a unit whose manifest
+has a machine root (`Accept.MachineRoot`, bound by a roots file scripts/c-backend.sh writes). Each
+module of `CAcceptLvcc`
 must pass it too (the script builds each module's facet, not the library's archive): an `lvcc`
 unit whose conditionals clang and lean-cc's own preprocessing would decide differently
 (`Accept.LvccView`), and an `lvcc` unit whose file name begins with `@`, calling two of the
@@ -2874,13 +2916,15 @@ which the facet stages under a bounded name (`Accept.LvccLong249`,
 `Accept.LvccLong250`). -/
 
 target accept_records pkg : Unit :=
-  cRecords pkg #["tests/Accept/c.json", "tests/Accept/prefix.json", "tests/Accept/nostdint.json"]
+  cRecords pkg #["tests/Accept/c.json", "tests/Accept/prefix.json", "tests/Accept/nostdint.json",
+    "tests/Accept/machine.json"]
 
 lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader,
     `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
-    `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect]
+    `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect,
+    `Accept.MachineRoot]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

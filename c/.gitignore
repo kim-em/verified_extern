@@ -1,0 +1,4 @@
+# Local bindings of machine roots (lean-c-frontend: never checked in); scripts/c-backend.sh
+# writes tests/Accept/cfrontend-roots.local.json.
+*.local.json
+cfrontend-roots.local.json

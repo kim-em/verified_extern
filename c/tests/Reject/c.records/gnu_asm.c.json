@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/gnu_asm.c","events":[
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/gnu_asm.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
 {"read":"src/gnu_asm.c","sha256":"4e69fe2f8eb039176036a077c7bd0036b6c501a392ecd77bb08970c523947b61"},
 {"identity":"src/gnu_asm.c","canonical":"src/gnu_asm.c"},
 {"lookup":"lean/stdint.h","found":false},

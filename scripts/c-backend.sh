@@ -29,7 +29,8 @@
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a manifest whose dialect is not `gnu17`, a
 #   `#line` directive, the digraph `%:` (also split by a line continuation), a
-#   `#warning` and `__TIME__`, and its reader refuses an
+#   `#warning` and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
+#   clang's under the facet's flags (`Reject.PredefModule`), and its reader refuses an
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
 #   symbol (a later `@[extern "vx_fnv1a_word"]` of another type); and a caller C flag outside the
 #   allowlist (`CRejectFlags`). lean-c-frontend refuses to elaborate (`lean-cfront-embed update`
@@ -69,7 +70,9 @@
 #   apart), one that branches on clang's own predefined macros (`Accept.Predefined`), and an
 #   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
 #   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
-#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's);
+#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's), and a
+#   unit whose manifest has a machine root, `usr`, as lean-ffi-proofs' header profile does
+#   (`Accept.MachineRoot`, bound by a roots file this script writes);
 #   and of `CAcceptLvcc`: an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing
 #   decide differently (`Accept.LvccView`: lean-cc compiles clang's branch), and an `lvcc` unit in
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
@@ -83,6 +86,11 @@ cd "$root/c"
 fails=0
 fail() { echo "c-backend: $*" >&2; fails=$((fails + 1)); }
 has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
+
+# The local binding of `Accept.MachineRoot`'s machine root `usr` (never checked in: lean-c-frontend's
+# binding files are the machine's): a roots file beside its manifest.
+printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"machine_usr"}}\n' \
+  > tests/Accept/cfrontend-roots.local.json
 
 # The lakefile's `require LeanCFrontend` and `frontendRev` give one commit.
 req=$(grep -A1 '^require LeanCFrontend' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
@@ -315,6 +323,7 @@ else
       "of the unit \`Reject.NoBitFieldProfile.unit\` does not reject \`bit-field-type\`" \
       "the C unit \`Reject.ExpectHint.unit\` of \`Reject.ExpectHint\`: verified_extern_c_units: \`__builtin_expect\` not called as \`__builtin_expect(…, <integer literal>)\`" \
       "verified_extern: the C unit \`Reject.PragmaOnce.unit\` of \`Reject.PragmaOnce\` uses the directive \`#pragma\`, in" \
+      "the C unit \`Reject.PredefModule.unit\` of \`Reject.PredefModule\`: verified_extern_c_units: clang's predefined macros are not lean-c-frontend's for the unit's manifest: lean-c-frontend predefines \`#define __lean_cfront_elementwise_builtins 1\`, which clang does not define" \
       "the unit \`Reject.WideBitField.unit\` has the bit-field \`x\` of \`struct wide\`, of width 40 and a type of 64 bits" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
       "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
@@ -333,7 +342,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -585,7 +594,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_machine_root; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done

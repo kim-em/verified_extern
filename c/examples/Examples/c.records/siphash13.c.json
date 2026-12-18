@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/siphash13.c","events":[
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/siphash13.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
 {"read":"src/siphash13.c","sha256":"e91e0f7ae8beb4fdb048819168133e39da212f93ab2ea31ffd2dd022bf0181ed"},
 {"identity":"src/siphash13.c","canonical":"src/siphash13.c"},
 {"lookup":"lean/stdint.h","found":false},
