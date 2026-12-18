@@ -59,10 +59,18 @@ guarantee.
   unit and its own headers may have no pragma at all, and no unit may declare a builtin's name or
   use it as a label (clang's AST). A manifest must reject `bit-field-type` (GCC's types of bit-fields),
   and no bit-field may have a type wider than `int` and a narrower width. EmitC's
-  declarations are preprocessed apart from the unit, with the toolchain's headers. Refused: two
+  declarations are preprocessed apart from the unit, with no header: their fixed-width types are
+  clang's own predefined type macros (`__UINT64_TYPE__`, …), so they declare no typedef that could
+  clash with the unit's headers. Refused: two
   roots at one directory, a file read through an outer root, an include or `__has_include` name
   that is not a plain relative path, and a query clang answers itself (`__has_attribute`,
-  `__COUNTER__`, …). A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
+  `__COUNTER__`, …) in the unit or a header of a user root. A system root's headers (glibc's
+  `sys/cdefs.h` asks `__has_attribute`, and spells `_Pragma` in macros) are left out of the
+  raw-text scans for queries and for the lexical refusals, and checked after expansion instead:
+  what an answer or a pragma there changes reaches the unit's tokens, its reads, its pragmas or its
+  predefined macros, which the token, record and macro checks compare (the argument is at
+  `VerifiedExternC.Units.systemRoot`); their snapshot lines are still scanned for `asm`, aliasing
+  and startup attributes, location builtins and directives. A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
   or a roots file, never checked in; a relative directory in `M.local.json` is read from the
   build's working directory, by the record check, the elaboration and the units check alike):
   clang searches them in the manifest's order (`-isystem` for a system
@@ -70,7 +78,9 @@ guarantee.
   record then pins this host's headers, so a checkout on a machine whose headers differ fails the
   record check (it does not compile other bytes); such units are not portable. The C library's own
   headers, as lean-ffi-proofs' profile reaches them through `lean.h` without elementwise builtins,
-  do not pass the facet yet (see *Waiting on*). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
+  pass every check up to the token comparison, which refuses the frontend's default `<math.h>`
+  wrapper's FENV pragmas (see *Waiting on*; `Glibc.Fnv1a`, a must-fail fixture until then, run in
+  scripts/c-backend.sh's disposable copy with the record written for that host's headers). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
   commit, or whose checkout's files (or those of the packages it requires, at the workspace
   manifest's commits) are not that commit's, read from the disk and compared with the commit's
   blob hashes, with no file flagged `assume-unchanged` or `skip-worktree`: one check per build
@@ -253,7 +263,7 @@ lists them; each stays here until its interface is published. Since decision 6d 
 | `lean-verified-c-compiler` milestone 14's C-level part: `C.CImplements`, `CallInTotal`, `c_exec` | milestone 1 | to be milestone 14's first exit (kim-em/lean-verified-c-compiler#261, accepted; #236 proposed) |
 | `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | `include_c` and `inline_c` published (#271, #272), the predefined-macro set (#279, #284); pinned at `e6b879d0a` |
 | `lean-verified-c-compiler` milestone 14's rest: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 (`lvcc`) | proposed, #236 |
-| lean-ffi-proofs' header profile (`c/csrc/lean.json`: no elementwise builtins, the machine root `usr`) through the facet: `lean.h` then includes the frontend's `<math.h>` and glibc's | milestone 1 | machine roots accepted (#21). The `STDC FENV_ROUND`/`FENV_ACCESS` pragmas and `__builtin_inf*` of the frontend's default `<math.h>` wrapper wait on lean-c-frontend#296; `__has_attribute` in glibc's `sys/cdefs.h` (the raw-text query scan) and EmitC's declarations preprocessed apart (whose `stdint.h` types clash with glibc's) are a follow-up here |
+| lean-ffi-proofs' header profile (`c/csrc/lean.json`: no elementwise builtins, the machine root `usr`) through the facet: `lean.h` then includes the frontend's `<math.h>` and glibc's | milestone 1 | machine roots accepted (#21); glibc's `sys/cdefs.h` (`__has_attribute`, `_Pragma`) checked after expansion, and EmitC's declarations written with clang's type macros, no `stdint.h` (this PR): the fixture `Glibc.Fnv1a` reaches the token comparison. Left: the `STDC FENV_ROUND`/`FENV_ACCESS` pragmas and `__builtin_inf*` of the frontend's default `<math.h>` wrapper, which wait on lean-c-frontend#296 |
 | `lean-ffi-proofs`' `LeanCImplements.link` and `.transport`, and a checked `StartupOK` proof for the linked C unit list | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
 | `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started (#290 item 2) |

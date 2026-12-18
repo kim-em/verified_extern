@@ -71,7 +71,7 @@
 #   apart), one that branches on clang's own predefined macros (`Accept.Predefined`), and an
 #   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
 #   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
-#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's), and a
+#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations need no header), and a
 #   unit whose manifest defines macros of several parameters (`Accept.MacroParams`); and of
 #   `CAcceptMachine`, a unit whose manifest has a machine root, `vx_fixture`
 #   (`Accept.MachineRoot`, bound by `machine.local.json`, which this script writes if absent), also
@@ -81,6 +81,13 @@
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
 #   249- and 250-byte names (`Accept.LvccLong249`, `Accept.LvccLong250`; 250 is the longest a unit
 #   can have, its expected record's name being 5 bytes longer).
+# - The must-fail fixture of `CGlibc`, in the disposable copy: a unit of lean-ffi-proofs' header
+#   profile (`Glibc.Fnv1a`: `lean.h` without elementwise builtins, so the frontend's `<math.h>`
+#   wrapper and the C library's headers, under the machine root `vx_usr`, bound to /usr/include
+#   (merged with its multiarch directory, if any) in the copy only, and its record written there for
+#   this host's headers) passes every check up to
+#   the comparison of the preprocessed texts, which refuses the wrapper's
+#   `#pragma STDC FENV_ROUND` (until lean-c-frontend#296, when it is to build).
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -614,6 +621,25 @@ if out=$(cd "$cons" && lake build Accept.MachineRoot:verified_extern.o 2>&1); th
   echo "c-backend: a consumer workspace builds Accept.MachineRoot with a binding relative to it"
 else fail "a consumer workspace did not build Accept.MachineRoot:"; printf '%s\n' "$out" >&2; fi
 rm -f tests/Accept/machine.local.json
+# lean-ffi-proofs' header profile (`Glibc.Fnv1a`), with the C library's headers: the copy has no
+# binding of `vx_usr` and no record (neither is checked in; the record pins this host's headers),
+# so both are written here. The root is one directory, as on this host's C library: where it
+# splits its headers into a multiarch directory (Debian's, Ubuntu's), the copy merges the two, the
+# multiarch one over the other, as clang's search order would take them.
+usrInc=/usr/include
+if [ -d /usr/include/x86_64-linux-gnu ]; then
+  usrInc="$scratch/usr-include"
+  mkdir "$usrInc" && cp -a /usr/include/. "$usrInc/" && cp -a /usr/include/x86_64-linux-gnu/. "$usrInc/"
+fi
+printf '{"format":"cfrontend/roots","version":1,"roots":{"vx_usr":"%s"}}\n' "$usrInc" \
+  > tests/Glibc/lean.local.json
+want="the C unit \`Glibc.Fnv1a.unit\` of \`Glibc.Fnv1a\`: verified_extern_c_units: lean-c-frontend's preprocessing has the pragma \`#pragma STDC FENV_ROUND FE_DYNAMIC\`"
+if ! out=$(lake exe lean-cfront-embed update tests/Glibc/lean.json fnv1a.c 2>&1); then
+  fail "the record of Glibc.Fnv1a could not be written:"; printf '%s\n' "$out" >&2
+elif out=$(lake build Glibc.Fnv1a:verified_extern.o 2>&1); then
+  fail "Glibc.Fnv1a built: lean-c-frontend#296 has landed, so it is a must-build fixture now"
+elif has "$out" "$want"; then echo "c-backend: Glibc.Fnv1a: refused at the FENV pragma, as expected"
+else fail "Glibc.Fnv1a failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 # A workspace whose `LeanCFrontend` is at another commit: a commit of the same tree, which the
 # copy's lake-manifest.json pins, so that Lake takes it as resolved.
 fe=.lake/packages/LeanCFrontend

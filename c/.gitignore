@@ -1,3 +1,6 @@
 # Local bindings of machine roots (lean-c-frontend: never checked in). scripts/c-backend.sh
 # writes tests/Accept/machine.local.json when it is absent.
 *.local.json
+# The records of a unit whose machine root is this host's C library headers, written by
+# scripts/c-backend.sh in its scratch copy.
+tests/Glibc/lean.records/

@@ -114,7 +114,8 @@ def plainName (n : String) : Bool :=
 predefined macros and its features header (`__has_builtin`, `__has_feature`, `__has_extension`,
 `__building_module`) do not describe (`__DATE__`, `__TIME__` and `__TIMESTAMP__` are refused by the
 facet's `-Wdate-time`): their answers may differ between the frontend and clang, so
-no file a unit reads may name them (`queryProblem?`). `__has_include` and `__has_include_next`
+neither the unit nor a header of one of its user roots may name them (`queryProblem?`; a system
+root's headers are left to the checks after expansion, see `systemRoot`). `__has_include` and `__has_include_next`
 are not among them: the record holds each of their queries, whose names must be plain
 (`plainName`). -/
 def clangOnlyIdentifier (id : String) : Bool :=
@@ -139,6 +140,39 @@ def queryProblem? (text : String) (also : Array String := #[]) : Option String :
       while i < cs.size && (cs[i]!.isAlphanum || cs[i]! == '_') do i := i + 1
     else i := i + 1
   return none
+
+/-- Whether the logical path `p` is in a system root of the manifest `m` (`"system": true`, which
+the toolchain's roots, the frontend's and the C library's machine root `usr` are): the root named by
+its first component.
+
+**Why a system header may name a clang-only query.** The raw-text scan
+(`queryProblem?`) refuses the unit and the headers of its user roots that name a query clang
+answers itself (`__has_attribute`, `__has_cpp_attribute`, `__is_target_*`, `__COUNTER__`, …), whose
+answer may differ from lean-c-frontend's. For a header of a system root the facet relies instead on
+what such an answer can change, all of which the facet checks after expansion:
+- the tokens it leaves in the unit's translation unit, directly or through a macro the header
+  defines and the unit (or a later header) expands: the expansion is in both preprocessed texts,
+  which must be the same tokens, spellings included (`tokensProblem?`); a macro tested only in a
+  later conditional (`#if`, `#ifdef`, `defined`) changes that conditional's tokens in turn, and a
+  `#`-stringified one is a string literal of the texts;
+- the files it reads (an `#include` or `#include_next` taken on one side only): clang's dependency
+  list must be the record's reads, exactly (`readsProblem?` in the facet), and every `#include`
+  and `__has_include` query is in the record;
+- a pragma it emits: none but the inert ones may be in either text, and those are dropped from both;
+  no `_Pragma` may be left;
+- a `#warning` or `#error` on clang's side fails the facet (`-Werror`); on the frontend's, the
+  record was not written;
+- the predefined macros: clang's own, which a header might test, are the frontend's set exactly
+  (`macrosProblem?`), so `hostOnly` names are checked there too.
+A macro still defined at the end of the unit, and never expanded, changes nothing clang compiles:
+clang compiles its preprocessed text (`-x cpp-output`), the text compared. So a query answered
+otherwise in a system header either changes the compared tokens or the reads, and is refused, or
+changes nothing that reaches the object. The unit's own files keep the raw-text scan as a second,
+earlier check. -/
+def systemRoot (m : LeanCFrontend.Pinned.Manifest) (p : String) : Bool :=
+  match p.splitOn "/" with
+  | r :: _ :: _ => m.roots.any fun root => root.name == r && root.system
+  | _ => false
 
 /-- The arguments of lean-c-frontend's own command line for a host clang (`ExternalCpp.cppArgs`,
 its external preprocessor, docs/PREPROCESSING.md there) that set the macros: `-undef`, then `-D`
@@ -675,11 +709,17 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
           throw s!"the record of {what} reads `{p}` ({real}), which clang names \
             `{(clangName real).getD real}` (the root whose directory is the longest prefix of its \
             path): a file must be read through the innermost root that holds it"
-        let bytes ← IO.FS.readBinFile real
-        if let some id := (String.fromUTF8? bytes).bind (queryProblem? · hostOnly) then
-          throw s!"{what} reads `{p}`, which names `{id}`: clang evaluates it itself, and its \
-            answer may differ from lean-c-frontend's"
-      reads := reads.push (Json.mkObj [("path", p), ("sha256", h), ("at", at_)])
+        -- The raw-text scan of clang-only queries applies to the unit's own files: those of user
+        -- roots. A header of a system root (the toolchain's, the frontend's, or a machine root's
+        -- such as the C library's `usr`, whose `sys/cdefs.h` tests `__has_attribute`) is left to
+        -- the checks that see what such a query does, after expansion (`systemRoot`'s argument).
+        if !systemRoot m p then
+          let bytes ← IO.FS.readBinFile real
+          if let some id := (String.fromUTF8? bytes).bind (queryProblem? · hostOnly) then
+            throw s!"{what} reads `{p}`, which names `{id}`: clang evaluates it itself, and its \
+              answer may differ from lean-c-frontend's"
+      reads := reads.push (Json.mkObj [("path", p), ("sha256", h), ("at", at_),
+        ("system", systemRoot m p)])
     | .read p none => throw s!"the record of {what} reads `{p}`, which could not be read"
     | .query (.embed ..) => throw s!"{what} uses `#embed` or `__has_embed`, which the C backend \
         does not compile"
