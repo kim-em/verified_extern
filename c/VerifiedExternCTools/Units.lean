@@ -65,6 +65,34 @@ def expectedRecord (l : LeanCFrontend.Pinned.Loaded) (manifest : String) (u : Un
     so rebuild the module (with the library's `cRecords` target in its `extraDepTargets`, Lake does \
     that by itself; see the consumer setup in verified_extern's `c/lakefile.lean`)"
 
+/-- `e` with every `let` marked dependent, as `include_c`'s freeze makes them: Lean's elaborator
+marks the `let`s of a definition's value whose bodies do not use them definitionally as nondependent
+(`nonDep`), a hint that changes neither the value nor its type. -/
+partial def dependentLets (e : Expr) : Expr :=
+  e.replace fun
+    | .letE n t v b _ => some (.letE n (dependentLets t) (dependentLets v) (dependentLets b) false)
+    | _ => none
+
+/-- Where the expressions `a` and `b` first differ, for the message: the path of `let` bodies and
+application arguments to the first subterm that differs, and its two heads. -/
+partial def firstDifference (a b : Expr) (path : String := "value") : String :=
+  match a, b with
+  | .letE n t v e d, .letE n' t' v' e' d' =>
+    if n != n' || d != d' then s!"{path}: the `let` of `{n}` (nonDep {d}), not `{n'}` (nonDep {d'})"
+    else if t != t' then firstDifference t t' (path ++ ".letType")
+    else if v != v' then firstDifference v v' (path ++ ".letValue")
+    else firstDifference e e' (path ++ ".letBody")
+  | .app .., .app .. =>
+    let (f, xs) := (a.getAppFn, a.getAppArgs)
+    let (g, ys) := (b.getAppFn, b.getAppArgs)
+    if f != g || xs.size != ys.size then s!"{path}: `{f}` with {xs.size} arguments, not `{g}` with {ys.size}"
+    else match (List.range xs.size).find? (fun i => xs[i]! != ys[i]!) with
+      | some i => firstDifference xs[i]! ys[i]! s!"{path}.{f.constName?.getD `_}#{i}"
+      | none => s!"{path}: equal arguments"
+  | .mdata _ e, _ => firstDifference e b (path ++ ".mdata")
+  | _, .mdata _ e => firstDifference a e (path ++ ".mdata'")
+  | _, _ => s!"{path}: the frontend gives `{(toString a).take 120}`, the constant `{(toString b).take 120}`"
+
 /-- The real disk path of the logical path `p` of `l`, or the frontend header it names. -/
 def place (l : LeanCFrontend.Pinned.Loaded) (p : String) : ExceptT String IO (Lean.Json) := do
   match LeanCFrontend.Pinned.resolve l.manifest l.dirs p with
@@ -75,6 +103,92 @@ def place (l : LeanCFrontend.Pinned.Loaded) (p : String) : ExceptT String IO (Le
       catch e => throw s!"cannot resolve `{p}` ({d}): {e}"
     return Json.mkObj [("disk", real)]
 
+/-- Whether `n`, the name an `#include`, `#include_next` or `__has_include` looked for, is a plain
+relative path: no empty, `.` or `..` component and no leading `/`. The frontend resolves a name in
+its logical roots and clang on the disk; for such a name the two walk the same directories, while
+for another (`no_such_dir/../stddef.h`) the frontend normalizes the name, which clang does not. -/
+def plainName (n : String) : Bool :=
+  !n.startsWith "/" && (n.splitOn "/").all fun c => !(c.isEmpty || c == "." || c == "..")
+
+/-- The identifiers that clang evaluates itself in a conditional, and which the frontend's
+predefined macros and its features header (`__has_builtin`, `__has_feature`, `__has_extension`,
+`__building_module`) do not describe (`__DATE__`, `__TIME__` and `__TIMESTAMP__` are refused by the
+facet's `-Wdate-time`): their answers may differ between the frontend and clang, so
+no file a unit reads may name them (`queryProblem?`). `__has_include` and `__has_include_next`
+are not among them: the record holds each of their queries, whose names must be plain
+(`plainName`). -/
+def clangOnlyIdentifier (id : String) : Bool :=
+  (id.startsWith "__has_" && !["__has_builtin", "__has_feature", "__has_extension",
+      "__has_include", "__has_include_next"].contains id) ||
+    id.startsWith "__is_target_" || id.startsWith "__is_identifier" ||
+    ["__COUNTER__", "__INCLUDE_LEVEL__", "__FILE_NAME__"].contains id
+
+/-- The first identifier of `text` (after line splicing; in comments and literals too, so
+conservatively) that `clangOnlyIdentifier` refuses. -/
+def queryProblem? (text : String) (also : Array String := #[]) : Option String := Id.run do
+  let cs := (text.replace "\\\n" "").toList.toArray
+  let mut i := 0
+  while i < cs.size do
+    if cs[i]!.isAlpha || cs[i]! == '_' then
+      let mut j := i
+      while j < cs.size && (cs[j]!.isAlphanum || cs[j]! == '_') do j := j + 1
+      let id := String.ofList (cs.extract i j).toList
+      if clangOnlyIdentifier id || also.contains id then return some id
+      i := j
+    else if cs[i]!.isDigit then
+      while i < cs.size && (cs[i]!.isAlphanum || cs[i]! == '_') do i := i + 1
+    else i := i + 1
+  return none
+
+/-- The arguments of lean-c-frontend's own command line for a host clang (`ExternalCpp.cppArgs`,
+its external preprocessor, docs/PREPROCESSING.md there) that set the macros: `-undef`, then `-D`
+and `-U` for the frontend's standard and predefined macros against what the host keeps under
+`-undef`, the host's own macros removed, then the manifest's `-D` and `-U`, and whether the
+frontend's features header (`__has_builtin` and the like, as the frontend answers them) is
+included. Probed with the toolchain's clang `cc` for the manifest's target, dialect, profile and
+macros. So clang, with these arguments, preprocesses with the frontend's predefined macros, not its
+own (`__OPTIMIZE__`, `__PIC__`, …). The host's own macros that clang keeps under `-undef` and
+cannot undefine, being builtins (`__STDC_EMBED_FOUND__`, …), are not undefined but returned: no
+file the unit reads may name them. -/
+def frontendMacroArgs (m : LeanCFrontend.Pinned.Manifest) (cc : String) :
+    ExceptT String IO (Array String × Array String) := do
+  let opts : LeanCFrontend.Options := {
+    target := m.target
+    dialect := m.dialect
+    profile := m.profile
+    macros := m.macros
+    elementwiseBuiltins := m.elementwiseBuiltins
+    hostCC := cc
+    cpp := .external }
+  let ceE ← (LeanCFrontend.ExternalCpp.probeChecked opts : IO _)
+  let ce ← match ceE with
+    | .ok c => pure c
+    | .error d => throw s!"lean-c-frontend's probe of {cc} failed: {d.render}"
+  unless ce.env.stdFlag == "-std=" ++ pinnedDialect do
+    throw s!"lean-c-frontend probed {cc} with `{ce.env.stdFlag}`, not `-std={pinnedDialect}`"
+  let args := LeanCFrontend.ExternalCpp.cppArgs ce.env opts "-"
+  let hostOnly := ce.env.hostOnlyMacros
+  let mut out := #[]
+  let mut features := false
+  let mut i := 0
+  while i < args.size do
+    let a := args[i]!
+    if a == "-undef" then out := out.push a; i := i + 1
+    else if a == "-D" || a == "-U" then
+      out := out ++ #[a, args[i+1]?.getD ""]; i := i + 2
+    else if a.startsWith "-U" && hostOnly.contains (a.drop 2).toString then i := i + 1
+    else if a.startsWith "-D" || a.startsWith "-U" then out := out.push a; i := i + 1
+    else if a == "-include" then
+      let f := args[i+1]?.getD ""
+      unless f.endsWith ("/" ++ LeanCFrontend.Headers.featuresName) do
+        throw s!"lean-c-frontend's command line includes `{f}`, which the C backend does not know"
+      features := true; i := i + 2
+    else if a == "-isystem" || a == "-I" then i := i + 2
+    else i := i + 1
+  unless out.contains "-undef" && features do
+    throw s!"lean-c-frontend's command line for {cc} has no `-undef` or no features header"
+  return (out, hostOnly)
+
 /-- The checks of the unit `u` of the module whose source is `leanFile`, against lean-c-frontend's
 pinned environment, and what the facet compiles (see the module doc). In order: the manifest the
 unit's locator names, in the Lake package of `leanFile`, is a file there and not a symbolic link
@@ -83,9 +197,11 @@ toolchain roots, has the pinned dialect and target, binds no machine root (only 
 package and of the toolchain, and the frontend's headers) and is the manifest the record was made
 with; the unit's record is the expected record checked in beside it (`expectedRecord`); the replay
 of that record against the disk (`LeanCFrontend.Pinned.replay`, every lookup, read and query: what
-`lean-cfront-embed check` does) observes it again; and a primary file's bytes, `Included.source`,
+`lean-cfront-embed check` does) observes it again; the pinned frontend elaborates the unit again
+and freezes the constant's value exactly; and a primary file's bytes, `Included.source`,
 are those of the record's first read. -/
-def checkUnit (u : UnitRecord) (leanFile sysroot : String) : ExceptT String IO Json := do
+def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String) :
+    ExceptT String IO Json := do
   let what := s!"the unit `{u.const}`"
   let rootE : Except String String ← (LeanCFrontend.Embed.packageRoot leanFile : IO _)
   let root ← match rootE with
@@ -137,6 +253,33 @@ def checkUnit (u : UnitRecord) (leanFile sysroot : String) : ExceptT String IO J
       module (with the library's `cRecords` target in its `extraDepTargets`, see the consumer \
       setup in verified_extern's `c/lakefile.lean`), after `lake exe lean-cfront-embed update` if \
       the change is meant"
+  -- The whole frozen value is the frontend's: the pinned frontend elaborates the unit again, from
+  -- the disk (a primary file) or from the frozen bytes (an inline unit, at its logical name),
+  -- against the expected record, and `include_c`'s own freeze of that result (`freezeLit`) must be
+  -- the constant's value exactly. So the program the proofs are about (`Included.elaborated`) is
+  -- the one these bytes, this record and this manifest give, not merely a value beside them.
+  let src := l.manifest.source ++ "/"
+  let runE : Except String LeanCFrontend.Pinned.Run ← (if file then
+      LeanCFrontend.Pinned.run l (u.main.drop src.length).toString
+    else LeanCFrontend.Pinned.runInline l u.main u.source : IO _)
+  let run ← match runE with
+    | .ok r => pure r
+    | .error e => throw s!"the pinned frontend does not elaborate {what} again: {e}"
+  let checkedE ← (LeanCFrontend.Pinned.checkRun run recPath
+    "`lake exe lean-cfront-embed update` (or `update-inline`)" (some r) : IO _)
+  let (e, run) ← match checkedE with
+    | .ok x => pure x
+    | .error ds => throw s!"the pinned frontend does not elaborate {what} again: \
+        {"; ".intercalate (ds.toList.map (·.render))}"
+  let again : LeanCFrontend.Embed.Included :=
+    { elaborated := e, record := run.record, manifestPath := u.manifestPath, source := run.source }
+  let want := LeanCFrontend.Embed.freezeLit again
+  let value := dependentLets value
+  unless want == value do
+    throw s!"the value of {what} is not the one `include_c` or `inline_c` gives: the pinned frontend, \
+      elaborating its source again against its record, freezes another value (another elaborated \
+      program, record, manifest locator or source); define it by `include_c` or `inline_c` itself \
+      ({firstDifference want value})"
   let sha := LeanCFrontend.Sha256.hexDigest u.source
   if file then
     unless r.events[0]? == some (.read u.main (some sha)) do
@@ -150,13 +293,57 @@ def checkUnit (u : UnitRecord) (leanFile sysroot : String) : ExceptT String IO J
   let lookup ← match LeanCFrontend.Pinned.resolve m l.dirs dir with
     | .ok (.disk d) => pure (← IO.FS.realPath d).toString
     | _ => throw s!"the directory `{dir}` of {what} is not a directory of the disk"
+  -- No two roots are one directory: clang names a file by the first prefix map of its real path
+  -- (`-fmacro-prefix-map`), so two roots of one directory would give a header found through the
+  -- second the first's name in `__FILE__`.
+  let disk := l.realDirs.filterMap fun (r, d) => d.map (r.name, ·)
+  for h : i in [0:disk.size] do
+    for j in [0:i] do
+      if disk[i].2 == disk[j]!.2 then
+        throw s!"the manifest {manifest} of {what} has the roots `{disk[j]!.1}` and \
+          `{disk[i].1}` at one directory ({disk[i].2}); clang could not tell which names a file"
+  -- The name of a file in clang's view: the root whose real directory is the longest prefix of its
+  -- real path (as clang picks among the prefix maps), then its path there.
+  let clangName (real : String) : Option String := Id.run do
+    let mut best : Option (String × String) := none
+    for (n, d) in disk do
+      let pre := if d.endsWith "/" then d else d ++ "/"
+      if real.startsWith pre && (best.all fun (_, b) => b.length < d.length) then
+        best := some (n, d)
+    return best.map fun (n, d) =>
+      n ++ "/" ++ (real.drop ((if d.endsWith "/" then d else d ++ "/").length)).toString
+  let (macroArgs, hostOnly) ← frontendMacroArgs m cc
   let mut reads := #[]
-  for e in r.events do
-    match e with
+  for h : k in [0:r.events.size] do
+    match r.events[k] with
     | .read p (some h) =>
-      reads := reads.push (Json.mkObj [("path", p), ("sha256", h), ("at", ← place l p)])
+      -- A primary file's first read is its source (checked above), which clang reads from its
+      -- standard input; any other read (an inline unit's file at its own logical name, too) is a
+      -- file clang reads.
+      if file && k == 0 then continue
+      let at_ ← place l p
+      if let .ok real := at_.getObjValAs? String "disk" then
+        unless clangName real == some p do
+          throw s!"the record of {what} reads `{p}` ({real}), which clang names \
+            `{(clangName real).getD real}` (the root whose directory is the longest prefix of its \
+            path): a file must be read through the innermost root that holds it"
+        let bytes ← IO.FS.readBinFile real
+        if let some id := (String.fromUTF8? bytes).bind (queryProblem? · hostOnly) then
+          throw s!"{what} reads `{p}`, which names `{id}`: clang evaluates it itself, and its \
+            answer may differ from lean-c-frontend's"
+      reads := reads.push (Json.mkObj [("path", p), ("sha256", h), ("at", at_)])
     | .read p none => throw s!"the record of {what} reads `{p}`, which could not be read"
+    | .query (.embed ..) => throw s!"{what} uses `#embed` or `__has_embed`, which the C backend \
+        does not compile"
+    | .query (.find op n ..) =>
+      unless plainName n do
+        throw s!"{what} looks for `{n}` (`{repr op}`), which is not a plain relative path: \
+          lean-c-frontend and clang may resolve it differently"
     | _ => pure ()
+  if let some id := (String.fromUTF8? u.source).bind (queryProblem? · hostOnly) then
+    throw s!"{what} names `{id}`: clang evaluates it itself, and its answer may differ from \
+      lean-c-frontend's"
+
   let roots := l.realDirs.map fun (r, d) => Json.mkObj [("name", r.name), ("system", r.system),
     ("search", r.search), ("frontend", r.kind == .frontend), ("dir", (d.map Json.str).getD .null)]
   let macros := m.macros.map fun
@@ -165,6 +352,7 @@ def checkUnit (u : UnitRecord) (leanFile sysroot : String) : ExceptT String IO J
   return Json.mkObj [("kind", if file then "file" else "inline"), ("source", text),
     ("manifestFile", manifest), ("record", recPath), ("lookupDir", lookup),
     ("dialect", m.dialect.name), ("roots", Json.arr roots), ("macros", Json.arr macros),
+    ("macroArgs", Json.arr (macroArgs.map Json.str)),
     ("reads", Json.arr reads)]
 
 end VerifiedExternC.Units
@@ -173,10 +361,11 @@ open VerifiedExternC.Units in
 def main (args : List String) : IO UInt32 := do
   let (mode, args) := match args with
     | "--setup" :: setup :: "--all" :: rest => (some none, "--setup" :: setup :: rest)
-    | "--setup" :: setup :: "--lean-file" :: f :: rest => (some (some f), "--setup" :: setup :: rest)
+    | "--setup" :: setup :: "--lean-file" :: f :: "--cc" :: cc :: rest =>
+      (some (some (f, cc)), "--setup" :: setup :: rest)
     | _ => (none, args)
-  let usage := "usage: verified_extern_c_units --setup <setup.json> [--all | --lean-file <F>] \
-    <module> <out.json>"
+  let usage := "usage: verified_extern_c_units --setup <setup.json> [--all | --lean-file <F> \
+    --cc <clang>] <module> <out.json>"
   let some leanFile? := mode | IO.eprintln usage; return 2
   let all := leanFile?.isNone
   let ["--setup", setup, modS, out] := args | IO.eprintln usage; return 2
@@ -217,7 +406,10 @@ def main (args : List String) : IO UInt32 := do
           ("manifestPath", c.manifestPath), ("sourceHash", c.hash)]
         let extra ← match leanFile? with
           | none => pure []
-          | some f => match ← (checkUnit c f sysroot.toString).run with
+          | some (f, cc) =>
+            let some (.defnInfo { value, .. }) := env.find? u
+              | IO.eprintln s!"verified_extern_c_units: the unit `{u}` is not a definition"; return 1
+            match ← (checkUnit c value f sysroot.toString cc).run with
             | .ok (.obj kvs) => pure (kvs.toList.map fun (k, v) => (k, v))
             | .ok _ => pure []
             | .error e => IO.eprintln s!"verified_extern_c_units: {e}"; return 1

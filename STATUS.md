@@ -35,17 +35,29 @@ guarantee.
 
 - The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
   unit with the toolchain's clang at the pinned flags (`-O2 -fPIC -std=gnu17`, GNU C17, the extern
-  C profile's dialect) and the flags its manifest gives (macros, then the search list in order;
-  a manifest whose dialect is not `gnu17` is refused), and records the object's digest
+  C profile's dialect) and the flags its manifest gives (the search list in order; a manifest
+  whose dialect is not `gnu17` is refused), and records the object's digest
   (`scripts/c-backend.sh`). It decodes the frozen `Included` value, checks the expected record
   against the disk (the manifest, found at the path the value records and not through a symlink,
-  and the pinned `lean-cfront-embed`'s replay), writes the frontend's own headers with the pinned
-  `lean-cfront-embed headers` and checks their digests, and compiles exactly the files the record
-  pins: clang's dependency list of the unit alone must be the record's reads. The records are
-  written by `lake exe lean-cfront-embed update` (and `update-inline`) only, and checked into the
-  repository; a consumer library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
+  and the pinned `lean-cfront-embed`'s replay), has the pinned frontend elaborate the unit again
+  and requires its freeze to be the constant's value exactly, writes the frontend's own headers
+  with the pinned `lean-cfront-embed headers` and checks their digests, and compiles exactly the
+  files the record pins: clang's dependency list of the unit alone must be the record's reads.
+  Clang preprocesses with the frontend's macros (lean-c-frontend's own command line for a host
+  clang: `-undef`, its predefined macros, the manifest's, its features header), and EmitC's
+  declarations are preprocessed apart from the unit. Refused: two roots at one directory, a file
+  read through an outer root, an include or `__has_include` name that is not a plain relative
+  path, and a query clang answers itself (`__has_attribute`, `__COUNTER__`, …). The facet refuses a
+  workspace whose `LeanCFrontend` is not at the pinned commit. The records are written by `lake exe
+  lean-cfront-embed update` (and `update-inline`) only, and checked into the repository; a consumer
+  library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
   Must-fail: the record drifted (C edited after `update`), a missing or symlinked manifest, a
-  header digest mismatch, a `c17` manifest, a manifest that defines no `NDEBUG`.
+  header digest mismatch, a `c17` manifest, a manifest that defines no `NDEBUG`, a forged value
+  (the record and source of one file, the elaborated program of another), the queries above, two
+  roots at one directory, and `LeanCFrontend` at another commit; must-build: a unit branching on
+  a macro of `lean.h`, one branching on clang's own predefined macros, and an inline unit that
+  includes the file at its own logical name. In core, a binding whose spec is proved from an axiom
+  in an imported module's private part builds, and the reader refuses it.
 - The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
   omit `verified_extern.o` fails before the link, with the lakefile lines to add.
 - The link audit, `lake run verified_extern_imagecheck EXE`: the link in the checked profile

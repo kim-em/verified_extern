@@ -60,6 +60,9 @@ expect "has the extern entry \`\" vx_add\"\`, which is not a single canonical C 
 expect "\`ReaderFixtures.PrefixExtern.unverified\` has the extern entry \`vx_unverified\`, in a verified prefix, but is not a checked verified binding" $F.PrefixExtern
 expect "the spec \`ReaderFixtures.SpecOther.other.spec\` states the symbol \`vx_spec_other_elsewhere\`, but the manifest of \`ReaderFixtures.SpecOther.f\` records \`vx_spec_other\`" $F.SpecOther
 expect "the symbol \`vx_dup\` is bound to both" $F.DupA $F.DupB
+# The attribute leaves the axioms of a proof in an imported module's private part to the reader
+# (VerifiedExtern/Attr.lean): the fixture builds, and the reader refuses it.
+expect "the spec \`ReaderFixtures.HiddenAxiomProof.f.spec\` of \`ReaderFixtures.HiddenAxiom.f\` depends on [ReaderFixtures.HiddenAxiomProof.hidden]" $F.HiddenAxiom
 expect "the spec \`ReaderFixtures.SpecResult.other.spec\` states a \`owned\` result, but the manifest of \`ReaderFixtures.SpecResult.f\` records \`scalar\`" $F.SpecResult
 expect "\`ReaderFixtures.InlineRange.outOfRange\` has an inline extern pattern with the placeholder \`#3\` outside the 1 arguments" $F.InlineRange
 expect "\`ReaderFixtures.InlinePaste.pasted\` has an inline extern pattern with the placeholder \`#1\` next to an identifier character" $F.InlinePaste

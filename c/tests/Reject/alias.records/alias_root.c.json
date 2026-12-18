@@ -1,0 +1,16 @@
+{"format":"cfrontend/record","version":1,"manifest":"89fa96a171a2e77534feed1e6444fd75c2ad39d868bc2d300f654e043ad33400","main":"src/alias_root.c","events":[
+{"read":"src/alias_root.c","sha256":"3375d718e6fefa3c9c62fa76c5216b9b471b279e716caf763fab12f384e7f6a9"},
+{"identity":"src/alias_root.c","canonical":"src/alias_root.c"},
+{"lookup":"inc/alias_root.h","found":true},
+{"identity":"inc/alias_root.h","canonical":"src/alias_root.h"},
+{"query":"#include","name":"alias_root.h","quoted":false,"start":0,"found":"inc/alias_root.h"},
+{"read":"inc/alias_root.h","sha256":"7a1bbce86f568de5ae309647956901cccb81f0c8857fd7d433b753f8b76aa807"},
+{"lookup":"inc/stdint.h","found":false},
+{"lookup":"lean/stdint.h","found":false},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":4,"found":null}
+]}

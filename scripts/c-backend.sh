@@ -59,10 +59,15 @@
 #   own key, beside the first, unchanged; and the records' must-fail fixtures (`CRejectRecords`,
 #   which builds first): a C file edited after its record was written, a missing manifest, a
 #   manifest replaced by a symbolic link, and a frontend header that the pinned
-#   `lean-cfront-embed headers` (patched in the copy) writes with other bytes than the record's.
+#   `lean-cfront-embed headers` (patched in the copy) writes with other bytes than the record's;
+#   and a workspace whose `LeanCFrontend` is at another commit than the pin (a commit of the same
+#   tree, in the copy).
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
 #   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, a
-#   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`);
+#   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`), a unit that
+#   branches on a macro of `lean.h` (`Accept.DeclsApart`: the declarations are preprocessed
+#   apart), one that branches on clang's own predefined macros (`Accept.Predefined`), and an
+#   inline unit that includes the file at its own logical name (`Accept.InlineSelf`);
 #   and of `CAcceptLvcc`: an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing
 #   decide differently (`Accept.LvccView`: lean-cc compiles clang's branch), and an `lvcc` unit in
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
@@ -76,6 +81,12 @@ cd "$root/c"
 fails=0
 fail() { echo "c-backend: $*" >&2; fails=$((fails + 1)); }
 has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
+
+# The lakefile's `require LeanCFrontend` and `frontendRev` give one commit.
+req=$(grep -A1 '^require LeanCFrontend' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
+pin=$(grep -E '^def frontendRev' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
+[ -n "$req" ] && [ "$req" = "$pin" ] ||
+  fail "the lakefile's \`require LeanCFrontend\` ($req) and \`frontendRev\` ($pin) differ"
 
 # The pinned lean-cc.
 "$root/scripts/lean-cc-pin.sh" --check || fail "the pinned lean-cc is not installed (scripts/lean-cc-pin.sh)"
@@ -289,6 +300,10 @@ else
       "verified_extern: the C unit \`Reject.SecondName.unit\` of \`Reject.SecondName\` uses the attribute \`alias\`" \
       "gives the dialect \`c17\`; the C backend compiles \`gnu17\` only (\`-std=gnu17\`), so the manifest must give it" \
       "does not define \`NDEBUG\`; the C backend requires it for C externs" \
+      "the value of the unit \`Reject.Payload.unit\` is not the one \`include_c\` or \`inline_c\` gives" \
+      "the unit \`Reject.HasIncludeDots.unit\` looks for \`no_such_dir/../stddef.h\`" \
+      "the unit \`Reject.HasAttribute.unit\` names \`__has_attribute\`: clang evaluates it itself" \
+      "of the unit \`Reject.AliasRoot.unit\` has the roots \`src\` and \`inc\` at one directory" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
       "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
       "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
@@ -306,7 +321,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -323,7 +338,7 @@ else
   for want in \
       "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.ThreadLocal.unit\` of \`RejectLvcc.ThreadLocal\` (the \`lvcc\` compiler takes units inside lean-cc's current language slices only)" \
       "<stdin>:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
-      "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the directive \`#pragma clang diagnostic push\`" \
+      "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the identifier \`__clang_max_align_nonce1\`" \
       "verified_extern: the C unit \`RejectLvcc.Reserved.unit\` of \`RejectLvcc.Reserved\` uses, after clang's preprocessing, the identifier \`__PIE__\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: the C unit \`RejectLvcc.UndefLinux.unit\` of \`RejectLvcc.UndefLinux\` uses, after clang's preprocessing, the identifier \`linux\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: \`RejectLvcc.Mixed\` binds symbols of its C unit with the compilers [clang, lvcc]" \
@@ -510,6 +525,23 @@ PY
     else fail "Drift.$m failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
   done
 else fail "CRejectRecords did not build before its changes:"; printf '%s\n' "$out" >&2; fi
+# A workspace whose `LeanCFrontend` is at another commit: a commit of the same tree, which the
+# copy's lake-manifest.json pins, so that Lake takes it as resolved.
+fe=.lake/packages/LeanCFrontend
+git -C "$fe" -c user.name=vx -c user.email=vx@invalid commit -q --allow-empty -m "another commit"
+other=$(git -C "$fe" rev-parse HEAD)
+python3 -I - "$other" <<'PY'
+import json, sys
+m = json.load(open("lake-manifest.json"))
+for p in m["packages"]:
+    if p["name"] == "LeanCFrontend":
+        p["rev"] = sys.argv[1]
+json.dump(m, open("lake-manifest.json", "w"), indent=1)
+PY
+want="is at the commit \`$other\`, not \`${pin//\"/}\`, which verified_extern's C backend requires"
+if out=$(lake build Examples.Fnv1a:verified_extern.o 2>&1); then fail "the facet built with LeanCFrontend at $other"
+elif has "$out" "$want"; then echo "c-backend: LeanCFrontend at another commit: refused as expected"
+else fail "LeanCFrontend at another commit failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 exit "$fails"
 ) || fails=$((fails + $?))
 chmod -R u+w "$scratch" && rm -rf "$scratch"
@@ -517,7 +549,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done
