@@ -45,19 +45,34 @@ guarantee.
   files the record pins: clang's dependency list of the unit alone must be the record's reads.
   Clang preprocesses with the frontend's macros (lean-c-frontend's own command line for a host
   clang: `-undef`, its predefined macros, the manifest's, its features header), and its
-  preprocessed tokens must be the frontend's own preprocessed text's, token for token; EmitC's
+  preprocessed tokens must be the frontend's own preprocessed text's, token for token, in one
+  check of both texts that also refuses every pragma but the inert ones of the toolchain's and
+  the frontend's headers (`once`, `diagnostic push`/`pop`/`ignored`, `clang deprecated`), any
+  `_Pragma` left, universal character names and other non-ASCII characters outside literals, and
+  every builtin but those clang and the frontend evaluate alike (`clangBuiltins`: `lvccBuiltins`
+  and the ones `lean.h` calls, `__builtin_expect` with a literal hint); a unit and its own headers
+  may have no pragma at all. A manifest must reject `bit-field-type` (GCC's types of bit-fields),
+  and no bit-field may have a type wider than `int` and a narrower width. EmitC's
   declarations are preprocessed apart from the unit, with the toolchain's headers. Refused: two
   roots at one directory, a file read through an outer root, an include or `__has_include` name
   that is not a plain relative path, and a query clang answers itself (`__has_attribute`,
   `__COUNTER__`, …). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
-  commit, or whose checkout's files are not that commit's. The records are written by `lake exe
+  commit, or whose checkout's files (or those of the packages it requires, at the workspace
+  manifest's commits) are not that commit's, read from the disk and compared with the commit's
+  blob hashes, with no file flagged `assume-unchanged` or `skip-worktree`. The records are written by `lake exe
   lean-cfront-embed update` (and `update-inline`) only, and checked into the repository; a consumer
   library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
   Must-fail: the record drifted (C edited after `update`), a missing or symlinked manifest, a
-  header digest mismatch, a `c17` manifest, a manifest that defines no `NDEBUG`, a forged value
+  `c17` manifest, a manifest that defines no `NDEBUG`, a forged value
   (the record and source of one file, the elaborated program of another), the queries above, a
   query through a manifest macro (caught by the token comparison), two roots at one directory,
-  `LeanCFrontend` at another commit, and its checkout patched; must-build: a unit branching on a
+  `LeanCFrontend` at another commit, its checkout patched, and patched with the file flagged
+  `assume-unchanged`; `#pragma STDC FENV_ACCESS ON`, `_Pragma("STDC FP_CONTRACT OFF")`, a `clang`
+  unit calling `__builtin_constant_p`, an identifier spelled `\u03b1`, a manifest that does not
+  reject `bit-field-type`, a 40-bit `unsigned long` bit-field (and the frontend refuses `_Generic`
+  of a bit-field); must-build: a unit asserting the implementation-defined choices (plain `char`,
+  enumeration types, structure layout with `packed`, `_Alignas` and bit-fields, `long double`),
+  which both compilers check, a unit branching on a
   macro of `lean.h`, one branching on clang's own predefined macros, an inline unit that includes
   the file at its own logical name, a header whose path starts with an inner root's directory
   name, and a unit whose manifest has no `<stdint.h>`. In core, a binding whose spec is proved from an axiom
@@ -144,7 +159,8 @@ On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c
 - Must-fail: a unit outside `lean-cc`'s slices (a thread-local object, refused with `lean-cc`'s
   error naming it), a unit that includes `lean.h`, a unit naming a reserved identifier (`__PIE__`),
   a unit naming `linux` after undefining clang's GNU-mode macro,
-  a unit calling `__builtin_constant_p`, a unit declaring `__builtin_popcount`, a unit with a
+  a unit calling `__builtin_constant_p`, a unit calling `__builtin_expect` (which clang and the
+  frontend evaluate alike but lean-cc does not), a unit declaring `__builtin_popcount`, a unit with a
   label of that name, a unit with an
   unused local (the gate's `-Werror`), one unit with two compilers, an `lvcc` binding in a
   `supportInterpreter` executable, in an executable with its own `-rdynamic` or `--config=` file

@@ -189,26 +189,42 @@ def frontendMacroArgs (m : LeanCFrontend.Pinned.Manifest) (cc : String) :
     throw s!"lean-c-frontend's command line for {cc} has no `-undef` or no features header"
   return (out, hostOnly)
 
-/-- The punctuators of C17 (6.4.6), longest first, for `ppTokens`' maximal munch. -/
+/-- The punctuators of C17 (6.4.6), longest first, for `ppLex`' maximal munch. -/
 def punctuators : Array String :=
   #["%:%:", "...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
     "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "##", "<:", ":>", "<%", "%>", "%:"]
 
+/-- A preprocessing token of a preprocessed text (`ppLex`): a token with its spelling, or a pragma
+(a `#pragma` line, which is how both clang and lean-c-frontend write a `_Pragma` too) with the
+tokens of its text. -/
+inductive PpTok where
+  | tok (spelling : String)
+  | pragma (toks : Array String)
+  deriving BEq, Inhabited
+
 /-- The preprocessing tokens of the preprocessed text `s` (C17 6.4, maximal munch), with their
-spellings, in order; whitespace and newlines separate them and are dropped, and so are line markers
-(a line `# <digits> …`), which say where a token came from, not what it is, and `#pragma` lines,
-which clang keeps for some pragmas and the frontend for others (a unit and its own headers may have
-none: `lexProblem?` and `sourceProblem?` in the facet; those of the toolchain's and the frontend's
-headers are theirs). A character that starts
-no token is a token of its own. Two texts with the same tokens are the same translation unit. -/
-def ppTokens (s : String) : Array String := Id.run do
+spellings, in order, or why `s` has one that the comparison cannot read alike for both sides.
+Whitespace and newlines separate tokens and are dropped, and so are line markers (a line
+`# <digits> …`), which say where a token came from, not what it is. A `#pragma` line is one
+`PpTok.pragma`. A character that starts no token is a token of its own, except for a universal
+character name (`\u…`, `\U…`) or a character outside ASCII outside a literal: clang writes an
+identifier's universal character names as the characters they name, and lean-c-frontend keeps
+them as written, so the two would not compare, and an identifier made of such characters is not
+one this lexer reads (`α` alone would lex as `int α` does); a unit's identifiers must be ASCII. -/
+partial def ppLex (s : String) (lineStart₀ : Bool := true) : Except String (Array PpTok) := do
   let cs := s.toList.toArray
   let n := cs.size
   let mut out := #[]
   let mut i := 0
-  let mut lineStart := true
+  let mut lineStart := lineStart₀
   let identStart (c : Char) := c.isAlpha || c == '_' || c == '$'
   let identChar (c : Char) := c.isAlphanum || c == '_' || c == '$'
+  -- The literal that starts at `i` (at its quote), up to its closing quote.
+  let literalEnd (i : Nat) : Nat := Id.run do
+    let q := cs[i]!
+    let mut j := i + 1
+    while j < n && cs[j]! != q && cs[j]! != '\n' do j := j + (if cs[j]! == '\\' then 2 else 1)
+    return min n (j + 1)
   while i < n do
     let c := cs[i]!
     if c == '\n' then lineStart := true; i := i + 1; continue
@@ -216,51 +232,169 @@ def ppTokens (s : String) : Array String := Id.run do
     if lineStart && c == '#' then
       let mut k := i + 1
       while k < n && (cs[k]! == ' ' || cs[k]! == '\t') do k := k + 1
-      let isPragma := String.ofList (cs.extract k (min n (k + 7))).toList == "pragma " ||
-        String.ofList (cs.extract k (min n (k + 7))).toList == "pragma\t"
-      if k < n && (cs[k]!.isDigit || isPragma) then
-        while i < n && cs[i]! != '\n' do i := i + 1
-        continue
+      let mut e := k
+      while e < n && cs[e]! != '\n' do e := e + 1
+      if k < n && cs[k]!.isDigit then i := e; continue
+      let word := String.ofList (cs.extract k (min n (k + 6))).toList
+      if word == "pragma" && (k + 6 ≥ n || !identChar cs[k+6]!) then
+        let body ← ppLex (String.ofList (cs.extract (k + 6) e).toList) (lineStart₀ := false)
+        out := out.push (.pragma (body.filterMap fun | .tok t => some t | .pragma _ => none))
+        i := e; continue
     lineStart := false
     let start := i
+    if c == '\\' && (cs[i+1]? == some 'u' || cs[i+1]? == some 'U') then
+      let len := if cs[i+1]? == some 'u' then 6 else 10
+      throw s!"the universal character name `{String.ofList (cs.extract i (min n (i + len))).toList}`, \
+        outside a literal (a unit's identifiers must be ASCII)"
+    if c.toNat ≥ 0x80 then
+      throw s!"the character U+{String.ofList (Nat.toDigits 16 c.toNat)} outside a literal (a \
+        unit's identifiers must be ASCII)"
     if identStart c then
       while i < n && identChar cs[i]! do i := i + 1
       let id := String.ofList (cs.extract start i).toList
       -- An encoding prefix and the literal it starts are one token.
       if ["L", "u", "U", "u8"].contains id && i < n && (cs[i]! == '"' || cs[i]! == '\'') then
-        let q := cs[i]!
-        i := i + 1
-        while i < n && cs[i]! != q && cs[i]! != '\n' do i := i + (if cs[i]! == '\\' then 2 else 1)
-        i := min n (i + 1)
-      out := out.push (String.ofList (cs.extract start i).toList)
+        i := literalEnd i
+      out := out.push (.tok (String.ofList (cs.extract start i).toList))
     else if c.isDigit || (c == '.' && i + 1 < n && cs[i+1]!.isDigit) then
       i := i + 1
       while i < n && (identChar cs[i]! || cs[i]! == '.' ||
           ((cs[i]! == '+' || cs[i]! == '-') && "eEpP".contains cs[i-1]!)) do
         i := i + 1
-      out := out.push (String.ofList (cs.extract start i).toList)
+      out := out.push (.tok (String.ofList (cs.extract start i).toList))
     else if c == '"' || c == '\'' then
-      i := i + 1
-      while i < n && cs[i]! != c && cs[i]! != '\n' do i := i + (if cs[i]! == '\\' then 2 else 1)
-      i := min n (i + 1)
-      out := out.push (String.ofList (cs.extract start i).toList)
+      i := literalEnd i
+      out := out.push (.tok (String.ofList (cs.extract start i).toList))
     else
       let rest := String.ofList (cs.extract i (min n (i + 4))).toList
       match punctuators.find? (fun (p : String) => rest.startsWith p) with
-      | some p => i := i + p.length; out := out.push p
-      | none => i := i + 1; out := out.push c.toString
+      | some p => i := i + p.length; out := out.push (.tok p)
+      | none => i := i + 1; out := out.push (.tok c.toString)
   return out
 
-/-- Where the token streams of the frontend's preprocessed text `fe` and clang's `cl` first differ
-(`ppTokens`), if they do. -/
-def tokensProblem? (fe cl : String) : Option String := Id.run do
-  let a := ppTokens fe
-  let b := ppTokens cl
+/-- The pragmas that change nothing either compiler does with the program, and which the
+toolchain's and the frontend's headers have (`lean.h`, `<stdatomic.h>`): `once`, `GCC` and `clang`
+`diagnostic push`, `pop` and `ignored "-W…"` (which change diagnostics only), and `clang
+deprecated(<macro>)` (a warning when the macro is used). Clang does not write `once` or `clang
+deprecated` in its output, and lean-c-frontend does; so these are dropped from both texts before
+they are compared. Every other pragma is refused (`pragmaProblem?`): `STDC FENV_ACCESS`,
+`STDC FP_CONTRACT`, `STDC CX_LIMITED_RANGE`, `pack`, `GCC optimize` and the rest change what the
+program means or how it is compiled, to one compiler and not necessarily to the other. (A unit and
+its own headers may have no pragma at all, not even these: `lexProblem?` in the facet.) -/
+def inertPragma (ts : Array String) : Bool :=
+  match ts.toList with
+  | ["once"] => true
+  | [c, "diagnostic", "push"] | [c, "diagnostic", "pop"] => c == "GCC" || c == "clang"
+  | [c, "diagnostic", "ignored", opt] =>
+    (c == "GCC" || c == "clang") && opt.length ≥ 4 && opt.startsWith "\"-W" &&
+      opt.endsWith "\"" &&
+      ((opt.toList.drop 1).dropLast).all fun ch => ch.isAlphanum || ch == '-' || ch == '='
+  | ["clang", "deprecated", "(", m, ")"] => m.all fun ch => ch.isAlphanum || ch == '_'
+  | _ => false
+
+/-- The builtins' name spaces: an identifier with one of these prefixes, in clang's preprocessed
+unit, is one of clang's builtins (or a name a unit may not take), and must be one of the
+builtins both compilers are known to evaluate alike (`--builtins`, `clangBuiltins` in the facet). -/
+def builtinPrefixes : List String :=
+  ["__builtin", "__atomic_", "__c11_atomic_", "__sync_", "__scoped_atomic_", "__opencl_atomic_",
+    "__hip_atomic_"]
+
+/-- The tokens of the arguments of the call whose `(` is at `ts[i]`, split at its top-level
+commas, and the position past its `)`. -/
+def callArgs (ts : Array String) (i : Nat) : Array (Array String) := Id.run do
+  let mut args : Array (Array String) := #[]
+  let mut cur := #[]
+  let mut depth := 0
+  let mut j := i
+  while j < ts.size do
+    let t := ts[j]!
+    if t == "(" || t == "[" || t == "{" then
+      depth := depth + 1
+      if depth > 1 then cur := cur.push t
+    else if t == ")" || t == "]" || t == "}" then
+      depth := depth - 1
+      if depth == 0 then return args.push cur
+      cur := cur.push t
+    else if t == "," && depth == 1 then args := args.push cur; cur := #[]
+    else cur := cur.push t
+    j := j + 1
+  return args.push cur
+
+/-- Why the builtins of the tokens `ts` (clang's preprocessed unit, which has the frontend's
+tokens) are not ones clang and lean-c-frontend evaluate alike, if they are not: every identifier
+with a builtin prefix (`builtinPrefixes`) must be one of `allowed`; and `__builtin_expect`, whose
+second argument the frontend drops while clang evaluates it, must have an integer constant there
+(a decimal literal, in parentheses or not). -/
+def builtinProblem? (ts : Array String) (allowed : Array String) : Option String := Id.run do
+  for h : i in [0:ts.size] do
+    let t := ts[i]
+    unless builtinPrefixes.any (fun p => t.startsWith p) do continue
+    unless allowed.contains t do
+      return some s!"the builtin `{t}`, which clang and lean-c-frontend are not known to evaluate \
+        alike (a unit may call {", ".intercalate (allowed.toList.map (s!"`{·}`"))} only)"
+    if t == "__builtin_expect" then
+      let args := if ts[i+1]? == some "(" then callArgs ts (i + 1) else #[]
+      let hint := (args[1]?.getD #[]).filter (fun u => u != "(" && u != ")")
+      unless args.size == 2 && hint.size == 1 &&
+          (hint[0]!.toList.head?.any (·.isDigit)) &&
+          hint[0]!.toList.all (fun c => c.isDigit || "uUlL".toList.contains c) do
+        return some s!"`__builtin_expect` with a second argument that is not an integer literal \
+          (lean-c-frontend drops it, clang evaluates it)"
+  return none
+
+/-- Why the frontend's preprocessed text `fe` and clang's `cl` are not one translation unit to
+both, if they are not: either has a token `ppLex` refuses, or a pragma that is not inert
+(`inertPragma`), or a `_Pragma` or `__pragma` left as a token; their tokens, without the inert
+pragmas, differ (where they first differ); or clang's has a builtin outside `builtins`
+(`builtinProblem?`). One mechanism for both texts: clang compiles what it preprocessed, and the
+frontend froze what it preprocessed. -/
+def tokensProblem? (fe cl : String) (builtins : Array String) : Option String := Id.run do
+  let side (who text : String) : Except String (Array String) := do
+    let ts ← (ppLex text).mapError (s!"{who}'s preprocessing has " ++ ·)
+    let mut out := #[]
+    for t in ts do
+      match t with
+      | .pragma p =>
+        unless inertPragma p do
+          throw s!"{who}'s preprocessing has the pragma `#pragma {" ".intercalate p.toList}`, \
+            which may change what the program means to one compiler and not to the other (a unit \
+            and its own headers may have no pragma)"
+      | .tok s =>
+        if s == "_Pragma" || s == "__pragma" then
+          throw s!"{who}'s preprocessing has the operator `{s}`"
+        out := out.push s
+    return out
+  let a ← match side "lean-c-frontend" fe with
+    | .ok a => pure a
+    | .error e => return some e
+  let b ← match side "clang" cl with
+    | .ok b => pure b
+    | .error e => return some e
   for i in [0:max a.size b.size] do
     if a[i]? != b[i]? then
       let ctx (t : Array String) := " ".intercalate (t.extract (i - min i 8) (i + 4)).toList
-      return some s!"at token {i}, lean-c-frontend has `{(a[i]?).getD "<end>"}` and clang \
-        `{(b[i]?).getD "<end>"}` (lean-c-frontend: … {ctx a} …; clang: … {ctx b} …)"
+      return some s!"clang's preprocessing of the unit is not lean-c-frontend's: at token {i}, lean-c-frontend has \
+        `{(a[i]?).getD "<end>"}` and clang `{(b[i]?).getD "<end>"}` (lean-c-frontend: … {ctx a} …; \
+        clang: … {ctx b} …)"
+  return builtinProblem? b builtins
+
+/-- The first bit-field of the program `p` whose declared type is wider than `int` (an integer
+kind or an enumerated type whose compatible type is) and whose width is narrower than that type,
+for the message, if there is one. -/
+def wideBitField? (p : LeanCFrontend.Ast.Program) (t : LeanCFrontend.Target) : Option String := Id.run do
+  for c in p.composites do
+    for mem in c.members do
+      let some bf := mem.bitField | continue
+      let kind? : Option LeanCFrontend.IntKind := match mem.type.ty with
+        | .int k => some k
+        | .enum id => (p.enums[id]?).map (·.compatible)
+        | _ => none
+      let some k := kind? | continue
+      let size := (t.intLayout k).size
+      if size > 4 && bf.width != 8 * size then
+        return some s!"the bit-field `{mem.name.getD "<unnamed>"}` of \
+          `{if c.isUnion then "union" else "struct"} {c.tag.getD "<untagged>"}`, of width \
+          {bf.width} and a type of {8 * size} bits"
   return none
 
 /-- The checks of the unit `u` of the module whose source is `leanFile`, against lean-c-frontend's
@@ -268,12 +402,13 @@ pinned environment, and what the facet compiles (see the module doc). In order: 
 unit's locator names, in the Lake package of `leanFile`, is a file there and not a symbolic link
 (`Embed.manifestLocator` gives the locator back); it loads with Lake's toolchain `sysroot` for the
 toolchain roots, has the pinned dialect and target, binds no machine root (only directories of the
-package and of the toolchain, and the frontend's headers) and is the manifest the record was made
-with; the unit's record is the expected record checked in beside it (`expectedRecord`); the replay
+package and of the toolchain, and the frontend's headers), rejects `bit-field-type` and is the
+manifest the record was made with; the unit's record is the expected record checked in beside it (`expectedRecord`); the replay
 of that record against the disk (`LeanCFrontend.Pinned.replay`, every lookup, read and query: what
 `lean-cfront-embed check` does) observes it again; the pinned frontend elaborates the unit again
-and freezes the constant's value exactly; and a primary file's bytes, `Included.source`,
-are those of the record's first read. -/
+and freezes the constant's value exactly, and no bit-field of the program has a type wider than
+`int` and a narrower width (`wideBitField?`); and a primary file's bytes, `Included.source`, are
+those of the record's first read. -/
 def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
     (textFile : System.FilePath) : ExceptT String IO Json := do
   let what := s!"the unit `{u.const}`"
@@ -318,6 +453,13 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
       throw s!"the manifest {manifest} of {what} has the machine root `{r.name}`, bound outside \
         the checkout and the toolchain; the C backend takes package, toolchain and frontend roots \
         only"
+  -- GCC's types of bit-fields, which lean-c-frontend gives them and clang does not (an `unsigned
+  -- int x : 8` is an `unsigned char` to `_Generic`, `typeof` and `sizeof`): the frontend must
+  -- reject their uses (`ProfileFeature.bitFieldType`).
+  unless m.profile.rejects .bitFieldType do
+    throw s!"the manifest {manifest} of {what} does not reject `bit-field-type`: lean-c-frontend \
+      gives bit-fields GCC's types of their widths and clang does not, so the manifest must give \
+      `\"reject\": [\"bit-field-type\"]`"
   unless m.digest == u.manifestDigest do
     throw s!"the manifest {manifest} of {what} is not the one its record was made with (SHA-256 \
       {m.digest}, but the record has {u.manifestDigest}); rebuild the module"
@@ -345,6 +487,13 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
     | .ok x => pure x
     | .error ds => throw s!"the pinned frontend does not elaborate {what} again: \
         {"; ".intercalate (ds.toList.map (·.render))}"
+  -- A bit-field of a type wider than `int` and of a narrower width has GCC's type of its width in
+  -- the frontend, whose arithmetic is done at that width (`IntKind.bits`: `x + 1` of an `unsigned
+  -- long x : 40` that holds 2^40 - 1 is 0), and its declared type for clang (2^40): refused, in
+  -- every structure and union of the program.
+  if let some why := wideBitField? e.program m.target then
+    throw s!"{what} has {why}: lean-c-frontend computes with it at its width (GCC's type) and clang \
+      at its declared type's, so a bit-field of a type wider than `int` must have the type's width"
   -- The frontend's preprocessed text of the unit, the text it elaborated (`elaborateBytes` on the
   -- run's environment reproduces the run, `checkRun`): the facet requires clang's to have the same
   -- tokens (`--same-tokens`).
@@ -440,12 +589,12 @@ end VerifiedExternC.Units
 
 open VerifiedExternC.Units in
 def main (args : List String) : IO UInt32 := do
-  if let ["--same-tokens", fe, cl] := args then
-    match tokensProblem? (← IO.FS.readFile fe) (← IO.FS.readFile cl) with
+  if let ["--same-tokens", fe, cl, "--builtins", bs] := args then
+    let builtins := ((bs.splitOn ",").filter (!·.isEmpty)).toArray
+    match tokensProblem? (← IO.FS.readFile fe) (← IO.FS.readFile cl) builtins with
     | none => return 0
     | some why =>
-      IO.eprintln s!"verified_extern_c_units: clang's preprocessing of the unit is not \
-        lean-c-frontend's: {why}"
+      IO.eprintln s!"verified_extern_c_units: {why}"
       return 1
   let (mode, args) := match args with
     | "--setup" :: setup :: "--all" :: rest => (some none, "--setup" :: setup :: rest)

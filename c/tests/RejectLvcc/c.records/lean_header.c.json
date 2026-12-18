@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"59be57b43a31ae0cc8b1616f4aa9e56cfadc659191777eac06f6bec3f106d3e3","main":"src/lean_header.c","events":[
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/lean_header.c","events":[
 {"read":"src/lean_header.c","sha256":"9ab0a351e55e6866e2542a74835ab37ca24abb1f8bab44ccc985d3def3ec3ddf"},
 {"identity":"src/lean_header.c","canonical":"src/lean_header.c"},
 {"lookup":"lean/lean/lean.h","found":true},

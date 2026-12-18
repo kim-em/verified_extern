@@ -96,7 +96,9 @@ For a module `M`, the facet:
    `__has_include` looks for is a plain relative path; no file the unit reads names a query clang
    answers itself (`__has_attribute`, `__COUNTER__`, …: `clangOnlyIdentifier`); and lean-c-frontend's
    own command line for a host clang gives the macro flags (`frontendMacroArgs`: `-undef`, its
-   predefined macros, the manifest's macros). Then the facet writes the frontend's own headers with the pinned
+   predefined macros, the manifest's macros); the manifest rejects `bit-field-type` (GCC's types
+   of bit-fields, which the frontend gives them and clang does not), and no bit-field of the
+   program has a type wider than `int` and a narrower width (`wideBitField?`). Then the facet writes the frontend's own headers with the pinned
    `lean-cfront-embed headers --out` (this package's dependency, as Lake builds it, and no other
    copy: `frontendEmbedExe`) into a directory of this run, and requires each file's SHA-256 to be
    the one it printed and every read of `frontend/…` in the record to have that digest, then
@@ -107,7 +109,12 @@ For a module `M`, the facet:
    the manifest's flags (`manifestFlags`: `-nostdinc`, the search list in order, `-I` for a user
    root, `-isystem` for a system root and for `frontend`, the headers just written; the frontend's
    macros and its features header; `__FILE__` mapped to the logical names), requires the files
-   clang read to be exactly the files the record pins, with the same SHA-256 (`readsProblem?`);
+   clang read to be exactly the files the record pins, with the same SHA-256 (`readsProblem?`),
+   and clang's preprocessed unit to be the frontend's (`verified_extern_c_units --same-tokens`,
+   one check of both texts): the same preprocessing tokens; no pragma in either but the inert ones
+   of the toolchain's and the frontend's headers (`inertPragma`: so no `STDC FENV_ACCESS`, `pack`,
+   …), no `_Pragma` left, no universal character name or other character outside ASCII outside a
+   literal, and no builtin but those both compilers evaluate alike (`clangBuiltins`);
    preprocesses EmitC's declaration of each bound symbol apart (`preprocessApart`), and compiles
    the declarations' output followed by the unit's, byte for byte, as one snapshot (`-x cpp-output`, `-Wmissing-prototypes -Werror`) with the toolchain's clang at the
    pinned flags, in a cleared environment (`toolEnv`): a definition of another type, or of a
@@ -556,7 +563,7 @@ def sourceProblem? (pp : String) (files : Array (String × Bool)) : Option Strin
 /-- The directives `lexProblem?` admits: those whose effect the scan understands. -/
 def knownDirectives : List String :=
   ["include", "define", "undef", "if", "ifdef", "ifndef", "elif", "else", "endif", "error",
-    "warning", "pragma"]
+    "warning"]
 
 /-- Why the C source `src` is not one the scan reads exactly as clang does, if it is not. The scan
 is a stand-in for the frontend's elaborated AST, so it does not follow every lexical corner of C; it
@@ -570,7 +577,11 @@ refuses what it cannot follow instead (fail closed):
   the digraph `%:`, another spelling of `#`, in the spliced source;
 - a directive (a line whose first token, after line splicing of `\` and a newline and after
   comments, is `#`) other than an empty one or one of `knownDirectives`: so no `#line`, no
-  `# <digits>`, no `#include_next`, `#ident` or `#assert`.
+  `# <digits>`, no `#include_next`, `#ident` or `#assert`, and no `#pragma` (not even `once`: a
+  pragma may mean one thing to clang and another to lean-c-frontend, `STDC FENV_ACCESS` to the
+  frontend's AST and nothing to clang's code);
+- the pragma operators `_Pragma` and `__pragma`, anywhere (in comments and literals too, so
+  conservatively).
 A backslash that is followed by spaces and then a newline makes clang warn, which `-Werror` turns
 into an error. -/
 def lexProblem? (src : String) : Option String := Id.run do
@@ -584,6 +595,8 @@ def lexProblem? (src : String) : Option String := Id.run do
   -- Clang splices lines before it reads digraphs, so `%` and `:` can be split by `\` and a newline.
   let spliced := src.replace "\\\n" ""
   if (spliced.splitOn "%:").length > 1 then return some "the digraph `%:`"
+  for op in ["_Pragma", "__pragma"] do
+    if (spliced.splitOn op).length > 1 then return some s!"the pragma operator `{op}`"
   let cs := spliced.toList.toArray
   let mut i := 0
   let mut atStart := true
@@ -887,6 +900,23 @@ def lvccBuiltins : List String :=
     "__builtin_popcount", "__builtin_popcountl", "__builtin_popcountll", "__builtin_add_overflow",
     "__builtin_sub_overflow", "__builtin_mul_overflow", "__builtin_unreachable"]
 
+/-- The builtins a unit's preprocessed text may name, for clang and lean-c-frontend
+(`verified_extern_c_units --same-tokens`, on clang's text, for every unit of either compiler):
+`lvccBuiltins`, which lean-c-frontend elaborates as clang evaluates them (`Elab/Body.lean` at the
+pin: the byte swaps, bit counts and overflow builtins as the operations of their C types, with
+clang's result types; `__builtin_unreachable` undefined when reached); and those of `lean.h`'s
+inline functions, which the frontend elaborates as clang defines them: `__builtin_memcpy` (a copy
+of its constant or variable size), the four `__builtin_elementwise_*` minimum and maximum
+builtins on scalars (clang's, with the manifests' `elementwiseBuiltins`), `__c11_atomic_fetch_sub`
+(clang's, which the frontend follows, pointer scaling included), and `__builtin_expect`, whose
+value is its first argument for both, and whose second argument the frontend drops: so the check
+requires an integer literal there. `__builtin_constant_p` and `__builtin_object_size` are refused
+(clang at `-O2` and the frontend fold them differently), with every other builtin. -/
+def clangBuiltins : List String :=
+  lvccBuiltins ++ ["__builtin_expect", "__builtin_memcpy", "__builtin_elementwise_minimum",
+    "__builtin_elementwise_maximum", "__builtin_elementwise_minimumnum",
+    "__builtin_elementwise_maximumnum", "__c11_atomic_fetch_sub"]
+
 /-- Whether `t` is an identifier reserved to the implementation (C17 7.1.3): `__x`, or `_X`. -/
 def isReservedName (t : String) : Bool :=
   t.startsWith "__" || (t.startsWith "_" && (t.toList[1]?.getD ' ').isUpper)
@@ -1138,14 +1168,74 @@ def lvccCompile (mod : Lean.Name) (n : String) (leanCc : LeanCc) (cc : FilePath)
 
 /-! ### The pinned environment's flags -/
 
+/-- Why the files of the git checkout `dir` are not those of the commit `rev`, if they are not
+(`what` names the checkout). Git's index is not trusted (an `assume-unchanged` file is reported
+clean whatever its bytes): no tracked file may be flagged `assume-unchanged` or `skip-worktree`
+(`git ls-files -v`: every tag `H`); every file of `rev`'s tree (`git ls-tree -r`) is a regular
+file of the checkout (not a symbolic link, and no submodule), whose bytes, read from the disk
+(`git hash-object --no-filters`, which reads the files themselves and applies no filter), have
+the tree's blob hash; and git sees no file it does not ignore that the tree does not have (`git
+status --porcelain`: an untracked source Lake could build, or a header beside the frontend's). -/
+def checkoutProblem? (dir : FilePath) (rev what : String) : IO (Option String) := do
+  let git (args : Array String) : IO (Option String) := do
+    let o ← IO.Process.output { cmd := "git", args, cwd := dir }
+    return if o.exitCode == 0 then some o.stdout else none
+  let some flags ← git #["ls-files", "-v", "-z"]
+    | return some s!"`git ls-files` fails in {what} ({dir})"
+  for e in flags.splitOn "\x00" do
+    if e.isEmpty then continue
+    unless e.startsWith "H " do
+      let tag := (e.take 1).toString
+      let why := if tag == "S" then "skip-worktree" else if tag.toLower == tag then
+        "assume-unchanged" else s!"`{tag}`"
+      return some s!"the file `{(e.drop 2).toString}` of {what} ({dir}) is marked {why} in git's \
+        index, so git does not compare it with the commit"
+  let some tree ← git #["ls-tree", "-r", "-z", "--full-tree", rev]
+    | return some s!"`git ls-tree {rev}` fails in {what} ({dir})"
+  let mut files : Array (String × String) := #[]
+  for e in tree.splitOn "\x00" do
+    if e.isEmpty then continue
+    let [info, path] := e.splitOn "\t" | return some s!"`git ls-tree` gives `{e}` in {what}"
+    let [mode, kind, hash] := info.splitOn " " | return some s!"`git ls-tree` gives `{e}` in {what}"
+    unless kind == "blob" && (mode == "100644" || mode == "100755") do
+      return some s!"the commit `{rev}` of {what} has `{path}` as a `{kind}` of mode {mode}; the C \
+        backend checks regular files only"
+    if path.contains '\n' then return some s!"the commit `{rev}` of {what} has a file name with a \
+      line end"
+    let md? ← try some <$> (dir / path).symlinkMetadata catch _ => pure none
+    unless md?.any (·.type == .file) do
+      return some s!"the file `{path}` of {what} ({dir}) is not a regular file of the checkout"
+    files := files.push (path, hash)
+  let mut k := 0
+  while k < files.size do
+    let chunk := files.extract k (k + 256)
+    let some out ← git (#["hash-object", "--no-filters", "--"] ++ chunk.map (·.1))
+      | return some s!"`git hash-object` fails in {what} ({dir})"
+    let hashes := (out.splitOn "\n").filter (!·.isEmpty)
+    unless hashes.length == chunk.size do
+      return some s!"`git hash-object` gives {hashes.length} hashes for {chunk.size} files in {what}"
+    for ((path, want), got) in chunk.toList.zip hashes do
+      unless got == want do
+        return some s!"the file `{path}` of {what} ({dir}) is not the commit `{rev}`'s (its bytes \
+          hash to {got}, not {want})"
+    k := k + 256
+  let some st ← git #["status", "--porcelain"]
+    | return some s!"`git status` fails in {what} ({dir})"
+  unless st.isEmpty do
+    return some s!"{what} ({dir}) has files that are not the commit `{rev}`'s \
+      ({st.trimAscii.toString})"
+  return none
+
 /-- The pinned `lean-cfront-embed`: the executable of the package `LeanCFrontend` that this
 package requires, which Lake builds from it at the required commit. The facet runs this build and
 no other copy (no path, option or variable selects another). The package's checkout must be at
-`frontendRev` (`git rev-parse HEAD` in its directory), with no change to its files (`git status
---porcelain` empty, `git diff --quiet HEAD`): the units check (`verified_extern_c_units`) is built
-from the same package, so it is that commit's code too. -/
+`frontendRev` (`git rev-parse HEAD` in its directory), and its files must be that commit's, read
+from the disk (`checkoutProblem?`), and so must those of every package lean-c-frontend requires
+(its `lake-manifest.json`), at the commit this workspace's manifest gives: the units check
+(`verified_extern_c_units`) is built from the same packages, so it is that code too. -/
 def frontendEmbedExe : FetchM LeanExe := do
-  let some p := (← getWorkspace).findPackageByName? `LeanCFrontend
+  let ws ← getWorkspace
+  let some p := ws.findPackageByName? `LeanCFrontend
     | error "verified_extern: the package `LeanCFrontend` (lean-c-frontend) is not in the workspace"
   let out ← IO.Process.output { cmd := "git", args := #["rev-parse", "HEAD"], cwd := p.dir }
   let rev := out.stdout.trimAscii.toString
@@ -1154,15 +1244,29 @@ def frontendEmbedExe : FetchM LeanExe := do
       `{if out.exitCode == 0 then rev else "unknown: " ++ out.stderr.trimAscii.toString}`, not \
       `{frontendRev}`, which verified_extern's C backend requires; require lean-c-frontend at \
       that commit (or drop your own requirement of it)"
-  -- And its files are that commit's: no change to a tracked file, and no file git does not ignore
-  -- (an untracked source Lake would build, or a header beside the frontend's).
-  let st ← IO.Process.output { cmd := "git", args := #["status", "--porcelain"], cwd := p.dir }
-  let diff ← IO.Process.output { cmd := "git", args := #["diff", "--quiet", "HEAD"], cwd := p.dir }
-  unless st.exitCode == 0 && st.stdout.isEmpty && diff.exitCode == 0 do
-    error s!"verified_extern: the workspace's `LeanCFrontend` ({p.dir}) is at `{frontendRev}` \
-      but its files are not that commit's ({if st.exitCode == 0 then
-        st.stdout.trimAscii.toString else st.stderr.trimAscii.toString}); verified_extern's C \
-      backend runs lean-c-frontend's code at that commit only"
+  if let some why ← checkoutProblem? p.dir frontendRev "the workspace's `LeanCFrontend`" then
+    error s!"verified_extern: {why}; verified_extern's C backend runs lean-c-frontend's code at \
+      `{frontendRev}` only"
+  -- The packages lean-c-frontend requires, at the commits the workspace's manifest gives.
+  let entries (f : FilePath) : IO (Array Lean.Json) := do
+    let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile f))
+    IO.ofExcept (j.getObjValAs? (Array Lean.Json) "packages")
+  let feDeps ← entries (p.dir / "lake-manifest.json")
+  let wsEntries ← entries (ws.root.dir / "lake-manifest.json")
+  for d in feDeps do
+    let some name := (d.getObjValAs? String "name").toOption
+      | error "verified_extern: lean-c-frontend's `lake-manifest.json` has a package with no name"
+    let some e := wsEntries.find? (fun e => (e.getObjValAs? String "name").toOption == some name)
+      | error s!"verified_extern: the workspace's `lake-manifest.json` has no package `{name}`, \
+          which lean-c-frontend requires"
+    let some dep := ws.findPackageByName? name.toName
+      | error s!"verified_extern: the package `{name}`, which lean-c-frontend requires, is not in \
+          the workspace"
+    let some depRev := (e.getObjValAs? String "rev").toOption
+      | error s!"verified_extern: the workspace's manifest gives no commit for `{name}`"
+    if let some why ← checkoutProblem? dep.dir depRev s!"the workspace's `{name}`" then
+      error s!"verified_extern: {why}; verified_extern's C backend runs lean-c-frontend's code \
+        (and its dependencies') at the pinned commits only"
   let some e := p.findLeanExe? `«lean-cfront-embed»
     | error "verified_extern: the package `LeanCFrontend` has no executable `lean-cfront-embed`"
   return e
@@ -1554,11 +1658,14 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
     let (declsI, unitI, declsD, unitD) ← preprocess "0"
     -- The files the unit reads are exactly those its record pins, each with the record's SHA-256
     -- (`readsProblem?`), and its preprocessed tokens are the frontend's (`--same-tokens`: so
-    -- every conditional, query and expansion went the frontend's way).
+    -- every conditional, query and expansion went the frontend's way), with no pragma but the
+    -- toolchain's inert ones, no universal character name and no builtin outside
+    -- `clangBuiltins`.
     if let some u := unit? then
       checkReads (privDir / "unit0.d") lookupDir reads feReal n mod.name
       let feText := (u.getObjValAs? String "frontendText").toOption.getD ""
-      let sameArgs := #["--same-tokens", feText, (privDir / "unit0.i").toString]
+      let sameArgs := #["--same-tokens", feText, (privDir / "unit0.i").toString, "--builtins",
+        ",".intercalate clangBuiltins]
       let same ← IO.Process.output { cmd := lister.toString, args := sameArgs }
       unless same.exitCode == 0 do
         error s!"verified_extern: the C unit `{n}` of `{mod.name}`: {same.stderr.trimAscii}"
@@ -2634,14 +2741,15 @@ alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names,
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
-    "tests/Reject/alias.json", "tests/Reject/qalias.json"]
+    "tests/Reject/alias.json", "tests/Reject/qalias.json", "tests/Reject/nobf.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
   roots := #[`Reject.WrongType, `Reject.ExtraGlobal, `Reject.Undefined, `Reject.SecondName,
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Dialect, `Reject.Debug, `Reject.Payload,
     `Reject.HasIncludeDots, `Reject.HasAttribute, `Reject.AliasRoot,
-    `Reject.QueryAlias,
+    `Reject.QueryAlias, `Reject.Fenv, `Reject.PragmaOp, `Reject.ConstantP, `Reject.Ucn,
+    `Reject.NoBitFieldProfile, `Reject.WideBitField,
     `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
@@ -2671,7 +2779,9 @@ slices (`RejectLvcc.ThreadLocal`), a unit that includes `lean.h` (`RejectLvcc.Le
 unit whose bindings select two compilers (`RejectLvcc.Mixed`), a snapshot that names an
 identifier lean-cc could predefine (`RejectLvcc.Reserved`, and `RejectLvcc.UndefLinux`, which
 undefines clang's `linux`), one that calls a builtin the two
-compilers evaluate differently (`RejectLvcc.ConstantP`), one that defines a function named as an
+compilers evaluate differently (`RejectLvcc.ConstantP`, which the check of both texts refuses
+first, as for a `clang` unit), one that calls a builtin clang and lean-c-frontend evaluate alike
+but lean-cc does not (`RejectLvcc.Expect`), one that defines a function named as an
 allowed builtin (`RejectLvcc.BuiltinDecl`), and one that only the clang gate refuses (an unused
 local, `RejectLvcc.UnusedLocal`). The script builds each module's facet, not the library's archive
 (which refuses an `lvcc` unit). A wrong pin (`CLvccPin`, below) and the text-anchor audit are
@@ -2684,7 +2794,7 @@ lean_lib CRejectLvcc where
   srcDir := "tests"
   roots := #[`RejectLvcc.ThreadLocal, `RejectLvcc.LeanHeader, `RejectLvcc.Mixed,
     `RejectLvcc.Reserved, `RejectLvcc.ConstantP, `RejectLvcc.BuiltinDecl, `RejectLvcc.UnusedLocal,
-    `RejectLvcc.BuiltinLabel, `RejectLvcc.UndefLinux]
+    `RejectLvcc.BuiltinLabel, `RejectLvcc.UndefLinux, `RejectLvcc.Expect]
   extraDepTargets := #[`reject_lvcc_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -2711,7 +2821,7 @@ lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader,
     `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
-    `Accept.PrefixSep, `Accept.NoStdint]
+    `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

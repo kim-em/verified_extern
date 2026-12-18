@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"59be57b43a31ae0cc8b1616f4aa9e56cfadc659191777eac06f6bec3f106d3e3","main":"src/undef_linux.c","events":[
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/undef_linux.c","events":[
 {"read":"src/undef_linux.c","sha256":"5ab324e710a23d25a4955608fb35caefe41fbb868dab5cf4553839741a9b1f9c"},
 {"identity":"src/undef_linux.c","canonical":"src/undef_linux.c"},
 {"lookup":"lean/stdint.h","found":false},
