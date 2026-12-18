@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/xorshift.c","events":[
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/xorshift.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
 {"read":"src/xorshift.c","sha256":"e0a1197834521ac447214799de2ed8c9d9e67506dc7e7ddb8ca44eeb223ef764"},
 {"identity":"src/xorshift.c","canonical":"src/xorshift.c"},
 {"lookup":"lean/stdint.h","found":false},

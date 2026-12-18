@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/axiom.c","events":[
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/axiom.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
 {"read":"src/axiom.c","sha256":"781d9b138e3ccaa134ca6796dd8129087a3eed285982dda47da4866a69449c2f"},
 {"identity":"src/axiom.c","canonical":"src/axiom.c"},
 {"lookup":"lean/stdint.h","found":false},

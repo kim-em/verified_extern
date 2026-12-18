@@ -20,8 +20,10 @@ against the final environment):
   `LeanCFrontend.Embed.Included` whose value is literally what lean-c-frontend's `include_c "f.c"
   using "M.json"` or `inline_c ⸨c| … ⸩ using "M.json"` writes (the freeze, `Embed.freezeLit`): a
   chain of `let`s, one per distinct C type, around `Included.mk elaborated record manifestPath
-  source`, whose `record` is the literal `Pinned.Record.mk manifest main events`, `manifestPath` a
-  string literal and `source` a byte array literal, none referring to the `let`s. So the bytes the
+  source`, whose `record` is the literal `Pinned.Record.mk manifest main predefines events`
+  (`predefines`, the digest of the manifest's predefined-macro set, since lean-c-frontend #284),
+  `manifestPath` a string literal and `source` a byte array literal, none referring to the `let`s.
+  So the bytes the
   facet compiles (`source`) and the record that pins every file they read are those of the value
   the statement is about. Milestone 1 allows exactly one unit (PLAN.md, *The `verified_extern.o`
   facet*: one per module).
@@ -109,7 +111,7 @@ def unitRecord (c : Name) : MetaM UnitRecord := do
   let record := args[1]!.consumeMData
   let (.lit (.strVal manifestPath), .lit (.byteArrayVal source)) :=
       (args[2]!.consumeMData, args[3]!.consumeMData) | bad
-  unless record.isAppOfArity recordMk 3 && !record.hasLooseBVars do bad
+  unless record.isAppOfArity recordMk 4 && !record.hasLooseBVars do bad
   let (.lit (.strVal manifestDigest), .lit (.strVal main)) :=
       (record.getArg! 0 |>.consumeMData, record.getArg! 1 |>.consumeMData) | bad
   return { const := c, manifestPath, manifestDigest, main, record, source }

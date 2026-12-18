@@ -29,7 +29,8 @@ exactly `0` or `1`) wait on the C backend's call shims.
 
 Milestone 1's `c` part at the `clang` level. The C units are lean-c-frontend's own (decision 13a):
 a file unit is `include_c "f.c" using "c.json"`, an inline unit `inline_c … using "c.json"`, at
-lean-c-frontend `e29a7060c` (#271, #272). The binding's statement is still the stand-in
+lean-c-frontend `e6b879d0a` (#291, its main; the pin lean-ffi-proofs takes too, so the two share a
+workspace). The binding's statement is still the stand-in
 `c/StandIn/LeanFFI.lean`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a
 guarantee.
 
@@ -44,7 +45,11 @@ guarantee.
   with the pinned `lean-cfront-embed headers` and checks their digests, and compiles exactly the
   files the record pins: clang's dependency list of the unit alone must be the record's reads.
   Clang preprocesses with the frontend's macros (lean-c-frontend's own command line for a host
-  clang: `-undef`, its predefined macros, the manifest's, its features header), and its
+  clang: `-undef`, its predefined macros, the manifest's, its features header). Clang's predefined
+  macros under the facet's flags (`clang -dM -E` on an empty unit, and the expansion of
+  `__FLT_EVAL_METHOD__`, which `-dM` does not list) must be exactly the frontend's predefined-macro
+  set for the manifest (`lean-cfront-embed predefines`, lean-c-frontend#279/#284, whose SHA-256
+  each record keeps), beside the definitions of the frontend's features header. Its
   preprocessed tokens must be the frontend's own preprocessed text's, token for token, in one
   check of both texts that also refuses every pragma but the inert ones of the toolchain's and
   the frontend's headers (`once`, `diagnostic push`/`pop`/`ignored`, `clang deprecated`), any
@@ -57,7 +62,15 @@ guarantee.
   declarations are preprocessed apart from the unit, with the toolchain's headers. Refused: two
   roots at one directory, a file read through an outer root, an include or `__has_include` name
   that is not a plain relative path, and a query clang answers itself (`__has_attribute`,
-  `__COUNTER__`, …). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
+  `__COUNTER__`, …). A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
+  or a roots file, never checked in; a relative directory in `M.local.json` is read from the
+  build's working directory, by the record check, the elaboration and the units check alike):
+  clang searches them in the manifest's order (`-isystem` for a system
+  root), and every file read through one is pinned by SHA-256 in the record, like any other. A
+  record then pins this host's headers, so a checkout on a machine whose headers differ fails the
+  record check (it does not compile other bytes); such units are not portable. The C library's own
+  headers, as lean-ffi-proofs' profile reaches them through `lean.h` without elementwise builtins,
+  do not pass the facet yet (see *Waiting on*). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
   commit, or whose checkout's files (or those of the packages it requires, at the workspace
   manifest's commits) are not that commit's, read from the disk and compared with the commit's
   blob hashes, with no file flagged `assume-unchanged` or `skip-worktree`: one check per build
@@ -74,14 +87,19 @@ guarantee.
   `__builtin_popcount` or using it as a label, `_Pragma("STDC FP_CONTRACT OFF")`, a `clang`
   unit calling `__builtin_constant_p`, an identifier spelled `\u03b1`, a manifest that does not
   reject `bit-field-type`, a 40-bit `unsigned long` bit-field (and the frontend refuses `_Generic`
-  of a bit-field); must-build: a unit asserting the implementation-defined choices (plain `char`,
+  of a bit-field), a manifest whose predefined-macro set is not clang's (it defines the frontend's
+  own `__lean_cfront_elementwise_builtins`, which the features header removes for clang; the tokens
+  agree), and one that undefines `__lean_cfront_has_extension_c_atomic`, which the features header
+  defines again for clang; must-build: a unit asserting the implementation-defined choices (plain `char`,
   enumeration types, structure layout with `packed`, `_Alignas` and bit-fields, `long double`, a
   64-bit `unsigned long` bit-field in use), a `__builtin_expect` whose first argument has a comma
   in `?:`,
   which both compilers check, a unit branching on a
   macro of `lean.h`, one branching on clang's own predefined macros, an inline unit that includes
   the file at its own logical name, a header whose path starts with an inner root's directory
-  name, and a unit whose manifest has no `<stdint.h>`. In core, a binding whose spec is proved from an axiom
+  name, a unit whose manifest has no `<stdint.h>`, macros of several parameters in a manifest (the
+  set writes `(x, y)`, clang's `-dM` `(x,y)`), and a unit whose manifest has a machine root, in a
+  library of its own, also built from a consumer workspace with a binding relative to it. In core, a binding whose spec is proved from an axiom
   in an imported module's private part builds, and the reader refuses it.
 - The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
   omit `verified_extern.o` fails before the link, with the lakefile lines to add.
@@ -233,8 +251,9 @@ lists them; each stays here until its interface is published. Since decision 6d 
 | `lean-ffi-proofs` milestone 1: `LeanCImplements`, `LeanFnSpec`, `LeanFnSpec.of` and its coverage proofs | milestone 1 | planning only; session started 2026-12-17 (kim-em/lean-ffi-proofs#2 for the two levels) |
 | `lean-ffi-proofs` milestones 2–4 | milestones 2–4 | planning only |
 | `lean-verified-c-compiler` milestone 14's C-level part: `C.CImplements`, `CallInTotal`, `c_exec` | milestone 1 | to be milestone 14's first exit (kim-em/lean-verified-c-compiler#261, accepted; #236 proposed) |
-| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | `include_c` and `inline_c` published (#271, #272); pinned at `e29a7060c` |
+| `lean-c-frontend` milestone 16: `include_c`, the expected header record, the typedef-name field | milestones 1, 2 | `include_c` and `inline_c` published (#271, #272), the predefined-macro set (#279, #284); pinned at `e6b879d0a` |
 | `lean-verified-c-compiler` milestone 14's rest: the compile-a-frozen-AST API, the AST-only image check, `CImplements.toImage`, the checked link profile | milestone 8 (`lvcc`) | proposed, #236 |
+| lean-ffi-proofs' header profile (`c/csrc/lean.json`: no elementwise builtins, the machine root `usr`) through the facet: `lean.h` then includes the frontend's `<math.h>` and glibc's | milestone 1 | machine roots accepted (#21). The `STDC FENV_ROUND`/`FENV_ACCESS` pragmas and `__builtin_inf*` of the frontend's default `<math.h>` wrapper wait on lean-c-frontend#296; `__has_attribute` in glibc's `sys/cdefs.h` (the raw-text query scan) and EmitC's declarations preprocessed apart (whose `stdint.h` types clash with glibc's) are a follow-up here |
 | `lean-ffi-proofs`' `LeanCImplements.link` and `.transport`, and a checked `StartupOK` proof for the linked C unit list | milestone 8 | waits on `lean-ffi-proofs` 1 and compiler 14 |
 | `lean-verified-c-compiler` milestone 6: PIE (Lake links PIE), then PIC | milestones 6, 8 | in progress (the image check reads PIEs) |
 | `lean-verified-c-compiler` milestone 9: the PIE reader's support for foreign TLS (the Lean runtime's `PT_TLS` in Lake's default link) | milestone 8 | not started (#290 item 2) |

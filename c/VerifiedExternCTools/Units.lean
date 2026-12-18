@@ -375,6 +375,111 @@ def tokensProblem? (fe cl : String) (builtins : Array String) : Option String :=
         clang: … {ctx b} …)"
   return builtinProblem? b builtins
 
+/-- A `#define` line with no white space in its parameter list, if it has one: lean-c-frontend
+writes `#define ADD(x, y) …` and clang's `-dM` `#define ADD(x,y) …`, one definition (C17
+6.10.3p2 compares the parameters' spellings, not the white space between them). The replacement
+list is left as it is. -/
+def normalizeParams (l : String) : String := Id.run do
+  let pre := "#define "
+  let rest := (l.drop pre.length).toString
+  let name := (rest.takeWhile fun c => c != ' ' && c != '(').toString
+  let after := (rest.drop name.length).toString
+  unless after.startsWith "(" do return l
+  let some close := after.toList.idxOf? ')' | return l
+  let params := String.ofList ((after.toList.take (close + 1)).filter (· != ' '))
+  return pre ++ name ++ params ++ String.ofList (after.toList.drop (close + 1))
+
+/-- The `#define` lines of `text` (a predefined-macro set, `clang -dM` output or a header), each
+without trailing spaces (clang writes `#define X ` for an empty `X`) and with its parameter list
+normalized (`normalizeParams`). -/
+def defineLines (text : String) : Array String :=
+  ((text.splitOn "\n").filter (·.startsWith "#define ")).toArray.map
+    fun l => normalizeParams (l.dropEndWhile (· == ' ')).toString
+
+/-- The names of the `#undef` lines of `text` (the predefined-macro set's: the standard macros it
+lacks and the manifest's `-U` names). -/
+def undefNames (text : String) : Array String :=
+  ((text.splitOn "\n").filter (·.startsWith "#undef ")).toArray.map
+    fun l => ((l.drop "#undef ".length).trimAscii).toString
+
+/-- The name a `#define` line defines: what follows `#define ` up to a `(`, a space or the end. -/
+def definedName (l : String) : String :=
+  ((l.drop "#define ".length).takeWhile fun c => c != ' ' && c != '(').toString
+
+/-- The macros clang predefines and its `-dM` does not list: `__FLT_EVAL_METHOD__`, a builtin
+macro whose value follows `#pragma clang fp eval_method` (docs/INTERFACE.md upstream, *The
+predefined macros*). The facet expands each, as `( NAME )`, one per line, with the unit's flags
+(`clang -E -P`), and the checker compares the expansion with the set's definition. Kept equal to
+`unlistedMacros` in `c/lakefile.lean`, which the checker's arguments name. -/
+def unlistedMacros : Array String := #["__FLT_EVAL_METHOD__"]
+
+/-- Why clang's predefined macros are not lean-c-frontend's set for the manifest, `set`
+(`Pinned.Manifest.predefines`, lean-c-frontend#279, whose digest the record keeps), if they are
+not. `cl` is `clang -dM -E` on an empty unit, with exactly the flags the facet preprocesses the unit
+with, and `probe` that clang's expansion of `( NAME )` for each of `unlisted`, one per line
+(`clang -E -P`), for the macros `-dM` does not list. Clang's flags `-include` the frontend's
+features header (`Headers.features`), which defines `__has_builtin`, `__has_extension`,
+`__has_feature`, `__building_module` and the `__lean_cfront_has_*` answers. So:
+- no macro clang's `-dM` lists is one the set undefines (its `#undef` lines: the standard macros
+  it lacks and the manifest's `-U` names), even one the features header defines;
+- every macro clang's `-dM` lists is the set's, with the same `#define` line (the parameters'
+  spellings, and the replacement list, spellings and spaces included; `normalizeParams`), or one
+  the features header defines, with one of that header's own `#define` lines (and then the set's
+  line too, if the set has the name);
+- every macro of the set is listed by clang's `-dM`, or is one of `unlisted`, an object-like macro
+  whose replacement list is clang's expansion of it;
+- each of `unlisted` that the set does not define clang does not expand either.
+The dynamic macros and operators (`__FILE__`, `__has_include`, …), which neither lists, are
+left to the token comparison (`tokensProblem?`), which stays the end-to-end check. -/
+def macrosProblem? (set cl probe : String) (unlisted : Array String)
+    (features : String := LeanCFrontend.Headers.features) : Option String := Id.run do
+  let setDefs := defineLines set
+  let feDefs := defineLines features
+  let feNames := feDefs.map definedName
+  let clDefs := defineLines cl
+  let undefs := undefNames set
+  let theirs (n : String) := setDefs.find? (definedName · == n)
+  for l in clDefs do
+    let n := definedName l
+    -- A name the set undefines (a standard macro it lacks, or a `-U` of the manifest) is one
+    -- clang may not define, even by the features header.
+    if undefs.contains n then
+      return some s!"clang predefines `{l}`, which lean-c-frontend's set undefines (`#undef {n}`)"
+    if feNames.contains n then
+      unless feDefs.contains l do
+        return some s!"clang predefines `{l}`, which is not the definition of `{n}` in \
+          lean-c-frontend's features header"
+      if let some s := theirs n then
+        unless s == l do
+          return some s!"clang predefines `{l}` (lean-c-frontend's features header) and \
+            lean-c-frontend `{s}`"
+    else unless setDefs.contains l do
+      match theirs n with
+      | some s => return some s!"clang predefines `{l}` and lean-c-frontend `{s}`"
+      | none => return some s!"clang predefines `{l}`, which lean-c-frontend does not define"
+  let lines := ((probe.splitOn "\n").map (·.trimAscii.toString)).filter (!·.isEmpty) |>.toArray
+  unless lines.size == unlisted.size do
+    return some s!"clang's expansion of {unlisted.toList} has {lines.size} lines"
+  for h : i in [0:unlisted.size] do
+    let n := unlisted[i]
+    if clDefs.any (definedName · == n) then continue
+    let line := lines[i]!
+    unless line.startsWith "(" && line.endsWith ")" do
+      return some s!"clang's expansion of `( {n} )` is `{line}`"
+    let got := ((line.drop 1).dropEnd 1).trimAscii.toString
+    match theirs n with
+    | some s =>
+      unless s == s!"#define {n} {got}" || (got.isEmpty && s == s!"#define {n}") do
+        return some s!"clang predefines `{n}` as `{got}` and lean-c-frontend `{s}`"
+    | none =>
+      unless got == n do
+        return some s!"clang predefines `{n}` as `{got}`, which lean-c-frontend does not define"
+  for s in setDefs do
+    let n := definedName s
+    unless clDefs.any (definedName · == n) || unlisted.contains n do
+      return some s!"lean-c-frontend predefines `{s}`, which clang does not define"
+  return none
+
 /-- The first bit-field of the program `p` whose declared type is wider than `int` (an integer
 kind or an enumerated type whose compatible type is) and whose width is narrower than that type,
 for the message, if there is one. -/
@@ -398,16 +503,17 @@ def wideBitField? (p : LeanCFrontend.Ast.Program) (t : LeanCFrontend.Target) : O
 pinned environment, and what the facet compiles (see the module doc). In order: the manifest the
 unit's locator names, in the Lake package of `leanFile`, is a file there and not a symbolic link
 (`Embed.manifestLocator` gives the locator back); it loads with Lake's toolchain `sysroot` for the
-toolchain roots, has the pinned dialect and target, binds no machine root (only directories of the
-package and of the toolchain, and the frontend's headers), rejects `bit-field-type` and is the
+toolchain roots and its local binding for machine roots, has the pinned dialect and target,
+rejects `bit-field-type` and is the
 manifest the record was made with; the unit's record is the expected record checked in beside it (`expectedRecord`); the replay
 of that record against the disk (`LeanCFrontend.Pinned.replay`, every lookup, read and query: what
 `lean-cfront-embed check` does) observes it again; the pinned frontend elaborates the unit again
 and freezes the constant's value exactly, and no bit-field of the program has a type wider than
 `int` and a narrower width (`wideBitField?`); and a primary file's bytes, `Included.source`, are
-those of the record's first read. -/
+those of the record's first read. It also writes the manifest's predefined-macro set
+(`Pinned.Manifest.predefines`) to `preFile`, after checking that its digest is the record's. -/
 def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
-    (textFile : System.FilePath) : ExceptT String IO Json := do
+    (textFile preFile : System.FilePath) : ExceptT String IO Json := do
   let what := s!"the unit `{u.const}`"
   let rootE : Except String String ← (LeanCFrontend.Embed.packageRoot leanFile : IO _)
   let root ← match rootE with
@@ -445,11 +551,11 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
   unless m.target.name == pinnedTarget do
     throw s!"the manifest {manifest} of {what} gives the target `{m.target.name}`; the C backend \
       compiles for `{pinnedTarget}` only"
-  for r in m.roots do
-    if r.kind == .machine then
-      throw s!"the manifest {manifest} of {what} has the machine root `{r.name}`, bound outside \
-        the checkout and the toolchain; the C backend takes package, toolchain and frontend roots \
-        only"
+  -- A machine root (`usr`, the host's C library headers, bound by `M.local.json` or a roots file)
+  -- is a root like any other: every file read through it is pinned by SHA-256 in the record and
+  -- checked against clang's dependency list (`reads`, below), and clang searches it in the
+  -- manifest's order (`-isystem` for a system root). The record then pins this host's headers, so a
+  -- checkout on a machine whose headers differ fails the record check.
   -- GCC's types of bit-fields, which lean-c-frontend gives them and clang does not (an `unsigned
   -- int x : 8` is an `unsigned char` to `_Generic`, `typeof` and `sizeof`): the frontend must
   -- reject their uses (`ProfileFeature.bitFieldType`).
@@ -540,6 +646,21 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
     return best.map fun (n, d) =>
       n ++ "/" ++ (real.drop ((if d.endsWith "/" then d else d ++ "/").length)).toString
   let (macroArgs, hostOnly) ← frontendMacroArgs m cc
+  -- The predefined-macro set every unit of the manifest elaborates under (lean-c-frontend#279,
+  -- `Pinned.Manifest.predefines`), whose digest the record keeps (`Record.predefines`, which
+  -- `checkRun` compared with the run's): the facet requires clang's own, under its flags, to be
+  -- this set (`--same-macros`, `macrosProblem?`).
+  let set ← match m.predefines with
+    | .ok t => pure t
+    | .error e => throw s!"the predefined macros of the manifest {manifest} of {what} cannot be \
+        written: {e}"
+  let setSha := LeanCFrontend.Sha256.hexDigest set.toUTF8
+  unless r.predefines == some setSha do
+    throw s!"the record {recPath} of {what} does not have the digest of the manifest's predefined \
+      macros ({setSha}, `lean-cfront-embed predefines`), but \
+      {(r.predefines.map (s!"`{·}`")).getD "none"}; write it again with `lake exe lean-cfront-embed \
+      update` (or `update-inline`)"
+  IO.FS.writeFile preFile set
   let mut reads := #[]
   for h : k in [0:r.events.size] do
     match r.events[k] with
@@ -580,12 +701,26 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
     ("manifestFile", manifest), ("record", recPath), ("lookupDir", lookup),
     ("dialect", m.dialect.name), ("roots", Json.arr roots), ("macros", Json.arr macros),
     ("macroArgs", Json.arr (macroArgs.map Json.str)), ("frontendText", textFile.toString),
+    ("predefinesFile", preFile.toString),
     ("reads", Json.arr reads)]
 
 end VerifiedExternC.Units
 
 open VerifiedExternC.Units in
 def main (args : List String) : IO UInt32 := do
+  if let ["--same-macros", set, cl, "--unlisted", ns, probe] := args then
+    let names := ((ns.splitOn ",").filter (!·.isEmpty)).toArray
+    unless names == unlistedMacros do
+      IO.eprintln s!"verified_extern_c_units: the facet probes the macros {names.toList}, not \
+        {unlistedMacros.toList}"
+      return 1
+    match macrosProblem? (← IO.FS.readFile set) (← IO.FS.readFile cl) (← IO.FS.readFile probe)
+        names with
+    | none => return 0
+    | some why =>
+      IO.eprintln s!"verified_extern_c_units: clang's predefined macros are not lean-c-frontend's \
+        for the unit's manifest: {why}"
+      return 1
   if let ["--same-tokens", fe, cl, "--builtins", bs] := args then
     let builtins := ((bs.splitOn ",").filter (!·.isEmpty)).toArray
     match tokensProblem? (← IO.FS.readFile fe) (← IO.FS.readFile cl) builtins with
@@ -644,7 +779,8 @@ def main (args : List String) : IO UInt32 := do
             let some (.defnInfo { value, .. }) := env.find? u
               | IO.eprintln s!"verified_extern_c_units: the unit `{u}` is not a definition"; return 1
             match ← (checkUnit c value f sysroot.toString cc
-                (System.FilePath.mk (out ++ ".frontend.i"))).run with
+                (System.FilePath.mk (out ++ ".frontend.i"))
+                (System.FilePath.mk (out ++ ".predefines.h"))).run with
             | .ok (.obj kvs) => pure (kvs.toList.map fun (k, v) => (k, v))
             | .ok _ => pure []
             | .error e => IO.eprintln s!"verified_extern_c_units: {e}"; return 1
