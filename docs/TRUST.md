@@ -157,7 +157,8 @@ the source bytes.
   which file each line came from. `markerProblem?` checks the markers for consistency, not
   provenance: each is in clang's form and names a file clang read (or `<stdin>`, `<built-in>`,
   `<command line>`), only a system header (the toolchain's, the frontend's, or one read through a
-  system root) has the flag `3` (`Reject.SysHeaderPragma`), and files are entered and left only by
+  system root) or `<built-in>` and `<command line>` (system level for both checks) has the flag
+  `3` (`Reject.SysHeaderPragma`), and files are entered and left only by
   the flags `1` and `2`, matching the include stack those same markers build. Nothing independent
   of clang (such as the frontend's include trace) is compared with them, so clang's attribution of
   lines to files stays trusted; the raw scan's refusal of line directives is what keeps a header
@@ -184,13 +185,15 @@ the source bytes.
   the facet's flags, on an empty unit (`clang -dM -E`, and the expansion of `__FLT_EVAL_METHOD__`,
   which `-dM` omits), are compared with the frontend's predefined-macro set for the manifest
   (`lean-cfront-embed predefines`, lean-c-frontend#279 and #284, whose SHA-256 the record keeps;
-  `--same-macros`, `macrosProblem?`): every macro clang lists is the set's with the same definition
-  (parameter spacing normalised) or one of the features header's own definitions, every macro of
+  `--same-macros`, `macrosProblem?`): every macro clang lists (`-dM` runs after the forced features
+  header) is, if the features header defines it, one of that header's definitions and also the
+  set's if the set has the name, and otherwise the set's with the same definition (parameter
+  spacing normalised); every macro of
   the set is clang's, and no macro the set undefines is clang's (`Reject.PredefModule`,
   `Reject.ExplicitUndef`). Not compared: a features-header definition clang lacks, the macro state
   after any header has run, and the dynamic macros and operators (`__FILE__`, `__has_include`, …),
-  which neither side lists. Trusted: `clang -dM -E` listing clang's predefined macros, and the
-  comparison; the token comparison stays the end-to-end check for anything that reaches the unit's
+  which neither side lists. Trusted: `clang -dM -E` listing clang's predefined macros, the separate
+  `clang -E -P` expansion of `__FLT_EVAL_METHOD__`, and the comparison; the token comparison stays the end-to-end check for anything that reaches the unit's
   tokens.
 - **The pinned and hashed frontend checkout** (`frontendRev`, the target `frontend_checkout`, once
   per build). The workspace's `LeanCFrontend` must be at the pinned commit, and every file of that
@@ -200,19 +203,22 @@ the source bytes.
   check at the commit the workspace's `lake-manifest.json` gives, not one this package pins, so a
   consumer's workspace decides that revision. Trusted: git, and Lake building the frontend from those
   files.
-- **Hashing the unit's files.** The facet digests the files clang read, and the frontend headers,
-  with the host's `sha256sum`, after clang has read them; it then preprocesses again and rereads
-  every header, and refuses any difference. That catches a change it can observe, not one made and
-  undone while clang was reading. Trusted: `sha256sum`, and that the unit's files are not replaced
-  transiently during the facet's run.
+- **Hashing the unit's files.** These are separate observations, with the host's `sha256sum`: the
+  frontend headers are hashed when written, before the first pass; the files clang read are hashed
+  after it (`checkReads`); the raw scan reads each header's bytes again, and after a second pass
+  (whose output and dependency list must equal the first's) those scanned bytes are compared with a
+  third read. No check ties the hashed bytes to the scanned ones, so an edit between the two that
+  leaves the preprocessed output unchanged goes unseen. Trusted: `sha256sum`, and that the unit's
+  files do not change during the facet's run.
 - **The frontend's headers** are written by the pinned `lean-cfront-embed headers`, and each must
   have the digest it printed and the record's.
 - **The pinned configuration.** Every manifest must give `gnu17` (`-std=gnu17` is a pinned flag),
   `x86_64-linux`, `NDEBUG` (the facet adds no `-DNDEBUG` of its own: it comes from the manifest,
   which must define it) and `"reject": ["bit-field-type"]`. The math and elementwise settings are
   not required: the facet follows the manifest's (its frontend headers, `headers --minimal-math` for
-  a `minimalMath` manifest; the macro command line). The checked-in manifests all use
-  `lean-ffi-proofs`' profile, `"minimalMath": true` with the elementwise builtins off. No two roots
+  a `minimalMath` manifest; the macro command line). The checked-in manifests all share
+  `lean-ffi-proofs`' header settings, `"minimalMath": true` with the elementwise builtins off (some
+  must-fail fixtures deviate elsewhere: `Reject/c17.json`, `Reject/nobf.json`). No two roots
   may be one directory, user roots precede system roots, and every include or `__has_include` name
   is a plain relative path. A machine root, such as the C library's `usr`, is bound locally by
   `M.local.json` (a relative directory read from the build's working directory) or a roots file,
@@ -230,7 +236,8 @@ the source bytes.
     `__builtin_expect` only as
     `__builtin_expect(…, <decimal literal>)`; with the elementwise builtins off, `lean.h` takes its
     fallbacks for the `__builtin_elementwise_*` minimum and maximum; they are not in
-    `clangBuiltins`, so a manifest that turned them on would be refused at this check), and no unit declares a builtin's name or uses one as a label (clang's AST). **`clangBuiltins` is trusted to list only builtins that clang and the
+    `clangBuiltins`, so a unit whose preprocessed text calls one is refused here; the check reads
+    the tokens, not the manifest's setting), and no unit declares a builtin's name or uses one as a label (clang's AST). **`clangBuiltins` is trusted to list only builtins that clang and the
     pinned frontend give the same meaning**; it was taken by reading the frontend's
     `Elab/Body.lean` at the pin, and must be read again when the pin moves;
   - bit-fields: GCC's types of bit-fields (the `bit-field-type` profile), and any bit-field whose
@@ -240,14 +247,18 @@ the source bytes.
   - queries clang answers itself (`__has_attribute`, `__COUNTER__`, …), in the raw text of the unit
     and its user roots' headers too;
   - the raw scans (`lexProblem?`, `queryProblem?`) have two levels and skip no file. The unit and
-    its user roots' headers are read strictly: printable ASCII only, even in comments and literals
+    its user roots' headers are read strictly: printable ASCII, tab, newline, vertical tab and form feed only, even in comments
+    and literals
     (the token check's "ASCII outside literals" above is the weaker rule on the preprocessed text),
     no trigraph or `%:` digraph (the scan refuses that spelling of `#`, not every digraph), no
     directive but the known ones, no `_Pragma`, and no query clang answers itself. The toolchain's,
-    the frontend's and a system root's headers (by the manifest's `system` flag: a machine root that
-    is not a system root is read strictly) are read at the system level (glibc's `sys/cdefs.h` asks
+    the frontend's and a system root's headers (for the lexical and snapshot scans, a file read
+    only through a root with the manifest's `system` flag, or whose real path is under the Lean
+    sysroot or the frontend's header directory, whatever its root; the raw query scan goes by the
+    logical root's flag alone) are read at the system level (glibc's `sys/cdefs.h` asks
     `__has_attribute` and spells `_Pragma` in macros): NUL, carriage returns, other control
-    characters, non-ASCII characters outside a comment, trigraphs, `%:` and line directives are
+    characters, non-ASCII characters outside a comment, trigraphs, `%:`, a comment across a line end
+    inside a directive, and line directives are
     refused there, with lines spliced as clang splices them, and a query or pragma there is left to
     the checks after expansion. The argument (at `VerifiedExternC.Units.systemRoot`) is that
     whatever such a query or pragma changes in what clang compiles reaches the compared tokens, the
@@ -279,9 +290,10 @@ the source bytes.
   (`CGlibc`, `c/tests/Glibc/lean.json`). `Glibc.LeanHeader` and `Glibc.Fnv1a` (`lean-ffi-proofs`'
   FNV-1a) must build, in scripts/c-backend.sh's disposable copy, with the C library bound there and
   their records written for that host's headers; the script checks that each object defines its
-  symbol, and does not run them. There is no `lean.h` ban for `lvcc`: an `lvcc` unit that includes
-  it fails the snapshot rule below, as `Glibc.LvccLeanHeader` does (at `__clang_max_align_nonce1`,
-  a reserved identifier from clang's `__stddef_max_align_t.h`, which `lean.h` reaches).
+  symbol, and does not run them. There is no `lean.h` ban for `lvcc`: the snapshot rule below
+  judges the snapshot, whatever headers produced it. With the fixtures' headers, `lean.h` leaves
+  `__clang_max_align_nonce1` (clang's `__stddef_max_align_t.h`) in it, and `Glibc.LvccLeanHeader`
+  is refused there; another header configuration is judged by its own snapshot.
 
 ### The `clang` level
 
@@ -474,7 +486,7 @@ interface (#298, `920b53e6a`, docs/LVCC-COMPILE.md there).
 | the pinned frontend: its elaboration and freeze, the record replay, its headers, its internal preprocessor and the token comparison | yes | yes; for an AST-only claim, not once the proof identity is compared; for a claim about the C text, yes | for an AST-only claim, no (`toImage`); for a claim about the C text, yes |
 | the theorem's remaining premises (`LinkedFrom`, link well-formedness, the loader and foreign fit, footprint coverage) | not applicable | yes, assumed | those `toImage` does not discharge, listed with the C backend |
 | `clangBuiltins`, the refusals and the implementation-defined comparison of *The units* | yes | yes | not built |
-| `lean.h`'s inline functions, as compiled into the unit | by clang | not reachable (the snapshot rule refuses such a unit) | no |
+| `lean.h`'s inline functions, as compiled into the unit | by clang | not reached in the tested configuration (`Glibc.LvccLeanHeader`: the snapshot rule refuses it) | no |
 | the pinned `lean-cc` being the build of `c/lean-cc-rev` (the installer, trust on build) | not used | yes | not built |
 | the snapshot rule, `lvccBuiltins`, and the flags not expressed (decision 14a) | not used | yes | not built |
 | the export refusals (`-fvisibility=hidden` not expressed) | none: clang units get `-fvisibility=hidden` by default, which a unit can override, and nothing checks visibility | the image check (`lvcc` only); the Lake guards best-effort | not built (kim-em/lean-verified-c-compiler#245) |

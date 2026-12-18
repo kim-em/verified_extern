@@ -247,9 +247,10 @@ image-checked or replay-checked.
   only by `lake exe lean-cfront-embed update` (or `update-inline`). The
   frontend's lakefile pattern (`cRecords`, below) revalidates the lookups
   and bytes whenever a compiled literal is reused. It hashes
-  host headers too. The checked-in manifests are `lean-ffi-proofs`'
-  profile, `"minimalMath": true` with the elementwise builtins off; the
-  facet does not require that, but follows each manifest's settings
+  host headers too. The checked-in manifests share `lean-ffi-proofs`'
+  header settings, `"minimalMath": true` with the elementwise builtins
+  off (some must-fail fixtures deviate elsewhere, e.g. `c17`); the
+  facet does not require those settings, but follows each manifest's settings
   (the frontend's header set, `lean-cfront-embed headers`, with
   `--minimal-math` for such a manifest). Under that profile `lean.h`
   includes the frontend's minimal `<math.h>` (it defines `isnan` and
@@ -307,12 +308,14 @@ image-checked or replay-checked.
     omits), against the frontend's predefined-macro set for the manifest
     (`lean-cfront-embed predefines`, lean-c-frontend#279 and #284, whose
     digest the record keeps; `--same-macros`): every macro clang lists
-    is the set's, with the same definition, or one of the features
-    header's definitions; every macro of the set is clang's; none the
-    set undefines is clang's. Not compared: the features header's
-    definitions clang lacks, and the dynamic macros and operators
-    (`__FILE__`, `__has_include`, …), which the token comparison
-    covers;
+    is the features header's (`-dM` runs after it), with that header's
+    definition and also the set's if the set has the name, or else the
+    set's, with the same definition; every macro of the set is clang's;
+    none the set undefines is clang's. `__FLT_EVAL_METHOD__` is checked
+    by a separate `clang -E -P` expansion. Not compared: the features
+    header's definitions clang lacks, and the dynamic macros and
+    operators (`__FILE__`, `__has_include`, …), whose values and answers
+    are compared only through the tokens and reads they produce;
   - clang's preprocessed tokens must be the frontend's, with the inert
     pragmas (`inertPragma`) dropped from both texts, wherever they came
     from, and any other pragma, `_Pragma` or `__pragma` refused; no
@@ -323,18 +326,20 @@ image-checked or replay-checked.
     builtin's name;
   - the raw-text and snapshot scans have two levels and skip no file.
     The raw scan reads the unit and its user roots' headers strictly:
-    printable ASCII only, even in comments and literals, no trigraph or
+    printable ASCII, tab, newline, vertical tab and form feed only, even
+    in comments and literals, no trigraph or
     `%:` digraph, no directive but the known ones (so no pragma), no
     `_Pragma`, and no query clang answers itself. It reads the
     toolchain's, the frontend's and a system root's headers at the
     system level: the same character rules except non-ASCII in
-    comments, trigraphs and `%:`, and of the directives only line
+    comments, trigraphs and `%:` (and, at both levels, a comment across
+    a line end inside a directive), and of the directives only line
     directives refused; what a query or pragma there changes is left to
     the checks after expansion. The snapshot scan (`sourceProblem?`)
     admits a directive only as an inert pragma on a system header's
     line. Clang's line markers are checked for consistency
     (`markerProblem?`: clang's form, a file clang read, the flag `3`
-    only on a system header, entries and exits matching the stack the
+    only on a system header or `<built-in>`/`<command line>`, entries and exits matching the stack the
     markers themselves build); which file a line came from is still
     clang's word;
   - a warning of the frontend's preprocessing or elaboration fails the
