@@ -1,7 +1,7 @@
-/* MUST FAIL for now (Glibc.Fnv1a), and MUST BUILD once lean-c-frontend#296 lands: a unit of
-   lean-ffi-proofs' header profile (c/csrc/lean.json at 9a8fa0c: gnu17, NDEBUG, `bit-field-type`
-   rejected, no elementwise builtins, the C library's headers as a machine root), written as their
-   FNV-1a fixture is, against the toolchain's lean.h, which then includes <math.h>. */
+/* MUST BUILD (Glibc.Fnv1a): a unit of lean-ffi-proofs' header profile (their c/csrc/lean.json:
+   gnu17, NDEBUG, `bit-field-type` rejected, no elementwise builtins, the minimal <math.h>, the C
+   library's headers as a machine root), written as their FNV-1a fixture is, against the
+   toolchain's lean.h, which then includes <math.h>. */
 #include <lean/lean.h>
 
 uint64_t vx_glibc_fnv1a(uint64_t w) {

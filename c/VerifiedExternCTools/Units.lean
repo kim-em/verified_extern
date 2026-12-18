@@ -192,6 +192,7 @@ def frontendMacroArgs (m : LeanCFrontend.Pinned.Manifest) (cc : String) :
     profile := m.profile
     macros := m.macros
     elementwiseBuiltins := m.elementwiseBuiltins
+    minimalMath := m.minimalMath
     hostCC := cc
     cpp := .external }
   let ceE ← (LeanCFrontend.ExternalCpp.probeChecked opts : IO _)
@@ -740,7 +741,8 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
   return Json.mkObj [("kind", if file then "file" else "inline"), ("source", text),
     ("manifestFile", manifest), ("record", recPath), ("lookupDir", lookup),
     ("dialect", m.dialect.name), ("roots", Json.arr roots), ("macros", Json.arr macros),
-    ("macroArgs", Json.arr (macroArgs.map Json.str)), ("frontendText", textFile.toString),
+    ("macroArgs", Json.arr (macroArgs.map Json.str)), ("minimalMath", m.minimalMath),
+    ("frontendText", textFile.toString),
     ("predefinesFile", preFile.toString),
     ("reads", Json.arr reads)]
 

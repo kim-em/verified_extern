@@ -5,4 +5,4 @@
           {"name":"frontend"},
           {"name":"clang","system":true,"toolchain":"include/clang"},
           {"name":"vx_fixture","system":true}],
- "source":"src","elementwiseBuiltins":true}
+ "source":"src","minimalMath":true}

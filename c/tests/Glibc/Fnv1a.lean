@@ -5,15 +5,14 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedExternC
 import LeanCFrontendEmbed
 
-/-! MUST FAIL the `verified_extern.o` facet for now (scripts/c-backend.sh), and MUST BUILD once
-lean-c-frontend#296 lands: a unit of lean-ffi-proofs' header profile. `lean.json` is their
-`c/csrc/lean.json` (at 9a8fa0c) with the C library's machine root named `vx_usr` rather than `usr`,
-so that a developer's own binding of `usr` cannot make it ambiguous; `lean.local.json` (not checked
-in; scripts/c-backend.sh writes it in its disposable copy) binds it to `/usr/include`.
-Without elementwise builtins `lean.h` includes `<math.h>`: the frontend's default wrapper, which
-includes the C library's. The unit passes every check of the facet up to the comparison of the two
-preprocessed texts, which refuses the wrapper's `#pragma STDC FENV_ROUND`/`FENV_ACCESS`
-(lean-c-frontend#296 removes them). The record pins this host's C library headers, so it is
+/-! MUST BUILD (scripts/c-backend.sh, in its disposable copy): a unit of lean-ffi-proofs' header
+profile, as their FNV-1a fixture writes it. `lean.json` is their `c/csrc/lean.json` (gnu17,
+`NDEBUG`, `bit-field-type` rejected, no elementwise builtins, `"minimalMath": true`) with the C
+library's machine root named `vx_usr` rather than `usr`, so that a developer's own binding of `usr`
+cannot make it ambiguous; `lean.local.json` (not checked in; scripts/c-backend.sh writes it in its
+disposable copy) binds it to `/usr/include`. Without elementwise builtins `lean.h` includes
+`<math.h>`: the frontend's minimal one, which includes the C library's (`#include_next`), whose
+headers then pass the facet's checks. The record pins this host's C library headers, so it is
 rewritten on another host (`lake exe lean-cfront-embed update tests/Glibc/lean.json fnv1a.c`). -/
 
 namespace Glibc.Fnv1a

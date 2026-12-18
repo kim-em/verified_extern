@@ -2,4 +2,4 @@
  "macros":[{"define":"NDEBUG"}],
  "roots":[{"name":"src","package":".","search":false},
           {"name":"frontend"}],
- "source":"src","elementwiseBuiltins":true}
+ "source":"src","minimalMath":true}

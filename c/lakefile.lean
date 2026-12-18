@@ -23,22 +23,23 @@ package verified_extern_c where
 
 require verified_extern_core from "../core"
 
-/-- lean-c-frontend at #291 (e6b879d): milestone 16's `include_c` with the freeze (#225),
+/-- lean-c-frontend at #299 (85c8b06): milestone 16's `include_c` with the freeze (#225),
 provenance (#236), the manifest's locator `Included.manifestPath` (#247),
 `lean-cfront-embed headers` (#248, both #271), `inline_c` with `Included.source` (#220, #272), and
 the predefined-macro set a manifest elaborates under (`Pinned.Manifest.predefines`, the record's
-`predefines` digest; #279, #284). The
+`predefines` digest; #279, #284), and the minimal `<math.h>` (`"minimalMath": true`,
+`lean-cfront-embed headers --minimal-math`; #296, #299). The
 `verified_extern.o` facet runs this package's `lean-cfront-embed`, as Lake builds it at this
 commit, and no other copy; it refuses a workspace whose `LeanCFrontend` is at another commit
 (`frontendRev`, which must be this one). -/
 require LeanCFrontend from git
-  "https://github.com/kim-em/lean-c-frontend" @ "e6b879d0a0f539f5b8aedc866301e842dbf01508"
+  "https://github.com/kim-em/lean-c-frontend" @ "85c8b066b3598ca96f402f91e8918f3017924bf5"
 
 /-- The commit of lean-c-frontend that the `require` above pins (the same text: scripts/c-backend.sh
 checks that they agree). A consumer's workspace may resolve `LeanCFrontend` to another commit (Lake
 keeps the first requirement of a package name it meets, which may be the consumer's own); the
 facet, `cRecords` and the units check refuse it (`frontendEmbedExe`). -/
-def frontendRev : String := "e6b879d0a0f539f5b8aedc866301e842dbf01508"
+def frontendRev : String := "85c8b066b3598ca96f402f91e8918f3017924bf5"
 
 /-- STAND-INS for `lean-c-frontend` milestone 16 and `lean-ffi-proofs` milestone 1. -/
 lean_lib StandIn where
@@ -944,16 +945,15 @@ def lvccBuiltins : List String :=
 pin: the byte swaps, bit counts and overflow builtins as the operations of their C types, with
 clang's result types; `__builtin_unreachable` undefined when reached); and those of `lean.h`'s
 inline functions, which the frontend elaborates as clang defines them: `__builtin_memcpy` (a copy
-of its constant or variable size), the four `__builtin_elementwise_*` minimum and maximum
-builtins on scalars (clang's, with the manifests' `elementwiseBuiltins`), `__c11_atomic_fetch_sub`
+of its constant or variable size), `__c11_atomic_fetch_sub`
 (clang's, which the frontend follows, pointer scaling included), and `__builtin_expect`, whose
 value is its first argument for both, and whose second argument the frontend drops: so the check
-requires an integer literal there. `__builtin_constant_p` and `__builtin_object_size` are refused
+requires an integer literal there. No manifest has `elementwiseBuiltins`, so `lean.h` takes its
+fallbacks for the `__builtin_elementwise_*` minimum and maximum (with the frontend's minimal
+`isnan` and `signbit`), and those builtins are refused too. `__builtin_constant_p` and `__builtin_object_size` are refused
 (clang at `-O2` and the frontend fold them differently), with every other builtin. -/
 def clangBuiltins : List String :=
-  lvccBuiltins ++ ["__builtin_expect", "__builtin_memcpy", "__builtin_elementwise_minimum",
-    "__builtin_elementwise_maximum", "__builtin_elementwise_minimumnum",
-    "__builtin_elementwise_maximumnum", "__c11_atomic_fetch_sub"]
+  lvccBuiltins ++ ["__builtin_expect", "__builtin_memcpy", "__c11_atomic_fetch_sub"]
 
 /-- Whether `t` is an identifier reserved to the implementation (C17 7.1.3): `__x`, or `_X`. -/
 def isReservedName (t : String) : Bool :=
@@ -1488,13 +1488,15 @@ def readsProblem? (reads : Array Lean.Json) (feDir : String) (got : Array (Strin
 /-- The frontend's own headers, written by the pinned `lean-cfront-embed headers` (`embed`) into
 `tmp`, a directory of this run (step 4 of the facet): each file's SHA-256 is the one it printed,
 and every read of `frontend/…` in the unit's record (`reads`, of the unit `n` of `mod`) has that
-digest. The directory is then published under `root` at a path the printed digests give (as
+digest; the header set is the minimal `<math.h>`'s for a manifest with `minimalMath` (`minimal`,
+`headers --minimal-math`). The directory is then published under `root` at a path the printed digests give (as
 `publishInput` does a file), since its path is in the snapshot's line markers; the published
 files are checked against the digests again. Returns the published directory. -/
 def writeFrontendHeaders (embed tmp root : FilePath) (reads : Array Lean.Json) (n : String)
-    (mod : Lean.Name) : JobM FilePath := do
+    (mod : Lean.Name) (minimal : Bool) : JobM FilePath := do
   let feDir := tmp
-  let feOut ← runOut embed.toString #["headers", "--out", feDir.toString]
+  let feOut ← runOut embed.toString
+    ((if minimal then #["headers", "--minimal-math"] else #["headers"]) ++ #["--out", feDir.toString])
   let feSums := (feOut.splitOn "\n").filter (· ≠ "") |>.map fun l =>
     match l.splitOn "  " with
     | [h, f] => (f, h)
@@ -1717,8 +1719,11 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
     let reads := match unit? with
       | some u => (u.getObjValAs? (Array Lean.Json) "reads").toOption.getD #[]
       | none => #[]
+    let minimal := match unit? with
+      | some u => (u.getObjValAs? Bool "minimalMath").toOption.getD false
+      | none => false
     let feDir ← writeFrontendHeaders embed (privDir / "frontend") (objRoot / "frontend") reads n
-      mod.name
+      mod.name minimal
     let feReal ← IO.FS.realPath feDir
     -- The manifest's search list, macros and logical names, as clang flags (`manifestFlags`); a
     -- module with no unit has the toolchain's and the frontend's headers, for EmitC's declarations.
@@ -2927,7 +2932,7 @@ lean_lib CRejectRecords where
 
 /-! The `lvcc` compiler's must-fail fixtures (milestone 1b): each module of `CRejectLvcc` is
 accepted by the attribute but must fail its `verified_extern.o` facet: a unit outside `lean-cc`'s
-slices (`RejectLvcc.ThreadLocal`), a unit that includes `lean.h` (`RejectLvcc.LeanHeader`), one
+slices (`RejectLvcc.ThreadLocal`), one
 unit whose bindings select two compilers (`RejectLvcc.Mixed`), a snapshot that names an
 identifier lean-cc could predefine (`RejectLvcc.Reserved`, and `RejectLvcc.UndefLinux`, which
 undefines clang's `linux`), one that calls a builtin the two
@@ -2945,7 +2950,7 @@ target reject_lvcc_records pkg : Unit := cRecords pkg #["tests/RejectLvcc/c.json
 
 lean_lib CRejectLvcc where
   srcDir := "tests"
-  roots := #[`RejectLvcc.ThreadLocal, `RejectLvcc.LeanHeader, `RejectLvcc.Mixed,
+  roots := #[`RejectLvcc.ThreadLocal, `RejectLvcc.Mixed,
     `RejectLvcc.Reserved, `RejectLvcc.ConstantP, `RejectLvcc.BuiltinDecl, `RejectLvcc.UnusedLocal,
     `RejectLvcc.BuiltinLabel, `RejectLvcc.UndefLinux, `RejectLvcc.Expect,
     `RejectLvcc.ClangBuiltinDecl, `RejectLvcc.ClangBuiltinLabel]
@@ -2958,8 +2963,7 @@ lean_lib CRejectLvcc where
 Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attribute argument named
 `alias` (`Accept.AttrArgs`), an inline unit that includes a sibling named `unit.c`
 (`Accept.SiblingUnit`), and `__FILE__` and `__BASE_FILE__` under the unit's own name
-(`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit that includes `lean.h`
-(`Accept.LeanHeader`), whose file-scope `;` the pinned GNU dialect takes, and a unit whose manifest
+(`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit whose manifest
 defines macros with several parameters (`Accept.MacroParams`). `CAcceptMachine` holds a unit whose
 manifest has a machine root (`Accept.MachineRoot`, bound by `machine.local.json`, which
 scripts/c-backend.sh writes). Each module of `CAcceptLvcc`
@@ -2977,26 +2981,28 @@ target accept_records pkg : Unit :=
 
 lean_lib CAcceptFacet where
   srcDir := "tests"
-  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader,
-    `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
+  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
     `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect,
     `Accept.MacroParams]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
 
-/-- The records of `Glibc.Fnv1a`, a unit of lean-ffi-proofs' header profile, whose machine root is
-this host's C library headers: not checked in, but written by `lake exe lean-cfront-embed update`
-in scripts/c-backend.sh's scratch copy, which binds the root (`tests/Glibc/lean.local.json`). -/
+/-- The records of `CGlibc`, units of lean-ffi-proofs' header profile, whose machine root is this
+host's C library headers: not checked in, but written by `lake exe lean-cfront-embed update` in
+scripts/c-backend.sh's scratch copy, which binds the root (`tests/Glibc/lean.local.json`). -/
 target glibc_records pkg : Unit := cRecords pkg #["tests/Glibc/lean.json"]
 
-/-- `Glibc.Fnv1a` (scripts/c-backend.sh): must fail the facet, only at the comparison of the two
-preprocessed texts, for the `#pragma STDC FENV_ROUND`/`FENV_ACCESS` of lean-c-frontend's default
-`<math.h>` wrapper, until lean-c-frontend#296; then must build. In a library of its own: it needs
-a binding of the C library's headers and a record written on this host. -/
+/-- The units that include `lean.h` (scripts/c-backend.sh, each module's facet): under
+lean-ffi-proofs' header profile (no elementwise builtins, the minimal `<math.h>`), `lean.h`
+includes the frontend's `<math.h>`, and through it the C library's, under the machine root
+`vx_usr`. Must build: `Glibc.Fnv1a` (lean-ffi-proofs' FNV-1a, as their fixture writes it) and
+`Glibc.LeanHeader` (`lean.h`'s file-scope `;` at the pinned GNU dialect); must fail:
+`Glibc.LvccLeanHeader` (an `lvcc` unit that includes `lean.h`). In a library of their own: they
+need a binding of the C library's headers and records written on this host. -/
 lean_lib CGlibc where
   srcDir := "tests"
-  roots := #[`Glibc.Fnv1a]
+  roots := #[`Glibc.Fnv1a, `Glibc.LeanHeader, `Glibc.LvccLeanHeader]
   extraDepTargets := #[`glibc_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

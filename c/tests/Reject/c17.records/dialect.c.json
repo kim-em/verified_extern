@@ -1,4 +1,4 @@
-{"format":"cfrontend/record","version":1,"manifest":"c192b9cd19ae28ac5c75e6b9115b2c3fa4718c378e588b97e227446f61e85fef","main":"src/dialect.c","predefines":"2f3fa770e50b1fa2cab7de911d72bc09ec11c1be7dd752f4124260572f0487f3","events":[
+{"format":"cfrontend/record","version":1,"manifest":"1a52b0b5f0a2e5ba3982b3b393ead0398368f03ca050da00db3d9138de37be9d","main":"src/dialect.c","predefines":"30c610300349ccfc20539c8ee58ed599ea57b59e848abff120ede7271f1184d1","events":[
 {"read":"src/dialect.c","sha256":"52cea95a3ccd99aff954ce2c52c8b4e55a74772d3d87751179e29a784b75c34d"},
 {"identity":"src/dialect.c","canonical":"src/dialect.c"},
 {"lookup":"lean/stdint.h","found":false},
