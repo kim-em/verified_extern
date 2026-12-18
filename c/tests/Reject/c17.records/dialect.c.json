@@ -1,0 +1,11 @@
+{"format":"cfrontend/record","version":1,"manifest":"1a52b0b5f0a2e5ba3982b3b393ead0398368f03ca050da00db3d9138de37be9d","main":"src/dialect.c","predefines":"30c610300349ccfc20539c8ee58ed599ea57b59e848abff120ede7271f1184d1","events":[
+{"read":"src/dialect.c","sha256":"52cea95a3ccd99aff954ce2c52c8b4e55a74772d3d87751179e29a784b75c34d"},
+{"identity":"src/dialect.c","canonical":"src/dialect.c"},
+{"lookup":"lean/stdint.h","found":false},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":3,"found":null}
+]}

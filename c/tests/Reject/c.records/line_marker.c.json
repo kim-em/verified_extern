@@ -1,0 +1,11 @@
+{"format":"cfrontend/record","version":1,"manifest":"0a225190c335d0bc98acc3858028f0414cd443953c6521d27a8494bb345474fd","main":"src/line_marker.c","predefines":"3708a1ce198becc98035ffc56d1f25e44f44f9b3d122216532fa8f28b0603a95","events":[
+{"read":"src/line_marker.c","sha256":"5aed87b8f95f1b3692328d28d6c52da07a020dede62d32fc6bd75775a7a5ff89"},
+{"identity":"src/line_marker.c","canonical":"src/line_marker.c"},
+{"lookup":"lean/stdint.h","found":false},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":3,"found":null}
+]}

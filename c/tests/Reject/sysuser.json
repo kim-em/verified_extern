@@ -1,0 +1,9 @@
+{"format":"cfrontend/manifest","version":1,"target":"x86_64-linux","dialect":"gnu17","reject":["bit-field-type"],
+ "macros":[{"define":"NDEBUG"}],
+ "roots":[{"name":"src","package":".","search":false},
+          {"name":"vxuser","package":"user_inc"},
+          {"name":"vxsys","package":"sys_inc","system":true},
+          {"name":"lean","system":true,"toolchain":"include"},
+          {"name":"frontend"},
+          {"name":"clang","system":true,"toolchain":"include/clang"}],
+ "source":"src","minimalMath":true}

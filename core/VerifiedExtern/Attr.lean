@@ -152,7 +152,12 @@ meta def checkSpec (spec : Name) : MetaM Expr := do
   | _ => fail m!"`{spec}` must be a theorem, but it is declared as a definition"
   if debug.skipKernelTC.get (← getOptions) then
     fail m!"kernel checking is disabled (`debug.skipKernelTC`)"
-  let axioms ← collectAxioms spec
+  -- Under the module system (v4.38), a `module`'s elaborator does not load the proofs of the
+  -- theorems it imports, so their axioms cannot be collected here: they are left out, and the
+  -- reader, which imports every module at the private level (`Reader.importExact`), collects them
+  -- all and refuses a spec it cannot resolve (`checkOne`). Axioms the spec reaches directly, or
+  -- through bodies that are loaded, are refused here already.
+  let axioms ← collectAxioms spec (onUnresolved := .ignore)
   let bad := axioms.filter (!standardAxioms.contains ·)
   unless bad.isEmpty do
     fail m!"`{spec}` depends on {bad.toList}; only `propext`, `Classical.choice` and \
