@@ -5,7 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedExternC
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): an `lvcc` unit that undefines
-`linux`, which clang predefines at the pinned `-std=gnu17`, and names it. The snapshot then has the
+`linux`, which clang predefines at the pinned `-std=gnu17` (the unit checks that it does), and
+names it. The snapshot then has the
 identifier `linux`, which `lean-cc`'s preprocessor (the host gcc's, at the same dialect) would
 expand to 1, so the facet refuses the snapshot before lean-cc runs. -/
 

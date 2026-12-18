@@ -6,7 +6,8 @@ import VerifiedExternC
 
 /-! MUST BUILD (scripts/c-backend.sh): a `clang` unit that includes the toolchain's `lean.h`, which
 is not strictly conforming C (`LEAN_CASSERT(…);` leaves a `;` at file scope), at the pinned GNU
-dialect (`-std=gnu17`). -/
+dialect (`-std=gnu17`). The unit also checks that dialect (`__GNUC__`, `__STDC_VERSION__` of C17,
+no `__STRICT_ANSI__`), so it fails at `-std=c11`, `-std=gnu11` or `-std=c17`. -/
 
 namespace Accept.LeanHeader
 
