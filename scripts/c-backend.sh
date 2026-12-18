@@ -30,8 +30,10 @@
 #   symbol, a global name with whitespace, a manifest whose dialect is not `gnu17`, a
 #   `#line` directive, the digraph `%:` (also split by a line continuation), a
 #   `#warning` (a warning of the frontend's, refused also in a system root's header, where clang
-#   keeps quiet), a `#line` in a system root's header split by a backslash, a space and a newline
-#   (which clang splices), and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
+#   keeps quiet), an enumerator outside `int` (an elaboration warning of the frontend's), a
+#   `#line` in a system root's header split by a backslash, a space and a newline (which clang
+#   splices) or after a NUL byte (whitespace to clang), a system root's header whose query clang
+#   answers otherwise changes only the files read (the dependency check), and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
 #   clang's under the facet's flags (`Reject.PredefModule`, and `Reject.ExplicitUndef`, a name the
 #   set undefines that clang's features header defines), and its reader refuses an
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
@@ -117,6 +119,13 @@ req=$(grep -A1 '^require LeanCFrontend' lakefile.lean | grep -oE '"[0-9a-f]{40}"
 pin=$(grep -E '^def frontendRev' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
 [ -n "$req" ] && [ "$req" = "$pin" ] ||
   fail "the lakefile's \`require LeanCFrontend\` ($req) and \`frontendRev\` ($pin) differ"
+
+# The two copies of the line splicing (the lakefile imports no module of its package): the
+# lakefile's raw lexical scan and the units check's raw query scan splice alike.
+spliceDef() { awk '/^def spliceLines/{p=1} p&&/^$/{exit} p' "$1"; }
+[ -n "$(spliceDef lakefile.lean)" ] &&
+  [ "$(spliceDef lakefile.lean)" = "$(spliceDef VerifiedExternCTools/Units.lean)" ] ||
+  fail "\`spliceLines\` differs between lakefile.lean and VerifiedExternCTools/Units.lean"
 
 # The pinned lean-cc.
 "$root/scripts/lean-cc-pin.sh" --check || fail "the pinned lean-cc is not installed (scripts/lean-cc-pin.sh)"
@@ -353,6 +362,9 @@ else
       "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.Warning.unit\`: src/warning.c:3:2: warning: #warning \"reject: a preprocessor warning\" [cpp.warning]" \
       "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.SysWarning.unit\`: vxsys/vx_sys_warning.h:3:2: warning: #warning \"reject: a warning in a system header\" [cpp.warning]" \
       "verified_extern: the C unit \`Reject.SysSplice.unit\` of \`Reject.SysSplice\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_splice.h\`" \
+      "verified_extern: the C unit \`Reject.SysNul.unit\` of \`Reject.SysNul\` uses the character U+0, outside printable ASCII, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_nul.h\`" \
+      "verified_extern: the C unit \`Reject.SysQueryRead.unit\` of \`Reject.SysQueryRead\`: clang read the file $(pwd)/tests/Reject/sys_inc/vx_sys_empty.h, which its record does not pin (the frontend did not read it)" \
+      "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.WideEnum.unit\`: src/wide_enum.c:4:13: warning: enumerator value for 'WIDE_A' is outside the range of int [enum.value-out-of-range]" \
       "verified_extern: the C unit \`Reject.SplitDigraph.unit\` of \`Reject.SplitDigraph\` uses the digraph \`%:\`" \
       "error: expansion of date or time macro is not reproducible [-Werror,-Wdate-time]" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
@@ -365,7 +377,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice SysNul SysQueryRead WideEnum; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done

@@ -581,7 +581,9 @@ def knownDirectives : List String :=
 backslash, then any spaces, tabs, vertical tabs and form feeds, then a newline, is removed. Clang
 takes the whitespace too, and says so (`-Wbackslash-newline-escape`) only outside system headers,
 so a scan that removed only a backslash right before a newline could miss a directive split
-across such a splice in a system root's header (`#li\ ` and `ne` on the next line is `#line`). -/
+across such a splice in a system root's header (`#li\ ` and `ne` on the next line is `#line`).
+`VerifiedExternC.Units.spliceLines`, which the raw query scan uses, is this definition, word for
+word (a lakefile imports no module of its package; scripts/c-backend.sh checks that they agree). -/
 def spliceLines (src : String) : String := Id.run do
   let cs := src.toList.toArray
   let mut out := ""
@@ -621,29 +623,35 @@ A backslash that is followed by spaces and then a newline makes clang warn, whic
 into an error, outside system headers; the scan splices it as clang does in either case.
 
 For a header of a system root (`system`: the C library's, such as glibc's `sys/cdefs.h`, which
-spells `_Pragma` in macros and uses `#include_next`), the scan refuses only what could make clang's
-line markers lie about which file a line came from: a line directive (`#line`, `# <digits>`, or
-either spelled `%:`), so that `sourceProblem?` still scans that header's lines of the snapshot, and
-no other file's lines can pass for a skipped one's (with no carriage return, which ends a line for
-clang, and a non-ASCII character read as a space). The rest is checked after preprocessing: a
+spells `_Pragma` in macros and uses `#include_next`), the scan keeps every lexical refusal (the
+characters, trigraphs, the digraph `%:`, lines spliced as clang splices them), so that it reads
+lines and directives as clang does, and of the directives refuses only those that could make
+clang's line markers lie about which file a line came from: a line directive (`#line`,
+`# <digits>`), so that `sourceProblem?` still scans that header's lines of the snapshot, and no
+other file's lines can pass for a skipped one's. What clang reads as whitespace or a line end is
+then exactly the scan's: space, tab, vertical tab, form feed, newline, and a backslash-newline
+splice with spaces before the newline. NUL (whitespace to clang, quietly in a system header), a
+carriage return (a line end), other control characters, non-ASCII bytes (Unicode spaces, a
+byte-order mark) and trigraphs (`??/` is a splice where trigraphs are on; off at the pinned
+`-std=gnu17`) are refused; the C library's headers that lean-ffi-proofs' profile reads have none
+(glibc 2.34 here, 2.39 on Ubuntu 24.04). The rest is checked after preprocessing: a
 pragma (from `#pragma` or `_Pragma`) is a directive line of the snapshot, which `sourceProblem?`
 refuses, and in either preprocessed text, which `--same-tokens` refuses unless it is inert; so is
 an unknown directive clang prints (`#ident`); an `#include_next` is a read, pinned by the record
-and compared with clang's dependency list; a non-ASCII character outside a literal is refused by
-`--same-tokens`, and in a comment changes nothing; and trigraphs are off at the pinned
-`-std=gnu17`, on both sides. -/
+and compared with clang's dependency list. -/
 def lexProblem? (src : String) (system : Bool := false) : Option String := Id.run do
   let spliced := spliceLines src
-  unless system do
-    for c in src.toList do
-      unless (c.toNat ≥ 0x20 && c.toNat < 0x7f) || c == '\t' || c == '\n' || c == '\x0b' ||
-          c == '\x0c' do
-        return some s!"the character U+{String.ofList (Nat.toDigits 16 c.toNat)}, outside \
-          printable ASCII"
-    for t in ["??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-"] do
-      if (src.splitOn t).length > 1 then return some s!"the trigraph `{t}`"
-  -- Clang also ends a line at a carriage return, which the directive scan below does not.
-  if system && src.contains '\r' then return some "a carriage return"
+  -- The bytes clang reads as whitespace or a line end beyond the scan's own (NUL, a carriage
+  -- return, other control characters, Unicode spaces, a byte-order mark), and trigraphs: refused
+  -- in every file the scan reads, a system root's headers included, so that its view of lines and
+  -- directives is clang's.
+  for c in src.toList do
+    unless (c.toNat ≥ 0x20 && c.toNat < 0x7f) || c == '\t' || c == '\n' || c == '\x0b' ||
+        c == '\x0c' do
+      return some s!"the character U+{String.ofList (Nat.toDigits 16 c.toNat)}, outside \
+        printable ASCII"
+  for t in ["??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-"] do
+    if (src.splitOn t).length > 1 then return some s!"the trigraph `{t}`"
   -- Clang splices lines before it reads digraphs, so `%` and `:` can be split by `\` and a newline.
   if (spliced.splitOn "%:").length > 1 then return some "the digraph `%:`"
   unless system do
@@ -659,9 +667,6 @@ def lexProblem? (src : String) (system : Bool := false) : Option String := Id.ru
     if c == '\n' then
       atStart := true; i := i + 1
     else if c == ' ' || c == '\t' || c == '\x0b' || c == '\x0c' then i := i + 1
-    -- Clang may skip a Unicode space as whitespace (and in a system header, quietly): so, there,
-    -- a non-ASCII character leaves a `#` after it at the start of its line (conservatively).
-    else if system && c.toNat ≥ 0x7f then i := i + 1
     else if c == '/' && cs[i+1]? == some '*' then
       -- A comment that spans a line end leaves the next token at the start of a line, for this
       -- check (conservatively).
@@ -2918,8 +2923,9 @@ alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names,
 `Reject.Dialect`'s manifest gives a dialect other than `gnu17`; `Reject.Debug`'s defines no
 `NDEBUG`; `Reject.PredefModule`'s gives a predefined-macro set that clang's differs from.
 `Reject.SysWarning` and `Reject.SysSplice` include headers of a system root (`sys.json`'s `vxsys`):
-a `#warning` that only the frontend reports, and a `#line` split by a backslash, a space and a
-newline, which clang splices. -/
+a `#warning` that only the frontend reports, a `#line` split by a backslash, a space and a
+newline, which clang splices, and a query clang answers otherwise that changes only the files read
+(`Reject.SysQueryRead`), and a NUL byte before a `#line` (`Reject.SysNul`). `Reject.WideEnum` has an elaboration warning of the frontend's. -/
 
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
@@ -2937,7 +2943,8 @@ lean_lib CRejectFacet where
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
     `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm, `Reject.SysWarning,
-    `Reject.SysSplice]
+    `Reject.SysSplice, `Reject.SysQueryRead, `Reject.WideEnum,
+    `Reject.SysNul]
   extraDepTargets := #[`reject_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

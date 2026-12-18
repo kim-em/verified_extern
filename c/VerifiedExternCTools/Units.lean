@@ -124,10 +124,33 @@ def clangOnlyIdentifier (id : String) : Bool :=
     id.startsWith "__is_target_" || id.startsWith "__is_identifier" ||
     ["__COUNTER__", "__INCLUDE_LEVEL__", "__FILE_NAME__"].contains id
 
-/-- The first identifier of `text` (after line splicing; in comments and literals too, so
-conservatively) that `clangOnlyIdentifier` refuses. -/
+/-- The source `src` with its lines spliced as clang splices them (translation phase 2): a
+backslash, then any spaces, tabs, vertical tabs and form feeds, then a newline, is removed (clang
+warns about the whitespace only outside system headers). The lakefile's raw lexical scan splices
+with the same definition, word for word (`spliceLines` in `c/lakefile.lean`; scripts/c-backend.sh
+checks that they agree). -/
+def spliceLines (src : String) : String := Id.run do
+  let cs := src.toList.toArray
+  let mut out := ""
+  let mut i := 0
+  while i < cs.size do
+    let c := cs[i]!
+    if c == '\\' then
+      let mut j := i + 1
+      while j < cs.size && (cs[j]! == ' ' || cs[j]! == '\t' || cs[j]! == '\x0b' ||
+          cs[j]! == '\x0c') do
+        j := j + 1
+      if cs[j]? == some '\n' then
+        i := j + 1
+        continue
+    out := out.push c
+    i := i + 1
+  return out
+
+/-- The first identifier of `text` (after line splicing as clang splices, `spliceLines`; in
+comments and literals too, so conservatively) that `clangOnlyIdentifier` refuses. -/
 def queryProblem? (text : String) (also : Array String := #[]) : Option String := Id.run do
-  let cs := (text.replace "\\\n" "").toList.toArray
+  let cs := (spliceLines text).toList.toArray
   let mut i := 0
   while i < cs.size do
     if cs[i]!.isAlpha || cs[i]! == '_' then
@@ -156,8 +179,8 @@ what such an answer can change, all of which the facet checks after expansion:
   later conditional (`#if`, `#ifdef`, `defined`) changes that conditional's tokens in turn, and a
   `#`-stringified one is a string literal of the texts;
 - the files it reads (an `#include` or `#include_next` taken on one side only): clang's dependency
-  list must be the record's reads, exactly (`readsProblem?` in the facet), and every `#include`
-  and `__has_include` query is in the record;
+  list must be the record's reads, exactly (`readsProblem?` in the facet; `Reject.SysQueryRead`),
+  and every `#include` and `__has_include` query is in the record;
 - a pragma it emits: none but the inert ones may be in either text, and those are dropped from both;
   no `_Pragma` may be left;
 - a diagnostic: an `#error` fails either side (the frontend then writes no record); a warning

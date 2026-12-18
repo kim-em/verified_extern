@@ -69,15 +69,19 @@ guarantee.
   that is not a plain relative path, and a query clang answers itself (`__has_attribute`,
   `__COUNTER__`, …) in the unit or a header of a user root. A system root's headers (glibc's
   `sys/cdefs.h` asks `__has_attribute`, and spells `_Pragma` in macros) are left out of the
-  raw-text scan for queries, and the lexical scan refuses only line directives there (with lines
-  spliced as clang splices them, a backslash, spaces and a newline included); the rest is checked
-  after expansion instead:
+  raw-text scan for queries; the lexical scan keeps its character, trigraph and digraph
+  refusals there (NUL, carriage returns, other control characters and non-ASCII bytes, which clang
+  may read as whitespace or a line end, quietly in a system header) and, of the directives, refuses
+  only line directives, with lines spliced as clang splices them (a backslash, spaces and a newline
+  included, in the query scan too); the rest is checked after expansion instead:
   what an answer or a pragma there changes reaches the unit's tokens, its reads, its pragmas or its
   predefined macros, which the token, record and macro checks compare (the argument is at
   `VerifiedExternC.Units.systemRoot`); their snapshot lines are still scanned for `asm`, aliasing
   and startup attributes, location builtins and directives. A warning of the frontend's
   preprocessing or elaboration fails the facet, as clang's do (`-Werror`), also in a system
-  header, where clang keeps quiet (`Reject.SysWarning`; `Reject.SysSplice` for a split `#line`). A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
+  header, where clang keeps quiet (`Reject.SysWarning`, and `Reject.WideEnum` for an elaboration
+  warning); `Reject.SysSplice` and `Reject.SysNul` hide a `#line` in a system root's header, and
+  `Reject.SysQueryRead` answers a query otherwise there so that only the files read differ. A manifest may have machine roots (lean-ffi-proofs' `usr`, bound by `M.local.json`
   or a roots file, never checked in; a relative directory in `M.local.json` is read from the
   build's working directory, by the record check, the elaboration and the units check alike):
   clang searches them in the manifest's order (`-isystem` for a system
