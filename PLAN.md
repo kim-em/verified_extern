@@ -38,12 +38,13 @@ example above, `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
 replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
 integration branch, to be merged back into `main` once the stand-in can
-be replaced, which waits on this chain:
-kim-em/lean-verified-c-compiler#236 (milestone 14's plan), then #239
-(`C.CallInTotal`, `C.CImplements`) and #241 (`VerifiedCCLogic`, a
-minimal `c_exec`), then `lean-ffi-proofs` defining the real
-`LeanCImplements`; this repository then replaces the stand-in, proves
-the example bindings, and merges into `main`.
+be replaced. Of what that needs from `lean-verified-c-compiler`,
+`C.CallInTotal` and `C.CImplements` are published (#495, `946415805`,
+the #239 part) but not yet used here; `VerifiedCCLogic` and a minimal
+`c_exec` (#241) are not done, and milestone 14's plan (#236) is still
+open. Then `lean-ffi-proofs` defines the real `LeanCImplements` on
+them, and this repository replaces the stand-in, proves the example
+bindings, and merges into `main`.
 
 There are two backends, chosen by the spec's head:
 - **C:** `LeanFFI.LeanCImplements` (from `lean-ffi-proofs`), compiled by
@@ -246,10 +247,12 @@ image-checked or replay-checked.
   only by `lake exe lean-cfront-embed update` (or `update-inline`). The
   frontend's lakefile pattern (`cRecords`, below) revalidates the lookups
   and bytes whenever a compiled literal is reused. It hashes
-  host headers too. Every manifest is `lean-ffi-proofs`' profile:
-  `"minimalMath": true`, with the elementwise builtins off, so `lean.h`
-  includes the frontend's minimal `<math.h>` (written by
-  `lean-cfront-embed headers --minimal-math`; it defines `isnan` and
+  host headers too. The checked-in manifests are `lean-ffi-proofs`'
+  profile, `"minimalMath": true` with the elementwise builtins off; the
+  facet does not require that, but follows each manifest's settings
+  (the frontend's header set, `lean-cfront-embed headers`, with
+  `--minimal-math` for such a manifest). Under that profile `lean.h`
+  includes the frontend's minimal `<math.h>` (it defines `isnan` and
   `signbit` only), which includes the C library's, read through a
   machine root and pinned like any other file. On a host whose headers
   differ, rebuilding the module that uses `include_c` fails with an
@@ -284,41 +287,56 @@ image-checked or replay-checked.
     manifest defines `NDEBUG` and rejects `bit-field-type` (GCC's types
     of bit-fields, which the frontend uses and clang does not); no
     bit-field has a type wider than `int` and a narrower width;
-  - machine roots are bound outside the repository, by `M.local.json`
-    (a relative directory read from the build's working directory, by
-    the record check, the elaboration and the units check alike) or a
-    roots file, and searched in the manifest's order (`-isystem` for a
-    system root); a record then pins this host's headers, so such a
-    unit is not portable;
+  - a machine root is bound locally, by `M.local.json` (a relative
+    directory read from the build's working directory, by the record
+    check, the elaboration and the units check alike) or a roots file,
+    and searched in the manifest's order (`-isystem` for a system
+    root); the record pins every file read through it, so the replay
+    fails wherever the binding does not reproduce the recorded lookups
+    and bytes (the C library's headers usually differ between hosts;
+    `Accept.MachineRoot` binds a tracked directory and its record is
+    reused from a consumer workspace);
   - no two roots at one directory, user roots before system roots, and
     every include or `__has_include` name a plain relative path;
   - clang preprocesses with the frontend's own macro command line for a
     host clang (`-undef`, its predefined macros, the manifest's macros,
     its features header), and the frontend's headers come from the
     pinned `lean-cfront-embed headers`, digest-checked;
-  - clang's predefined macros under the facet's flags (`clang -dM -E`,
-    and `__FLT_EVAL_METHOD__`, which `-dM` omits) must be exactly the
-    frontend's predefined-macro set for the manifest
+  - clang's predefined macros under the facet's flags, on an empty
+    input (`clang -dM -E`, and `__FLT_EVAL_METHOD__`, which `-dM`
+    omits), against the frontend's predefined-macro set for the manifest
     (`lean-cfront-embed predefines`, lean-c-frontend#279 and #284, whose
-    digest the record keeps), beside the frontend's features header
-    (`--same-macros`);
-  - clang's preprocessed tokens must be the frontend's, with no pragma
-    in either text but the inert ones of the toolchain's and the
-    frontend's headers, and none at all in a unit or its own headers;
-    no universal character name, and ASCII outside literals; no builtin
+    digest the record keeps; `--same-macros`): every macro clang lists
+    is the set's, with the same definition, or one of the features
+    header's definitions; every macro of the set is clang's; none the
+    set undefines is clang's. Not compared: the features header's
+    definitions clang lacks, and the dynamic macros and operators
+    (`__FILE__`, `__has_include`, …), which the token comparison
+    covers;
+  - clang's preprocessed tokens must be the frontend's, with the inert
+    pragmas (`inertPragma`) dropped from both texts, wherever they came
+    from, and any other pragma, `_Pragma` or `__pragma` refused; no
+    universal character name, and ASCII outside literals; no builtin
     outside `clangBuiltins` (those clang and the frontend evaluate
     alike; not the `__builtin_elementwise_*` ones, which `lean.h` does
     not use with the elementwise builtins off), and no unit declaring a
     builtin's name;
-  - the raw-text and snapshot scans have two levels and skip no file:
-    the unit and its user roots' headers are scanned strictly (no query
-    clang answers itself, no pragma or `_Pragma`, ASCII outside
-    literals); the toolchain's, the frontend's and a system or machine
-    root's headers at the system level (the character, trigraph, digraph and
-    line-directive refusals; what a query or pragma there changes is
-    left to the checks after expansion); clang's line markers are
-    checked against its include stack and its read set
-    (`markerProblem?`);
+  - the raw-text and snapshot scans have two levels and skip no file.
+    The raw scan reads the unit and its user roots' headers strictly:
+    printable ASCII only, even in comments and literals, no trigraph or
+    `%:` digraph, no directive but the known ones (so no pragma), no
+    `_Pragma`, and no query clang answers itself. It reads the
+    toolchain's, the frontend's and a system root's headers at the
+    system level: the same character rules except non-ASCII in
+    comments, trigraphs and `%:`, and of the directives only line
+    directives refused; what a query or pragma there changes is left to
+    the checks after expansion. The snapshot scan (`sourceProblem?`)
+    admits a directive only as an inert pragma on a system header's
+    line. Clang's line markers are checked for consistency
+    (`markerProblem?`: clang's form, a file clang read, the flag `3`
+    only on a system header, entries and exits matching the stack the
+    markers themselves build); which file a line came from is still
+    clang's word;
   - a warning of the frontend's preprocessing or elaboration fails the
     facet, as clang's do under `-Werror`, so a unit with, say, an
     enumerator outside `int` is refused;
@@ -326,7 +344,8 @@ image-checked or replay-checked.
   - EmitC's declarations are preprocessed apart from the unit, with no
     header: `uint*_t` and `size_t` are `#define`d to clang's
     `__UINT*_TYPE__` and `__SIZE_TYPE__`, so they declare no typedef
-    that could clash with the unit's headers;
+    that could clash with the unit's headers (trusted: that these are
+    the types the Lean-generated callers' `uint*_t` and `size_t` have);
   - `lean-c-frontend` is at the pinned commit, and the packages it
     requires at the commits the workspace's `lake-manifest.json` gives
     (so a consumer's workspace decides those), with each checkout's

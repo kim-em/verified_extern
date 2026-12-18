@@ -154,11 +154,15 @@ the source bytes.
   the frontend's constants without importing them).
 - **Clang's dependency file and line markers.** The read-set check trusts clang's `-MD` output to
   list every file it read, and the source scan (`sourceProblem?`) trusts its line markers to say
-  which file each line came from. `markerProblem?` checks the markers against the include
-  structure: each is in clang's form and names a file clang read, only a system header (the
-  toolchain's, the frontend's, or one read through a system root) has the flag `3`, and files are
-  entered and left only by the flags `1` and `2`, matching the include stack
-  (`Reject.SysHeaderPragma`, `Reject.SysImpersonate`). Neither is checked by the token comparison.
+  which file each line came from. `markerProblem?` checks the markers for consistency, not
+  provenance: each is in clang's form and names a file clang read (or `<stdin>`, `<built-in>`,
+  `<command line>`), only a system header (the toolchain's, the frontend's, or one read through a
+  system root) has the flag `3` (`Reject.SysHeaderPragma`), and files are entered and left only by
+  the flags `1` and `2`, matching the include stack those same markers build. Nothing independent
+  of clang (such as the frontend's include trace) is compared with them, so clang's attribution of
+  lines to files stays trusted; the raw scan's refusal of line directives is what keeps a header
+  from forging it (`Reject.SysImpersonate` fails there, at its `#1`). Neither is checked by the
+  token comparison.
 - **The record against the disk.** The manifest, found through `Included.manifestPath` and not
   through a symlink, must be the one the record was made with; the record must be the expected one
   checked in beside it, written only by `lean-cfront-embed update` (`update-inline`); and the pinned
@@ -168,20 +172,26 @@ the source bytes.
 - **The same tokens** (`verified_extern_c_units --same-tokens`). Clang's preprocessed unit must be
   the frontend's own preprocessed text (`InternalCpp.runPure` on the run's recorded environment,
   which `checkRun` shows elaborates to the frozen program): the same preprocessing tokens, spellings
-  included. Line markers are skipped, and so are the inert pragmas of the toolchain's and the
-  frontend's headers (`once`, `GCC`/`clang diagnostic push`/`pop`/`ignored "-W…"`,
-  `clang deprecated(<macro>)`), on both sides, since clang does not print all of them. This closes
+  included. Line markers are skipped, and so are the inert pragmas (`inertPragma`: `once`,
+  `GCC`/`clang diagnostic push`/`pop`/`ignored "-W…"`, `clang deprecated(<macro>)`), on both sides
+  and whatever file they came from, since clang does not print all of them; their origin is checked
+  only on clang's side, by the snapshot scan, which admits them on a system header's lines. This closes
   the predefined-macro, `__has_*`, manifest-alias and token-pasting divergences. Trusted: the
   comparison, and the frontend's internal preprocessor.
 - **The frontend's own macro command line.** Clang preprocesses with the arguments lean-c-frontend's
   external preprocessor gives a host clang (`ExternalCpp.probeChecked`, `cppArgs`): `-undef`, its
   predefined macros, the manifest's macros and its features header. Clang's predefined macros under
-  the facet's flags (`clang -dM -E` on an empty unit, and the expansion of `__FLT_EVAL_METHOD__`,
-  which `-dM` omits) must be exactly the frontend's predefined-macro set for the manifest
-  (`lean-cfront-embed predefines`, lean-c-frontend#279 and #284, whose SHA-256 the record keeps),
-  beside the definitions of the frontend's features header (`--same-macros`; `Reject.PredefModule`,
-  `Reject.ExplicitUndef`). Trusted: `clang -dM -E` listing clang's predefined macros, and the
-  comparison; the token comparison still refuses any difference that reaches the unit's tokens.
+  the facet's flags, on an empty unit (`clang -dM -E`, and the expansion of `__FLT_EVAL_METHOD__`,
+  which `-dM` omits), are compared with the frontend's predefined-macro set for the manifest
+  (`lean-cfront-embed predefines`, lean-c-frontend#279 and #284, whose SHA-256 the record keeps;
+  `--same-macros`, `macrosProblem?`): every macro clang lists is the set's with the same definition
+  (parameter spacing normalised) or one of the features header's own definitions, every macro of
+  the set is clang's, and no macro the set undefines is clang's (`Reject.PredefModule`,
+  `Reject.ExplicitUndef`). Not compared: a features-header definition clang lacks, the macro state
+  after any header has run, and the dynamic macros and operators (`__FILE__`, `__has_include`, …),
+  which neither side lists. Trusted: `clang -dM -E` listing clang's predefined macros, and the
+  comparison; the token comparison stays the end-to-end check for anything that reaches the unit's
+  tokens.
 - **The pinned and hashed frontend checkout** (`frontendRev`, the target `frontend_checkout`, once
   per build). The workspace's `LeanCFrontend` must be at the pinned commit, and every file of that
   commit's tree must be a regular file of the checkout whose bytes (`git hash-object --no-filters`)
@@ -190,18 +200,26 @@ the source bytes.
   check at the commit the workspace's `lake-manifest.json` gives, not one this package pins, so a
   consumer's workspace decides that revision. Trusted: git, and Lake building the frontend from those
   files.
+- **Hashing the unit's files.** The facet digests the files clang read, and the frontend headers,
+  with the host's `sha256sum`, after clang has read them; it then preprocesses again and rereads
+  every header, and refuses any difference. That catches a change it can observe, not one made and
+  undone while clang was reading. Trusted: `sha256sum`, and that the unit's files are not replaced
+  transiently during the facet's run.
 - **The frontend's headers** are written by the pinned `lean-cfront-embed headers`, and each must
   have the digest it printed and the record's.
-- **The pinned configuration.** Every manifest gives `gnu17` (`-std=gnu17` is a pinned flag),
+- **The pinned configuration.** Every manifest must give `gnu17` (`-std=gnu17` is a pinned flag),
   `x86_64-linux`, `NDEBUG` (the facet adds no `-DNDEBUG` of its own: it comes from the manifest,
-  which must define it), `"reject": ["bit-field-type"]`, and `"minimalMath": true` with the
-  elementwise builtins off (`lean-ffi-proofs`' profile; the facet writes the minimal `<math.h>`'s
-  header set, `headers --minimal-math`). No two roots may be one directory, user roots precede
-  system roots, and every include or `__has_include` name is a plain relative path. A machine root,
-  such as the C library's `usr`, is bound outside the repository by `M.local.json` (a relative
-  directory read from the build's working directory) or a roots file, and every file read through it
-  is pinned in the record like any other, so such a unit is tied to this host's headers
-  (`Accept.MachineRoot`).
+  which must define it) and `"reject": ["bit-field-type"]`. The math and elementwise settings are
+  not required: the facet follows the manifest's (its frontend headers, `headers --minimal-math` for
+  a `minimalMath` manifest; the macro command line). The checked-in manifests all use
+  `lean-ffi-proofs`' profile, `"minimalMath": true` with the elementwise builtins off. No two roots
+  may be one directory, user roots precede system roots, and every include or `__has_include` name
+  is a plain relative path. A machine root, such as the C library's `usr`, is bound locally by
+  `M.local.json` (a relative directory read from the build's working directory) or a roots file,
+  and every file read through it is pinned in the record like any other. So the record replays
+  wherever the binding reproduces its lookups and bytes, and fails where they differ, as the C
+  library's headers usually do between hosts (`Accept.MachineRoot` binds a tracked directory, and
+  its record is reused from a consumer workspace).
 - **Refusals**, each a rule trusted to cover what it names:
   - `__DATE__`, `__TIME__` and `__TIMESTAMP__` (`-Wdate-time -Werror`);
   - pragmas: none in a unit or its user roots' headers, not even `once`, and no `_Pragma` or
@@ -211,8 +229,8 @@ the source bytes.
     `lean.h`'s inline functions call: `__builtin_memcpy`, `__c11_atomic_fetch_sub`, and
     `__builtin_expect` only as
     `__builtin_expect(…, <decimal literal>)`; with the elementwise builtins off, `lean.h` takes its
-    fallbacks for the `__builtin_elementwise_*` minimum and maximum, which are refused like any
-    other), and no unit declares a builtin's name or uses one as a label (clang's AST). **`clangBuiltins` is trusted to list only builtins that clang and the
+    fallbacks for the `__builtin_elementwise_*` minimum and maximum; they are not in
+    `clangBuiltins`, so a manifest that turned them on would be refused at this check), and no unit declares a builtin's name or uses one as a label (clang's AST). **`clangBuiltins` is trusted to list only builtins that clang and the
     pinned frontend give the same meaning**; it was taken by reading the frontend's
     `Elab/Body.lean` at the pin, and must be read again when the pin moves;
   - bit-fields: GCC's types of bit-fields (the `bit-field-type` profile), and any bit-field whose
@@ -221,15 +239,25 @@ the source bytes.
   - universal character names, and characters outside ASCII outside literals;
   - queries clang answers itself (`__has_attribute`, `__COUNTER__`, …), in the raw text of the unit
     and its user roots' headers too;
-  - the raw scans have two levels and skip no file. The unit and its user roots' headers are read
-    strictly. The toolchain's, the frontend's and a system or machine root's headers are read at the
-    system level (glibc's `sys/cdefs.h` asks `__has_attribute` and spells `_Pragma` in macros): NUL,
-    carriage returns, other control characters and non-ASCII characters outside a comment, trigraphs,
-    digraphs and line directives are refused there, with lines spliced as clang splices them, and
-    what a query or pragma there changes is left to the checks after expansion (the tokens, the reads,
-    the pragmas and the predefined macros; the argument is at `VerifiedExternC.Units.systemRoot`).
-    Their snapshot lines are still scanned. Trusted: that argument (`Reject.SysNul`,
-    `Reject.SysSplice`, `Reject.SysApostrophe`, `Reject.SysNonAscii`, `Reject.SysQueryRead`);
+  - the raw scans (`lexProblem?`, `queryProblem?`) have two levels and skip no file. The unit and
+    its user roots' headers are read strictly: printable ASCII only, even in comments and literals
+    (the token check's "ASCII outside literals" above is the weaker rule on the preprocessed text),
+    no trigraph or `%:` digraph (the scan refuses that spelling of `#`, not every digraph), no
+    directive but the known ones, no `_Pragma`, and no query clang answers itself. The toolchain's,
+    the frontend's and a system root's headers (by the manifest's `system` flag: a machine root that
+    is not a system root is read strictly) are read at the system level (glibc's `sys/cdefs.h` asks
+    `__has_attribute` and spells `_Pragma` in macros): NUL, carriage returns, other control
+    characters, non-ASCII characters outside a comment, trigraphs, `%:` and line directives are
+    refused there, with lines spliced as clang splices them, and a query or pragma there is left to
+    the checks after expansion. The argument (at `VerifiedExternC.Units.systemRoot`) is that
+    whatever such a query or pragma changes in what clang compiles reaches the compared tokens, the
+    read set (compared as real paths and SHA-256s, not as an order or a count of reads) or the
+    pragmas left in the text; what it changes otherwise (macro state that never reaches a token,
+    the order of includes) is not compared, and is trusted to change nothing clang compiles, since
+    clang compiles its preprocessed text, the text compared. The predefined-macro check does not
+    help here: it runs on an empty input. Their snapshot lines are still scanned. Trusted: that
+    argument (`Reject.SysNul`, `Reject.SysSplice`, `Reject.SysApostrophe`, `Reject.SysNonAscii`,
+    `Reject.SysQueryRead`);
   - warnings of the frontend's preprocessing or elaboration, as clang's under `-Werror`, also in a
     system header, where clang keeps quiet (`Reject.SysWarning`; `Reject.WideEnum`, an enumerator
     outside `int`).
@@ -241,13 +269,19 @@ the source bytes.
 - **`lean.h`.** EmitC's declarations of the bound symbols are preprocessed apart from the unit, with
   no header and clang's own macros, never with `lean.h` or the manifest's roots or macros: `uint8_t`
   … `uint64_t` and `size_t` are `#define`d to clang's `__UINT8_TYPE__` … `__UINT64_TYPE__` and
-  `__SIZE_TYPE__`, so they declare no typedef that could clash with the unit's headers. A `clang`
-  unit reaches `lean.h` only through its manifest's `lean` root, and its inline functions are then
-  compiled into the unit by clang; `lean.h` includes the frontend's minimal `<math.h>`, and through it
-  the C library's under a machine root. The units that do (`CGlibc`: `Glibc.LeanHeader`, and
-  `Glibc.Fnv1a`, `lean-ffi-proofs`' FNV-1a, must build) run in scripts/c-backend.sh's disposable
-  copy, with the C library bound there and their records written for that host's headers. An `lvcc`
-  unit that includes `lean.h` is refused (`Glibc.LvccLeanHeader`).
+  `__SIZE_TYPE__`, so they declare no typedef that could clash with the unit's headers. Trusted, at
+  both levels: that those macros are the types the Lean-generated callers' `uint*_t` and `size_t`
+  have (their `<stdint.h>` and `<stddef.h>`, the toolchain clang's, typedef them so); the prototype
+  test (`scripts/check-emitc-prototypes.sh`) compares declaration text, not resolved types. A
+  `clang` unit reaches `lean.h` through a root of its manifest; nothing requires a particular one.
+  In the fixtures it is the toolchain root `lean`, and under `lean-ffi-proofs`' profile `lean.h`
+  includes the frontend's minimal `<math.h>`, and through it the C library's under a machine root
+  (`CGlibc`, `c/tests/Glibc/lean.json`). `Glibc.LeanHeader` and `Glibc.Fnv1a` (`lean-ffi-proofs`'
+  FNV-1a) must build, in scripts/c-backend.sh's disposable copy, with the C library bound there and
+  their records written for that host's headers; the script checks that each object defines its
+  symbol, and does not run them. There is no `lean.h` ban for `lvcc`: an `lvcc` unit that includes
+  it fails the snapshot rule below, as `Glibc.LvccLeanHeader` does (at `__clang_max_align_nonce1`,
+  a reserved identifier from clang's `__stddef_max_align_t.h`, which `lean.h` reaches).
 
 ### The `clang` level
 
@@ -440,7 +474,7 @@ interface (#298, `920b53e6a`, docs/LVCC-COMPILE.md there).
 | the pinned frontend: its elaboration and freeze, the record replay, its headers, its internal preprocessor and the token comparison | yes | yes; for an AST-only claim, not once the proof identity is compared; for a claim about the C text, yes | for an AST-only claim, no (`toImage`); for a claim about the C text, yes |
 | the theorem's remaining premises (`LinkedFrom`, link well-formedness, the loader and foreign fit, footprint coverage) | not applicable | yes, assumed | those `toImage` does not discharge, listed with the C backend |
 | `clangBuiltins`, the refusals and the implementation-defined comparison of *The units* | yes | yes | not built |
-| `lean.h`'s inline functions, as compiled into the unit | by clang | not reachable (refused) | no |
+| `lean.h`'s inline functions, as compiled into the unit | by clang | not reachable (the snapshot rule refuses such a unit) | no |
 | the pinned `lean-cc` being the build of `c/lean-cc-rev` (the installer, trust on build) | not used | yes | not built |
 | the snapshot rule, `lvccBuiltins`, and the flags not expressed (decision 14a) | not used | yes | not built |
 | the export refusals (`-fvisibility=hidden` not expressed) | none: clang units get `-fvisibility=hidden` by default, which a unit can override, and nothing checks visibility | the image check (`lvcc` only); the Lake guards best-effort | not built (kim-em/lean-verified-c-compiler#245) |
