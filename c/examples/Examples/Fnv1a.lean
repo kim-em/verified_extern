@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! FNV-1a of the eight bytes of a word, in C (`fnv1a.c`), bound to its Lean definition.
 
@@ -14,7 +15,7 @@ def fnv1a.prototype (w : UInt64) : UInt64 :=
   (List.range 8).foldl (init := 0xcbf29ce484222325) fun h i =>
     (h ^^^ ((w >>> (8 * i.toUInt64)) &&& 0xff)) * 0x100000001b3
 
-def unit := include_c "fnv1a.c"
+noncomputable def unit := include_c "fnv1a.c" using "c.json"
 
 theorem fnv1a.spec : LeanFFI.LeanCImplements [unit] "vx_fnv1a_word" fnv1a.prototype := trivial
 

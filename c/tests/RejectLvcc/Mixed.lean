@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): one unit whose two bindings
 select different compilers (`clang` by default, and `lvcc`). The attribute accepts each; the facet
@@ -13,7 +14,7 @@ namespace RejectLvcc.Mixed
 def f.prototype (x : UInt64) : UInt64 := x
 def g.prototype (x : UInt64) : UInt64 := x + 1
 
-def unit := include_c "mixed.c"
+noncomputable def unit := include_c "mixed.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_mixed_f" f.prototype := trivial
 theorem g.spec : LeanFFI.LeanCImplements [unit] "vx_reject_mixed_g" g.prototype := trivial

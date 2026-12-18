@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! One step of xorshift64, in C (`xorshift.c`, which includes `xorshift_shifts.h` by a quoted
 include), bound to its Lean definition.
@@ -21,7 +22,7 @@ def xorshift64.prototype (x : UInt64) : UInt64 :=
   let x := x ^^^ (x >>> 7)
   x ^^^ (x <<< 17)
 
-def unit := include_c "xorshift.c"
+noncomputable def unit := include_c "xorshift.c" using "c.json"
 
 theorem xorshift64.spec : LeanFFI.LeanCImplements [unit] "vx_xorshift64" xorshift64.prototype :=
   trivial

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! SipHash-1-3 of one word, in C (`siphash13.c`), bound to its Lean definition.
 
@@ -36,7 +37,7 @@ def siphash13.prototype (k0 k1 m : UInt64) : UInt64 :=
   let s := round (round (round { s with v2 := s.v2 ^^^ 0xff }))
   s.v0 ^^^ s.v1 ^^^ s.v2 ^^^ s.v3
 
-def unit := include_c "siphash13.c"
+noncomputable def unit := include_c "siphash13.c" using "c.json"
 
 theorem siphash13.spec : LeanFFI.LeanCImplements [unit] "vx_siphash13" siphash13.prototype :=
   trivial

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST BUILD (scripts/c-backend.sh): a `clang` unit that includes the toolchain's `lean.h`, which
 is not strictly conforming C (`LEAN_CASSERT(…);` leaves a `;` at file scope), at the pinned GNU
@@ -13,7 +14,7 @@ namespace Accept.LeanHeader
 
 def f.prototype (x : UInt64) : UInt64 := x + 1
 
-def unit := include_c "lean_header.c"
+noncomputable def unit := include_c "lean_header.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_lean_header" f.prototype := trivial
 

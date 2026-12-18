@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST BUILD (scripts/c-backend.sh): an `lvcc` unit in the file `@lvcc_at.c`, which lean-cc
 would read as a response file if it were given the bare name (the facet passes `./@lvcc_at.c`),
@@ -13,7 +14,7 @@ namespace Accept.LvccAt
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit := include_c "@lvcc_at.c"
+noncomputable def unit := include_c "@lvcc_at.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_lvcc_at" f.prototype := trivial
 

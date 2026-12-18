@@ -3,7 +3,8 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # The C backend (c/), milestone 1 at the `clang` level and milestone 1b's `lvcc` compiler
-# (object-built), on stand-ins (decision 9 a). Run in c/ after `scripts/lean-cc-pin.sh` and
+# (object-built), on lean-c-frontend's `include_c` and `inline_c` and the stand-in for
+# lean-ffi-proofs' `LeanCImplements` (decision 9 a). Run in c/ after `scripts/lean-cc-pin.sh` and
 # `lake build VerifiedExternC VerifiedExternCTools verified_extern_c_read verified_extern_c_units
 # Examples ExamplesLvcc Examples:static c_examples_demo c_examples_difftest`.
 # - The pinned lean-cc is installed (`scripts/lean-cc-pin.sh --check`).
@@ -20,18 +21,21 @@
 #   and refuses a `clang` one.
 # - The facet's environment: `--no-build`, `LEAN_CC` and `CPATH` are refused.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
-#   write literally, an inline unit whose source is not a literal, a unit from another module, a
+#   write literally, an inline unit that is another constant, a unit from another module, a
 #   non-scalar signature and a spec with a non-standard axiom; the
 #   `verified_extern.o` facet of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label (spelled
 #   `__asm__`, and `asm`, a keyword in the pinned GNU dialect), a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
-#   symbol, a global name with whitespace, a hand-written unit whose file differs or is missing, a
-#   `#line` directive, a byte-order mark, the digraph `%:` (also split by a line continuation), a
-#   `#warning`, `__builtin_FILE`, `__TIME__`, and a `static` constructor, and its reader refuses an
+#   symbol, a global name with whitespace, a manifest whose dialect is not `gnu17`, a
+#   `#line` directive, the digraph `%:` (also split by a line continuation), a
+#   `#warning` and `__TIME__`, and its reader refuses an
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
 #   symbol (a later `@[extern "vx_fnv1a_word"]` of another type); and a caller C flag outside the
-#   allowlist (`CRejectFlags`). The image-level fixtures are scripts/c-image.sh's.
+#   allowlist (`CRejectFlags`). lean-c-frontend refuses to elaborate (`lean-cfront-embed update`
+#   writes no record for) a byte-order mark, `__builtin_FILE` and a `static` constructor, which the
+#   facet's scans refused when the units were stand-ins. The image-level fixtures are
+#   scripts/c-image.sh's.
 # - The `lvcc` must-fail fixtures: the facet of each module of `CRejectLvcc` refuses a unit outside
 #   lean-cc's slices (a thread-local object, with lean-cc's error naming it), a unit that includes
 #   `lean.h`, a unit whose bindings select two compilers, a snapshot naming an identifier lean-cc
@@ -51,15 +55,26 @@
 #   change files): a wrong pin (a scratch installation whose `pin.json` gives another digest, or
 #   another commit, under the fixed root that only the fixture library `CLvccPin` reads) is refused
 #   before lean-cc runs; a publication with a damaged identity is not reused; and a comment-only
-#   edit of a clang unit (`Stable.Comment`) gives a second record under its own key, beside the
-#   first, unchanged.
+#   edit of a clang unit (`Stable.Comment`, with its record updated) gives a second record under its
+#   own key, beside the first, unchanged; and the records' must-fail fixtures (`CRejectRecords`,
+#   which builds first): a C file edited after its record was written, a missing manifest, a
+#   manifest replaced by a symbolic link, and the copy's checkout of lean-c-frontend patched so that
+#   `lean-cfront-embed headers` writes a header with other bytes than the record's (refused as a
+#   checkout whose files are not the pinned commit's); and a workspace whose `LeanCFrontend` is at
+#   another commit than the pin (a commit of the same tree, in the copy).
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
 #   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, a
-#   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`);
+#   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`), a unit that
+#   branches on a macro of `lean.h` (`Accept.DeclsApart`: the declarations are preprocessed
+#   apart), one that branches on clang's own predefined macros (`Accept.Predefined`), and an
+#   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
+#   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
+#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's);
 #   and of `CAcceptLvcc`: an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing
 #   decide differently (`Accept.LvccView`: lean-cc compiles clang's branch), and an `lvcc` unit in
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
-#   254- and 255-byte names (`Accept.LvccLong254`, `Accept.LvccLong255`).
+#   249- and 250-byte names (`Accept.LvccLong249`, `Accept.LvccLong250`; 250 is the longest a unit
+#   can have, its expected record's name being 5 bytes longer).
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -68,6 +83,12 @@ cd "$root/c"
 fails=0
 fail() { echo "c-backend: $*" >&2; fails=$((fails + 1)); }
 has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
+
+# The lakefile's `require LeanCFrontend` and `frontendRev` give one commit.
+req=$(grep -A1 '^require LeanCFrontend' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
+pin=$(grep -E '^def frontendRev' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
+[ -n "$req" ] && [ "$req" = "$pin" ] ||
+  fail "the lakefile's \`require LeanCFrontend\` ($req) and \`frontendRev\` ($pin) differ"
 
 # The pinned lean-cc.
 "$root/scripts/lean-cc-pin.sh" --check || fail "the pinned lean-cc is not installed (scripts/lean-cc-pin.sh)"
@@ -252,8 +273,21 @@ expectLean() {
   fi
   echo "c-backend: tests/Reject/$f.lean: rejected as expected"
 }
-expectLean NotLiteral "the unit \`Reject.NotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
-expectLean InlineNotLiteral "the unit \`Reject.InlineNotLiteral.unit\` must be defined by \`include_c \"…\"\` or \`inline_c \"…\"\`, literally"
+expectLean NotLiteral "the unit \`Reject.NotLiteral.unit\` must be defined by \`include_c \"…\" using \"…\"\` or \`inline_c … using \"…\"\`, literally"
+expectLean InlineNotLiteral "the unit \`Reject.InlineNotLiteral.unit\` must be defined by \`include_c \"…\" using \"…\"\` or \`inline_c … using \"…\"\`, literally"
+
+# What lean-c-frontend itself refuses to elaborate, so that no unit can hold it: no record is
+# written (the update fails), so no module can freeze it.
+for spec in "bom_line.c|src/bom_line.c:1:4: error: expected ';' after declaration, found '#'" \
+    "builtin_file.c|the builtin '__builtin_FILE' is not supported [unsupported.builtin]" \
+    "constructor.c|attribute 'constructor' is not supported [unsupported.attribute]" \
+    "bit_field_generic.c|the elaboration profile rejects GCC's types of bit-field widths (the controlling expression of _Generic) [profile.bit-field-type]"; do
+  IFS='|' read -r f want <<< "$spec"
+  if out=$(lake exe lean-cfront-embed update tests/Reject/c.json "$f" 2>&1); then
+    rm -f "tests/Reject/c.records/$f.json"; fail "lean-c-frontend elaborated tests/Reject/$f"
+  elif has "$out" "$want"; then echo "c-backend: tests/Reject/$f: lean-c-frontend refuses it"
+  else fail "lean-c-frontend refused tests/Reject/$f, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+done
 expectLean CrossModule "c backend: the unit \`Examples.Fnv1a.unit\` is declared in another module; milestone 1's units must be declared in the binding's own module"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
 expectLean Axiom "verified_extern: \`Reject.Axiom.double.spec\` depends on [Reject.Axiom.trustMe]; only \`propext\`, \`Classical.choice\` and \`Quot.sound\` are allowed"
@@ -267,29 +301,39 @@ else
       "verified_extern: the C unit of \`Reject.ExtraGlobal\` defines the global symbol \`reject_extra_helper\`, which is not one of its verified symbols" \
       "verified_extern: the C unit of \`Reject.Undefined\` does not define \`vx_reject_undefined\`" \
       "verified_extern: the C unit \`Reject.SecondName.unit\` of \`Reject.SecondName\` uses the attribute \`alias\`" \
+      "gives the dialect \`c17\`; the C backend compiles \`gnu17\` only (\`-std=gnu17\`), so the manifest must give it" \
+      "does not define \`NDEBUG\`; the C backend requires it for C externs" \
+      "the value of the unit \`Reject.Payload.unit\` is not the one \`include_c\` or \`inline_c\` gives" \
+      "the unit \`Reject.HasIncludeDots.unit\` looks for \`no_such_dir/../stddef.h\`" \
+      "the unit \`Reject.HasAttribute.unit\` names \`__has_attribute\`: clang evaluates it itself" \
+      "of the unit \`Reject.AliasRoot.unit\` has the roots \`src\` and \`inc\` at one directory" \
+      "the C unit \`Reject.QueryAlias.unit\` of \`Reject.QueryAlias\`: verified_extern_c_units: clang's preprocessing of the unit is not lean-c-frontend's" \
+      "the C unit \`Reject.Fenv.unit\` of \`Reject.Fenv\`: verified_extern_c_units: lean-c-frontend's preprocessing has the pragma \`#pragma STDC FENV_ACCESS ON\`" \
+      "the C unit \`Reject.PragmaOp.unit\` of \`Reject.PragmaOp\`: verified_extern_c_units: lean-c-frontend's preprocessing has the pragma \`#pragma STDC FP_CONTRACT OFF\`" \
+      "the C unit \`Reject.ConstantP.unit\` of \`Reject.ConstantP\`: verified_extern_c_units: the builtin \`__builtin_constant_p\`, which clang and lean-c-frontend are not known to evaluate alike" \
+      "the C unit \`Reject.Ucn.unit\` of \`Reject.Ucn\`: verified_extern_c_units: lean-c-frontend's preprocessing has the universal character name \`\\u03b1\`" \
+      "of the unit \`Reject.NoBitFieldProfile.unit\` does not reject \`bit-field-type\`" \
+      "the C unit \`Reject.ExpectHint.unit\` of \`Reject.ExpectHint\`: verified_extern_c_units: \`__builtin_expect\` not called as \`__builtin_expect(…, <integer literal>)\`" \
+      "verified_extern: the C unit \`Reject.PragmaOnce.unit\` of \`Reject.PragmaOnce\` uses the directive \`#pragma\`, in" \
+      "the unit \`Reject.WideBitField.unit\` has the bit-field \`x\` of \`struct wide\`, of width 40 and a type of 64 bits" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
       "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
       "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
-      "verified_extern: the C unit \`Reject.BomLine.unit\` of \`Reject.BomLine\` uses the character U+feff, outside printable ASCII" \
       "verified_extern: the C unit \`Reject.DigraphLine.unit\` of \`Reject.DigraphLine\` uses the digraph \`%:\`" \
       "<stdin>:3:2: error: \"reject: a preprocessor warning\" [-Werror,-W#warnings]" \
       "verified_extern: the C unit \`Reject.SplitDigraph.unit\` of \`Reject.SplitDigraph\` uses the digraph \`%:\`" \
-      "verified_extern: the C unit \`Reject.BuiltinFile.unit\` of \`Reject.BuiltinFile\` uses the source-location builtin \`__builtin_FILE\`" \
       "error: expansion of date or time macro is not reproducible [-Werror,-Wdate-time]" \
-      "verified_extern: the C unit of \`Reject.Constructor\` has the section \`.init_array\`, whose entries run at startup or shutdown" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
       "verified_extern: the C unit of \`Reject.Data\` defines \`vx_reject_data\` as a \`OBJECT\` symbol; a verified symbol must be a function (\`FUNC\`)" \
       "verified_extern: the C unit of \`Reject.CallsVerified\` refers to \`vx_fnv1a_word\`, in the verified prefix \`vx_\`" \
       "verified_extern: the C unit of \`Reject.Whitespace\` has the global or undefined symbol \`reject helper\`, which is not a C identifier" \
-      "verified_extern: the C unit \`Reject.Stale.unit\` of \`Reject.Stale\` differs from its file" \
-      "verified_extern: the C unit \`Reject.Missing.unit\` of \`Reject.Missing\` records the file \`missing.c\`, but" \
       "verified_extern_read: Examples.Fnv1a: \`Examples.Fnv1a.fnv1a\` is replaced by the \`@[csimp]\` lemma \`Reject.Override.fnv1a_eq_other\`" \
       "verified_extern_read: Reject.OtherExtern: \`Reject.OtherExtern.fake\` has the extern entry \`vx_fnv1a_word\`, in a verified prefix, but is not a checked verified binding" \
       ; do
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning SplitDigraph BuiltinFile Time Override OtherExtern GnuAsm; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -298,7 +342,7 @@ fi
 
 # The `lvcc` must-fail fixtures, a throwaway build of each module's facet (an archive of `lvcc`
 # units is refused as such).
-lvccrej="ThreadLocal LeanHeader Mixed Reserved ConstantP BuiltinDecl BuiltinLabel UnusedLocal UndefLinux"
+lvccrej="ThreadLocal LeanHeader Mixed Reserved ConstantP BuiltinDecl BuiltinLabel UnusedLocal UndefLinux Expect ClangBuiltinDecl ClangBuiltinLabel"
 # shellcheck disable=SC2046
 if out=$(LAKE_ARTIFACT_CACHE=false lake build $(for m in $lvccrej; do echo "RejectLvcc.$m:verified_extern.o"; done) 2>&1); then
   fail "CRejectLvcc built"
@@ -306,14 +350,17 @@ else
   for want in \
       "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.ThreadLocal.unit\` of \`RejectLvcc.ThreadLocal\` (the \`lvcc\` compiler takes units inside lean-cc's current language slices only)" \
       "<stdin>:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
-      "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the directive \`#pragma clang diagnostic push\`" \
+      "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the identifier \`__clang_max_align_nonce1\`" \
       "verified_extern: the C unit \`RejectLvcc.Reserved.unit\` of \`RejectLvcc.Reserved\` uses, after clang's preprocessing, the identifier \`__PIE__\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: the C unit \`RejectLvcc.UndefLinux.unit\` of \`RejectLvcc.UndefLinux\` uses, after clang's preprocessing, the identifier \`linux\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: \`RejectLvcc.Mixed\` binds symbols of its C unit with the compilers [clang, lvcc]" \
-      "verified_extern: the C unit \`RejectLvcc.ConstantP.unit\` of \`RejectLvcc.ConstantP\` uses, after clang's preprocessing, the builtin \`__builtin_constant_p\`, which clang and lean-cc are not known to evaluate alike" \
+      "verified_extern: the C unit \`RejectLvcc.ConstantP.unit\` of \`RejectLvcc.ConstantP\`: verified_extern_c_units: the builtin \`__builtin_constant_p\`, which clang and lean-c-frontend are not known to evaluate alike" \
+      "verified_extern: the C unit \`RejectLvcc.Expect.unit\` of \`RejectLvcc.Expect\` uses, after clang's preprocessing, the builtin \`__builtin_expect\`, which clang and lean-cc are not known to evaluate alike" \
       "verified_extern: the C unit \`RejectLvcc.BuiltinDecl.unit\` of \`RejectLvcc.BuiltinDecl\` declares \`__builtin_popcount\` (a declaration or a label), a name reserved to the implementation; an \`lvcc\` unit may name a builtin only to call it" \
       "verified_extern: the C unit \`RejectLvcc.BuiltinLabel.unit\` of \`RejectLvcc.BuiltinLabel\` declares \`__builtin_popcount\` (a declaration or a label)" \
       "error: unused variable 'unused' [-Werror,-Wunused-variable]" \
+      "verified_extern: the C unit \`RejectLvcc.ClangBuiltinDecl.unit\` of \`RejectLvcc.ClangBuiltinDecl\` declares \`__builtin_popcount\` (a declaration or a label), a builtin's name" \
+      "verified_extern: the C unit \`RejectLvcc.ClangBuiltinLabel.unit\` of \`RejectLvcc.ClangBuiltinLabel\` declares \`__builtin_popcount\` (a declaration or a label), a builtin's name" \
       ; do
     if has "$out" "$want"; then echo "c-backend: CRejectLvcc: refused with \`$want\`"
     else fail "CRejectLvcc failed, but not with \`$want\`"; fi
@@ -372,6 +419,15 @@ scratch="$tmp/scratch"
 mkdir -p "$scratch/c/.lake/lean-cc"
 git -C "$repo" ls-files -z --cached --others --exclude-standard -- c core scripts |
   (cd "$repo" && tar --null -T - -cf -) | tar -C "$scratch" -xf -
+# The dependencies' checkouts (lean-c-frontend at the pinned commit: the same sources, with their
+# git directories, which Lake reads for the revision), so that the copy needs no network; their
+# builds are the copy's own.
+mkdir -p "$scratch/c/.lake/packages"
+for d in "$repo"/c/.lake/packages/*; do
+  p=c/.lake/packages/$(basename "$d")
+  { git -C "$repo/$p" ls-files -z; printf '.git\0'; } | (cd "$repo/$p" && tar --null -T - -cf -) |
+    { mkdir -p "$scratch/$p"; tar -C "$scratch/$p" -xf -; }
+done
 cp -a "$lccdir" "$scratch/c/.lake/lean-cc/"
 (
 cd "$scratch/c"
@@ -439,6 +495,8 @@ if lake build Stable.Comment:verified_extern.o >/dev/null 2>&1; then
   pub1=$(dirname "$(jq -r .object "$su")")
   cp "$pub1/unit.json" "$tmp/comment-pub1.json"
   printf '/* a comment-only edit */\n' >> "$sc"
+  lake exe lean-cfront-embed update tests/Stable/c.json comment.c >/dev/null 2>&1 ||
+    fail "the record of Stable.Comment could not be updated after a comment-only edit"
   if lake build Stable.Comment:verified_extern.o >/dev/null 2>&1; then
     pub2=$(dirname "$(jq -r .object "$su")")
     if [ "$pub1" != "$pub2" ] && [ "$(jq -r .sha256 "$su")" = "$(jq -r .sha256 "$tmp/comment-1.json")" ] &&
@@ -448,6 +506,78 @@ if lake build Stable.Comment:verified_extern.o >/dev/null 2>&1; then
     else fail "a comment-only edit did not give a second publication beside the first, unchanged"; fi
   else fail "Stable.Comment did not build after a comment-only edit"; fi
 else fail "Stable.Comment did not build"; fi
+# The records' must-fail fixtures (`CRejectRecords`, which has no `cRecords` target, so that the
+# change reaches the facet): each builds, then fails its facet once its file or its manifest is
+# changed; and every facet fails once the pinned `lean-cfront-embed headers` is changed in the
+# copy's checkout of lean-c-frontend (`Drift.Header`, whose record reads a frontend header): the
+# checkout's files are not the pinned commit's.
+if out=$(lake build CRejectRecords:static 2>&1); then
+  echo "c-backend: CRejectRecords builds before its changes"
+  printf '/* an edit after the record was written */\n' >> tests/Drift/edit.c
+  rm tests/Drift/missing.json
+  cp tests/Drift/symlink.json tests/Drift/symlink-copy.json
+  rm tests/Drift/symlink.json && ln -s symlink-copy.json tests/Drift/symlink.json
+  drift() {
+    m=$1; want=$2
+    if out=$(lake build "Drift.$m:verified_extern.o" 2>&1); then fail "Drift.$m built after its change"
+    elif has "$out" "$want"; then echo "c-backend: Drift.$m: refused as expected"
+    else fail "Drift.$m failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+  }
+  drift Edit "the record $(pwd)/tests/Drift/edit.records/edit.c.json of the unit \`Drift.Edit.unit\` does not hold on the disk any more: src/edit.c: the file's bytes differ from the expected record"
+  drift Missing "the manifest $(pwd)/tests/Drift/missing.json of the unit \`Drift.Missing.unit\` does not exist"
+  drift Symlink "the manifest of the unit \`Drift.Symlink.unit\`: $(pwd)/tests/Drift/symlink.json: the manifest is a symbolic link"
+  # The pinned `lean-cfront-embed headers`, patched in this copy only: it writes `stddef.h` with
+  # other bytes, and prints their digest.
+  main=.lake/packages/LeanCFrontend/LeanCFrontendEmbed/Main.lean
+  python3 -I - "$main" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "    for (n, h) in fs do IO.println s!\"{h}  {n}\"\n"
+new = ("    let other := \"/* not the frontend's */\\n\"\n"
+       "    IO.FS.writeFile (Pinned.joinDisk dir \"stddef.h\") other\n"
+       "    for (n, h) in fs do\n"
+       "      IO.println s!\"{if n == \"stddef.h\" then Sha256.hexDigest other.toUTF8 else h}  {n}\"\n")
+assert old in s
+open(p, "w").write(s.replace(old, new))
+PY
+  drift Header "the file \`LeanCFrontendEmbed/Main.lean\` of the workspace's \`LeanCFrontend\`"
+  has "$out" "is not the commit \`${pin//\"/}\`'s (its bytes hash to" ||
+    fail "Drift.Header was not refused for the file's bytes"
+  # The same change, hidden from git's comparisons (`assume-unchanged`, which `git status` and `git
+  # diff` honour): refused for the flag.
+  git -C .lake/packages/LeanCFrontend update-index --assume-unchanged LeanCFrontendEmbed/Main.lean
+  [ -z "$(git -C .lake/packages/LeanCFrontend status --porcelain)" ] ||
+    fail "git still reports the assume-unchanged change"
+  drift Header "the file \`LeanCFrontendEmbed/Main.lean\` of the workspace's \`LeanCFrontend\`"
+  has "$out" "is marked assume-unchanged in git's index" ||
+    fail "Drift.Header was not refused for the assume-unchanged flag"
+  git -C .lake/packages/LeanCFrontend update-index --no-assume-unchanged LeanCFrontendEmbed/Main.lean
+  git -C .lake/packages/LeanCFrontend checkout -q -- LeanCFrontendEmbed/Main.lean
+  # A package lean-c-frontend requires, `hardwarefloat`, with a tracked file changed (one no
+  # module builds from) and the frontend clean: refused for that file's bytes.
+  printf '\nnot the pinned commit\n' >> .lake/packages/hardwarefloat/README.md
+  drift Header "the file \`README.md\` of the workspace's \`hardwarefloat\`"
+  has "$out" "is not the commit \`" || fail "the hardwarefloat drift was not refused for the bytes"
+  git -C .lake/packages/hardwarefloat checkout -q -- README.md
+else fail "CRejectRecords did not build before its changes:"; printf '%s\n' "$out" >&2; fi
+# A workspace whose `LeanCFrontend` is at another commit: a commit of the same tree, which the
+# copy's lake-manifest.json pins, so that Lake takes it as resolved.
+fe=.lake/packages/LeanCFrontend
+git -C "$fe" -c user.name=vx -c user.email=vx@invalid commit -q --allow-empty -m "another commit"
+other=$(git -C "$fe" rev-parse HEAD)
+python3 -I - "$other" <<'PY'
+import json, sys
+m = json.load(open("lake-manifest.json"))
+for p in m["packages"]:
+    if p["name"] == "LeanCFrontend":
+        p["rev"] = sys.argv[1]
+json.dump(m, open("lake-manifest.json", "w"), indent=1)
+PY
+want="is at the commit \`$other\`, not \`${pin//\"/}\`, which verified_extern's C backend requires"
+if out=$(lake build Examples.Fnv1a:verified_extern.o 2>&1); then fail "the facet built with LeanCFrontend at $other"
+elif has "$out" "$want"; then echo "c-backend: LeanCFrontend at another commit: refused as expected"
+else fail "LeanCFrontend at another commit failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
 exit "$fails"
 ) || fails=$((fails + $?))
 chmod -R u+w "$scratch" && rm -rf "$scratch"
@@ -455,7 +585,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done
@@ -464,9 +594,9 @@ else
 fi
 # The `lvcc` ones (`CAcceptLvcc`), each module's facet.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build Accept.LvccView:verified_extern.o Accept.LvccAt:verified_extern.o \
-    Accept.LvccLong254:verified_extern.o Accept.LvccLong255:verified_extern.o 2>&1); then
-  for spec in LvccView:vx_accept_lvcc_view LvccAt:vx_accept_lvcc_at LvccLong254:vx_accept_lvcc_long254 \
-      LvccLong255:vx_accept_lvcc_long255; do
+    Accept.LvccLong249:verified_extern.o Accept.LvccLong250:verified_extern.o 2>&1); then
+  for spec in LvccView:vx_accept_lvcc_view LvccAt:vx_accept_lvcc_at LvccLong249:vx_accept_lvcc_long249 \
+      LvccLong250:vx_accept_lvcc_long250; do
     m=Accept.${spec%%:*}; s=${spec#*:}
     obj=$(jq -r .object ".lake/build/verified_extern/$m/unit.json")
     if nm "$obj" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptLvcc: $s built"

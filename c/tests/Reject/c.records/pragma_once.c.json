@@ -1,0 +1,15 @@
+{"format":"cfrontend/record","version":1,"manifest":"39bca028d50614b7fdcb929c90dd3bd51ae8dd7cfeaf4511b5f5949b42ddbc96","main":"src/pragma_once.c","events":[
+{"read":"src/pragma_once.c","sha256":"1dd6480e35221b24ad769c787824defe006113d2e9ba253aa850d36a1ccdfc53"},
+{"identity":"src/pragma_once.c","canonical":"src/pragma_once.c"},
+{"lookup":"lean/stdint.h","found":false},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":3,"found":null},
+{"lookup":"src/pragma_once.h","found":true},
+{"identity":"src/pragma_once.h","canonical":"src/pragma_once.h"},
+{"query":"#include","name":"pragma_once.h","quoted":true,"dir":"src/","start":0,"found":"src/pragma_once.h"},
+{"read":"src/pragma_once.h","sha256":"75e9a9486a004b46d691bdb1fa1af9f8172c8fb699bde731e3c931759490394c"}
+]}

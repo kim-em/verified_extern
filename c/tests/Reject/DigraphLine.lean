@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedExternC
+import LeanCFrontendEmbed
 
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): `digraph_line.c` spells `#line`
 as `%:line` to hide an assembler label. -/
@@ -11,7 +12,7 @@ namespace Reject.DigraphLine
 
 def f.prototype (x : UInt64) : UInt64 := x
 
-def unit := include_c "digraph_line.c"
+noncomputable def unit := include_c "digraph_line.c" using "c.json"
 
 theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_digraph_line" f.prototype := trivial
 

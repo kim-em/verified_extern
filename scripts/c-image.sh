@@ -3,8 +3,8 @@
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
 # The C backend's image check and replay (c/lakefile.lean, PLAN.md *Merged image check and
-# replay*), milestone 1 at the `clang` level, on stand-ins (decision 9 a), with milestone 1b's
-# `lvcc` units in a mixed image. Run in c/ after `scripts/lean-cc-pin.sh` and
+# replay*), milestone 1 at the `clang` level, on lean-c-frontend's units and the statement
+# stand-in (decision 9 a), with milestone 1b's `lvcc` units in a mixed image. Run in c/ after `scripts/lean-cc-pin.sh` and
 # `lake build verified_extern_c_read verified_extern_c_units verified_extern_c_imagecheck
 # verified_extern_c_replay c_examples_demo c_examples_difftest c_examples_unreferenced
 # c_examples_postponed`.
@@ -294,7 +294,7 @@ if out=$(LAKE_ARTIFACT_CACHE=false lake run verified_extern_imagecheck c_reject_
   fail "c_reject_link_args was image-checked"
 elif has "$out" "$want"; then echo "c-image: a consumer link argument: refused"
 else fail "c_reject_link_args was refused, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
-want="verified_extern: the module \`Examples.Fnv1a\` of package \`verified_extern_c\` is the root of the executables [c_ambiguous_root] and a module of the libraries [Examples]"
+want="verified_extern: the module \`Ambiguous.Root\` of package \`verified_extern_c\` is the root of the executables [c_ambiguous_root] and a module of the libraries [CAmbiguousRoot]"
 if out=$(LAKE_ARTIFACT_CACHE=false lake build c_ambiguous_root 2>&1); then fail "c_ambiguous_root linked"
 elif has "$out" "$want"; then echo "c-image: an executable root that is a library's module: refused"
 else fail "c_ambiguous_root failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi

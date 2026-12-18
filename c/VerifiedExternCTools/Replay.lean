@@ -176,8 +176,8 @@ def run (setup inv : System.FilePath) (record? : Option System.FilePath) (modS :
       throw s!"the spec `{spec}` names the units {st.units.toList.map (·.const)}, not the \
         inventory's {e.units.toList.map (·.1)}"
     for (u, (_, h)) in st.units.zip e.units do
-      unless sourceHash u.source == h do
-        throw s!"the unit `{u.const}` has the source hash {sourceHash u.source}, but the inventory \
+      unless u.hash == h do
+        throw s!"the unit `{u.const}` has the identity hash {u.hash}, but the inventory \
           records {h}"
   IO.println s!"verified_extern_replay: {mod}: {entries.size} binding(s), {newConstants.size} \
     constants replayed by the kernel against the toolchain ({cl.size} in the closure)"

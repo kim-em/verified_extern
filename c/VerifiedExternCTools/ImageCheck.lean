@@ -284,7 +284,7 @@ def run (reqFile : System.FilePath) : ExceptT String IO Unit := do
         (← rec_.getObjValAs? String "sha256" : String),
         (← rec_.getObjValAs? (Array String) "symbols"),
         ← (← (← rec_.getObjVal? "units").getArr?).mapM (·.getObjValAs? String "sourceHash"))
-    unless rschema == "verified_extern.c.unit-2" && rmod == m do
+    unless rschema == "verified_extern.c.unit-3" && rmod == m do
       fail s!"{r} is not the facet record of `{m}`"
     let compiler ← lift s!"the facet record {r}" (rec_.getObjValAs? String "compiler")
     let sha ← sha256File o

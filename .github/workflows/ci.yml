@@ -131,7 +131,8 @@ jobs:
             Examples ExamplesLvcc Examples:static c_examples_demo c_examples_difftest c_examples_unreferenced \
             c_examples_postponed \
             2>&1 | tee build.log
-          ! grep -E '^warning:' build.log
+          # The dependencies' own warnings (lean-c-frontend and its float libraries) are theirs.
+          ! grep -E '^warning:' build.log | grep -vE '^warning: (LeanCFrontend|LeanCFrontendEmbed|IEEEFloat|AArch64Float)/'
 
       # The examples' known answers, difftest and reader; each must-fail fixture fails as expected.
       - name: Examples and must-fail fixtures
