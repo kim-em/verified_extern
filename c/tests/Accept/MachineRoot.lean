@@ -6,10 +6,13 @@ import VerifiedExternC
 import LeanCFrontendEmbed
 
 /-! MUST BUILD (scripts/c-backend.sh): a unit whose manifest, `machine.json`, has a machine root,
-`usr`, as lean-ffi-proofs' header profile does (there, the C library's headers). The roots file
-`cfrontend-roots.local.json` beside it binds `usr` to `machine_usr`; scripts/c-backend.sh writes it,
-and it is not checked in. The record pins the header read through it by SHA-256, as any other, and
-clang searches the root in the manifest's order, as `-isystem`. -/
+`vx_fixture` (lean-ffi-proofs' header profile has one too, `usr`, for the C library's headers).
+`machine.local.json` binds it to `machine_inc`, by a path relative to the working directory, as
+lean-c-frontend reads such a binding; scripts/c-backend.sh writes it (it is not checked in), once
+for a build from this package and once for a build from a consumer workspace that requires this
+package (the record check, the elaboration and the units check all resolve it from the build's
+working directory). The record pins the header read through the root by SHA-256, as any other,
+and clang searches the root in the manifest's order, as `-isystem`. -/
 
 namespace Accept.MachineRoot
 

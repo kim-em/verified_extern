@@ -2752,13 +2752,18 @@ their locators, their expected records (`include_c`'s and `inline_c`'s), every l
 included, the raw bytes of every recorded file and every query. A library lists it in its
 `extraDepTargets`, so that a change to any of them re-elaborates its modules, which then report the
 drift (or freeze the new record, after `lake exe lean-cfront-embed update`). It runs in the
-package's directory, with Lake's toolchain for the toolchain roots. -/
+build's working directory, with the manifests' paths in the package, as the elaboration and the
+units check do, and with Lake's toolchain for the toolchain roots. -/
 def cRecords (pkg : Package) (manifests : Array FilePath) : FetchM (Job Unit) := do
   let job ← frontendEmbedJob
   let sysroot ← getLeanSysroot
   job.mapM fun path => do
-    let args := #["check", "--sysroot", sysroot.toString] ++ manifests.map (·.toString)
-    let out ← captureProc { cmd := path.toString, args, cwd := pkg.dir }
+    -- The manifests by their paths in the package, from the build's working directory (no `cwd`),
+    -- which is also the elaboration's (Lake runs `lean` there) and the units check's: so a relative
+    -- directory in a manifest's `M.local.json`, which lean-c-frontend reads against the working
+    -- directory, binds the same directory for all three, also when `pkg` is a dependency.
+    let args := #["check", "--sysroot", sysroot.toString] ++ manifests.map (pkg.dir / · |>.toString)
+    let out ← captureProc { cmd := path.toString, args }
     setTrace (.ofHash (pureHash out) "cfrontend records")
 
 /-- The examples' records: a change to a C file, or a header, re-elaborates the modules that
@@ -2838,7 +2843,7 @@ alone; `Reject.InlineSource` is the inline unit `Reject.InlineNotLiteral` names,
 target reject_records pkg : Unit :=
   cRecords pkg #["tests/Reject/c.json", "tests/Reject/c17.json", "tests/Reject/debug.json",
     "tests/Reject/alias.json", "tests/Reject/qalias.json", "tests/Reject/nobf.json",
-    "tests/Reject/predef.json"]
+    "tests/Reject/predef.json", "tests/Reject/undef.json"]
 
 lean_lib CRejectFacet where
   srcDir := "tests"
@@ -2847,7 +2852,7 @@ lean_lib CRejectFacet where
     `Reject.HasIncludeDots, `Reject.HasAttribute, `Reject.AliasRoot,
     `Reject.QueryAlias, `Reject.Fenv, `Reject.PragmaOp, `Reject.ConstantP, `Reject.Ucn,
     `Reject.NoBitFieldProfile, `Reject.WideBitField, `Reject.ExpectHint, `Reject.PragmaOnce,
-    `Reject.PredefModule, `Reject.InlineSource,
+    `Reject.PredefModule, `Reject.ExplicitUndef, `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
     `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm]
@@ -2905,8 +2910,9 @@ Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attrib
 (`Accept.SiblingUnit`), and `__FILE__` and `__BASE_FILE__` under the unit's own name
 (`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit that includes `lean.h`
 (`Accept.LeanHeader`), whose file-scope `;` the pinned GNU dialect takes, and a unit whose manifest
-has a machine root (`Accept.MachineRoot`, bound by a roots file scripts/c-backend.sh writes). Each
-module of `CAcceptLvcc`
+defines macros with several parameters (`Accept.MacroParams`). `CAcceptMachine` holds a unit whose
+manifest has a machine root (`Accept.MachineRoot`, bound by `machine.local.json`, which
+scripts/c-backend.sh writes). Each module of `CAcceptLvcc`
 must pass it too (the script builds each module's facet, not the library's archive): an `lvcc`
 unit whose conditionals clang and lean-cc's own preprocessing would decide differently
 (`Accept.LvccView`), and an `lvcc` unit whose file name begins with `@`, calling two of the
@@ -2917,15 +2923,29 @@ which the facet stages under a bounded name (`Accept.LvccLong249`,
 
 target accept_records pkg : Unit :=
   cRecords pkg #["tests/Accept/c.json", "tests/Accept/prefix.json", "tests/Accept/nostdint.json",
-    "tests/Accept/machine.json"]
+    "tests/Accept/params.json"]
 
 lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader,
     `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
     `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect,
-    `Accept.MachineRoot]
+    `Accept.MacroParams]
   extraDepTargets := #[`accept_records]
+  nativeFacets := fun shouldExport =>
+    #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
+
+/-- The records of `Accept.MachineRoot`, apart: its manifest's machine root needs a local binding
+(`tests/Accept/machine.local.json`, which scripts/c-backend.sh writes), which no other fixture
+needs. -/
+target machine_records pkg : Unit := cRecords pkg #["tests/Accept/machine.json"]
+
+/-- `Accept.MachineRoot`, a unit whose manifest has a machine root, in a library of its own, so that
+the other fixtures build without its binding. -/
+lean_lib CAcceptMachine where
+  srcDir := "tests"
+  roots := #[`Accept.MachineRoot]
+  extraDepTargets := #[`machine_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
 

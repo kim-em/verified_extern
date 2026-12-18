@@ -375,11 +375,32 @@ def tokensProblem? (fe cl : String) (builtins : Array String) : Option String :=
         clang: … {ctx b} …)"
   return builtinProblem? b builtins
 
+/-- A `#define` line with no white space in its parameter list, if it has one: lean-c-frontend
+writes `#define ADD(x, y) …` and clang's `-dM` `#define ADD(x,y) …`, one definition (C17
+6.10.3p2 compares the parameters' spellings, not the white space between them). The replacement
+list is left as it is. -/
+def normalizeParams (l : String) : String := Id.run do
+  let pre := "#define "
+  let rest := (l.drop pre.length).toString
+  let name := (rest.takeWhile fun c => c != ' ' && c != '(').toString
+  let after := (rest.drop name.length).toString
+  unless after.startsWith "(" do return l
+  let some close := after.toList.idxOf? ')' | return l
+  let params := String.ofList ((after.toList.take (close + 1)).filter (· != ' '))
+  return pre ++ name ++ params ++ String.ofList (after.toList.drop (close + 1))
+
 /-- The `#define` lines of `text` (a predefined-macro set, `clang -dM` output or a header), each
-without trailing spaces (clang writes `#define X ` for an empty `X`). -/
+without trailing spaces (clang writes `#define X ` for an empty `X`) and with its parameter list
+normalized (`normalizeParams`). -/
 def defineLines (text : String) : Array String :=
   ((text.splitOn "\n").filter (·.startsWith "#define ")).toArray.map
-    fun l => (l.dropEndWhile (· == ' ')).toString
+    fun l => normalizeParams (l.dropEndWhile (· == ' ')).toString
+
+/-- The names of the `#undef` lines of `text` (the predefined-macro set's: the standard macros it
+lacks and the manifest's `-U` names). -/
+def undefNames (text : String) : Array String :=
+  ((text.splitOn "\n").filter (·.startsWith "#undef ")).toArray.map
+    fun l => ((l.drop "#undef ".length).trimAscii).toString
 
 /-- The name a `#define` line defines: what follows `#define ` up to a `(`, a space or the end. -/
 def definedName (l : String) : String :=
@@ -399,14 +420,16 @@ with, and `probe` that clang's expansion of `( NAME )` for each of `unlisted`, o
 (`clang -E -P`), for the macros `-dM` does not list. Clang's flags `-include` the frontend's
 features header (`Headers.features`), which defines `__has_builtin`, `__has_extension`,
 `__has_feature`, `__building_module` and the `__lean_cfront_has_*` answers. So:
-- every macro clang's `-dM` lists is the set's, with the same `#define` line (parameters and
-  replacement list, spellings and spaces included), or one the features header defines, with one of
-  that header's own `#define` lines (and then the set's line too, if the set has the name);
+- no macro clang's `-dM` lists is one the set undefines (its `#undef` lines: the standard macros
+  it lacks and the manifest's `-U` names), even one the features header defines;
+- every macro clang's `-dM` lists is the set's, with the same `#define` line (the parameters'
+  spellings, and the replacement list, spellings and spaces included; `normalizeParams`), or one
+  the features header defines, with one of that header's own `#define` lines (and then the set's
+  line too, if the set has the name);
 - every macro of the set is listed by clang's `-dM`, or is one of `unlisted`, an object-like macro
   whose replacement list is clang's expansion of it;
 - each of `unlisted` that the set does not define clang does not expand either.
-The set's `#undef` lines (the standard macros it lacks) follow: clang may define none of those
-names. The dynamic macros and operators (`__FILE__`, `__has_include`, …), which neither lists, are
+The dynamic macros and operators (`__FILE__`, `__has_include`, …), which neither lists, are
 left to the token comparison (`tokensProblem?`), which stays the end-to-end check. -/
 def macrosProblem? (set cl probe : String) (unlisted : Array String)
     (features : String := LeanCFrontend.Headers.features) : Option String := Id.run do
@@ -414,9 +437,14 @@ def macrosProblem? (set cl probe : String) (unlisted : Array String)
   let feDefs := defineLines features
   let feNames := feDefs.map definedName
   let clDefs := defineLines cl
+  let undefs := undefNames set
   let theirs (n : String) := setDefs.find? (definedName · == n)
   for l in clDefs do
     let n := definedName l
+    -- A name the set undefines (a standard macro it lacks, or a `-U` of the manifest) is one
+    -- clang may not define, even by the features header.
+    if undefs.contains n then
+      return some s!"clang predefines `{l}`, which lean-c-frontend's set undefines (`#undef {n}`)"
     if feNames.contains n then
       unless feDefs.contains l do
         return some s!"clang predefines `{l}`, which is not the definition of `{n}` in \

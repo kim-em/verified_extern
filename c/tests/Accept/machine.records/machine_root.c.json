@@ -1,5 +1,5 @@
-{"format":"cfrontend/record","version":1,"manifest":"78e5c845ce1286387c6e46f6d8738cbe617f5472d89a95b821da8329b168df08","main":"src/machine_root.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
-{"read":"src/machine_root.c","sha256":"16f795c604f3cef1b5e484558e5dba28d633317c9e2086f93d1ed97b537a96b3"},
+{"format":"cfrontend/record","version":1,"manifest":"a001bd68f93c1fd0850de4d05d04c46dd5981ed58d4d5c97033058673f1dc8f0","main":"src/machine_root.c","predefines":"2a12ecbaff9e558d4412429bc0700fadcbe69e095a284c9200ac421ccfc6cce0","events":[
+{"read":"src/machine_root.c","sha256":"6167a3a6b8d9457e9ec18e93d0958e828675937cc63b538b57bfecc7f47d507e"},
 {"identity":"src/machine_root.c","canonical":"src/machine_root.c"},
 {"lookup":"lean/stdint.h","found":false},
 {"lookup":"frontend/stdint.h","found":false},
@@ -7,13 +7,13 @@
 {"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
 {"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
 {"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
-{"lookup":"usr/stdint.h","found":false},
+{"lookup":"vx_fixture/stdint.h","found":false},
 {"query":"__has_include_next","name":"stdint.h","quoted":false,"start":3,"found":null},
 {"lookup":"lean/vx_machine.h","found":false},
 {"lookup":"frontend/vx_machine.h","found":false},
 {"lookup":"clang/vx_machine.h","found":false},
-{"lookup":"usr/vx_machine.h","found":true},
-{"identity":"usr/vx_machine.h","canonical":"src/machine_usr/vx_machine.h"},
-{"query":"#include","name":"vx_machine.h","quoted":false,"start":0,"found":"usr/vx_machine.h"},
-{"read":"usr/vx_machine.h","sha256":"3e67409cb20cc1be7377b082afef216bf63284e2dac7f5d2cccfc79d0434f134"}
+{"lookup":"vx_fixture/vx_machine.h","found":true},
+{"identity":"vx_fixture/vx_machine.h","canonical":"src/machine_inc/vx_machine.h"},
+{"query":"#include","name":"vx_machine.h","quoted":false,"start":0,"found":"vx_fixture/vx_machine.h"},
+{"read":"vx_fixture/vx_machine.h","sha256":"97dfe9cb886dd75e532338548cd02561cb8f7adf68334112b1a5a7d05cf8aaf4"}
 ]}

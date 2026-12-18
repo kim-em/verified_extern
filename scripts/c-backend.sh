@@ -30,7 +30,8 @@
 #   symbol, a global name with whitespace, a manifest whose dialect is not `gnu17`, a
 #   `#line` directive, the digraph `%:` (also split by a line continuation), a
 #   `#warning` and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
-#   clang's under the facet's flags (`Reject.PredefModule`), and its reader refuses an
+#   clang's under the facet's flags (`Reject.PredefModule`, and `Reject.ExplicitUndef`, a name the
+#   set undefines that clang's features header defines), and its reader refuses an
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
 #   symbol (a later `@[extern "vx_fnv1a_word"]` of another type); and a caller C flag outside the
 #   allowlist (`CRejectFlags`). lean-c-frontend refuses to elaborate (`lean-cfront-embed update`
@@ -71,8 +72,10 @@
 #   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
 #   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
 #   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's), and a
-#   unit whose manifest has a machine root, `usr`, as lean-ffi-proofs' header profile does
-#   (`Accept.MachineRoot`, bound by a roots file this script writes);
+#   unit whose manifest defines macros of several parameters (`Accept.MacroParams`); and of
+#   `CAcceptMachine`, a unit whose manifest has a machine root, `vx_fixture`
+#   (`Accept.MachineRoot`, bound by `machine.local.json`, which this script writes if absent), also
+#   built from a consumer workspace that requires this package, with a binding relative to it;
 #   and of `CAcceptLvcc`: an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing
 #   decide differently (`Accept.LvccView`: lean-cc compiles clang's branch), and an `lvcc` unit in
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
@@ -87,10 +90,19 @@ fails=0
 fail() { echo "c-backend: $*" >&2; fails=$((fails + 1)); }
 has() { printf '%s\n' "$1" | grep -F -- "$2" >/dev/null; }
 
-# The local binding of `Accept.MachineRoot`'s machine root `usr` (never checked in: lean-c-frontend's
-# binding files are the machine's): a roots file beside its manifest.
-printf '{"format":"cfrontend/roots","version":1,"roots":{"usr":"machine_usr"}}\n' \
-  > tests/Accept/cfrontend-roots.local.json
+# The local binding of `Accept.MachineRoot`'s machine root `vx_fixture` (never checked in:
+# lean-c-frontend's binding files are the machine's), relative to the working directory: written if
+# it is absent (and removed at the end), used if it is this one, and otherwise left alone, and the
+# fixture fails.
+machineBinding=tests/Accept/machine.local.json
+machineWant='{"format":"cfrontend/roots","version":1,"roots":{"vx_fixture":"tests/Accept/machine_inc"}}'
+machineOurs=0
+trap '[ "$machineOurs" = 1 ] && rm -f "$root/c/$machineBinding"' EXIT
+if [ ! -e "$machineBinding" ]; then
+  printf '%s\n' "$machineWant" > "$machineBinding"; machineOurs=1
+elif [ "$(cat "$machineBinding")" != "$machineWant" ]; then
+  fail "$machineBinding exists with another binding; it is left as it is, so Accept.MachineRoot cannot run"
+fi
 
 # The lakefile's `require LeanCFrontend` and `frontendRev` give one commit.
 req=$(grep -A1 '^require LeanCFrontend' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
@@ -113,7 +125,7 @@ has "$out" "verified_extern_difftest: 6 bindings, 0 with disagreements" ||
 # build (`--setup`): the facet keeps its report, `read.txt`. Each example module, and each
 # executable root with its imports (an extern entry of the root itself is checked too).
 tmp=$(mktemp -d /var/tmp/c-backend.XXXXXX)
-trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ "$machineOurs" = 1 ] && rm -f "$root/c/$machineBinding"' EXIT
 if ! out=$(lake build Examples:static Examples.Mix:verified_extern.o Examples.Rotl:verified_extern.o \
     ExamplesDemo:verified_extern.o ExamplesDifftest:verified_extern.o 2>&1); then
   fail "the facets of the examples and the executable roots failed:"; printf '%s\n' "$out" >&2
@@ -323,6 +335,7 @@ else
       "of the unit \`Reject.NoBitFieldProfile.unit\` does not reject \`bit-field-type\`" \
       "the C unit \`Reject.ExpectHint.unit\` of \`Reject.ExpectHint\`: verified_extern_c_units: \`__builtin_expect\` not called as \`__builtin_expect(…, <integer literal>)\`" \
       "verified_extern: the C unit \`Reject.PragmaOnce.unit\` of \`Reject.PragmaOnce\` uses the directive \`#pragma\`, in" \
+      "the C unit \`Reject.ExplicitUndef.unit\` of \`Reject.ExplicitUndef\`: verified_extern_c_units: clang's predefined macros are not lean-c-frontend's for the unit's manifest: clang predefines \`#define __lean_cfront_has_extension_c_atomic 1\`, which lean-c-frontend's set undefines" \
       "the C unit \`Reject.PredefModule.unit\` of \`Reject.PredefModule\`: verified_extern_c_units: clang's predefined macros are not lean-c-frontend's for the unit's manifest: lean-c-frontend predefines \`#define __lean_cfront_elementwise_builtins 1\`, which clang does not define" \
       "the unit \`Reject.WideBitField.unit\` has the bit-field \`x\` of \`struct wide\`, of width 40 and a type of 64 bits" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
@@ -342,7 +355,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -570,6 +583,36 @@ PY
   has "$out" "is not the commit \`" || fail "the hardwarefloat drift was not refused for the bytes"
   git -C .lake/packages/hardwarefloat checkout -q -- README.md
 else fail "CRejectRecords did not build before its changes:"; printf '%s\n' "$out" >&2; fi
+# A consumer workspace (`consumer/ws`, two levels below the copy) that requires this package by path,
+# with the copy's dependencies (`packagesDir`), builds `Accept.MachineRoot` with a binding relative
+# to its own directory, the build's working directory: the record check (`cRecords`), the
+# elaboration and the units check all resolve it there, not from this package's directory.
+cons="$scratch/consumer/ws"
+mkdir -p "$cons"
+cp lean-toolchain "$cons/"
+printf 'import Lake\nopen Lake DSL\npackage consumer\nrequire verified_extern_c from "%s"\n' \
+  "$scratch/c" > "$cons/lakefile.lean"
+python3 -I - "$scratch/c" "$cons" <<'PY'
+import json, os, sys
+c, cons = sys.argv[1], sys.argv[2]
+m = json.load(open(os.path.join(c, "lake-manifest.json")))
+pk = [{"type": "path", "scope": "", "name": "verified_extern_c", "manifestFile": "lake-manifest.json",
+       "inherited": False, "dir": c, "configFile": "lakefile.lean"}]
+for p in m["packages"]:
+    q = dict(p, inherited=True)
+    if q["type"] == "path":
+        q["dir"] = os.path.normpath(os.path.join(c, q["dir"]))
+    pk.append(q)
+json.dump({"version": m["version"], "packagesDir": os.path.join(c, ".lake/packages"), "packages": pk,
+           "name": "consumer", "lakeDir": ".lake", "fixedToolchain": False},
+          open(os.path.join(cons, "lake-manifest.json"), "w"), indent=1)
+PY
+printf '{"format":"cfrontend/roots","version":1,"roots":{"vx_fixture":"../../c/tests/Accept/machine_inc"}}\n' \
+  > tests/Accept/machine.local.json
+if out=$(cd "$cons" && lake build Accept.MachineRoot:verified_extern.o 2>&1); then
+  echo "c-backend: a consumer workspace builds Accept.MachineRoot with a binding relative to it"
+else fail "a consumer workspace did not build Accept.MachineRoot:"; printf '%s\n' "$out" >&2; fi
+rm -f tests/Accept/machine.local.json
 # A workspace whose `LeanCFrontend` is at another commit: a commit of the same tree, which the
 # copy's lake-manifest.json pins, so that Lake takes it as resolved.
 fe=.lake/packages/LeanCFrontend
@@ -594,13 +637,18 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_machine_root; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_macro_params; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done
 else
   fail "CAcceptFacet failed:"; printf '%s\n' "$out" >&2
 fi
+# The machine root's (`CAcceptMachine`), with the binding above.
+if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptMachine:static 2>&1) &&
+    nm -A .lake/build/lib/libverified__extern__c_CAcceptMachine.a | grep -E " T vx_accept_machine_root\$" >/dev/null; then
+  echo "c-backend: CAcceptMachine: vx_accept_machine_root built"
+else fail "CAcceptMachine failed:"; printf '%s\n' "$out" >&2; fi
 # The `lvcc` ones (`CAcceptLvcc`), each module's facet.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build Accept.LvccView:verified_extern.o Accept.LvccAt:verified_extern.o \
     Accept.LvccLong249:verified_extern.o Accept.LvccLong250:verified_extern.o 2>&1); then

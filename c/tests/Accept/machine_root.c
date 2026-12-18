@@ -1,5 +1,6 @@
 /* MUST BUILD (Accept.MachineRoot): a unit whose manifest, machine.json, has the machine root
-   `usr` (as lean-ffi-proofs' header profile has), searched last, as a system root. */
+   `vx_fixture`, searched last, as a system root (lean-ffi-proofs' header profile has the
+   machine root `usr`). */
 #include <stdint.h>
 #include <vx_machine.h>
 

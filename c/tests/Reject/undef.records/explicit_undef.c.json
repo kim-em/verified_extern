@@ -1,0 +1,11 @@
+{"format":"cfrontend/record","version":1,"manifest":"5ce4256949de0bda8a629c3e8e3cd64d1eead58d8aa070da6df0e0ca5ccabb9c","main":"src/explicit_undef.c","predefines":"b0d0b220034d4191b784a725bb4cefb3037ac710a18ae5fb2e010f11d9e83882","events":[
+{"read":"src/explicit_undef.c","sha256":"4342c8e8d9ce701837086ad1bc433c1f203dd72131d8e1fdf7b77ef7fd0b8841"},
+{"identity":"src/explicit_undef.c","canonical":"src/explicit_undef.c"},
+{"lookup":"lean/stdint.h","found":false},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":3,"found":null}
+]}
