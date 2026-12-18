@@ -28,7 +28,8 @@ Milestone 1's `c` part at the `clang` level, built ahead of its producers agains
 `c/StandIn/`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a guarantee.
 
 - The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
-  unit with the toolchain's clang at the pinned flags and records the object's digest
+  unit with the toolchain's clang at the pinned flags (`-O2 -DNDEBUG -fPIC -std=gnu17`, GNU C17,
+  the extern C profile's dialect) and records the object's digest
   (`scripts/c-backend.sh`).
 - The missing-facet diagnosis: a linked library or executable with C bindings whose native facets
   omit `verified_extern.o` fails before the link, with the lakefile lines to add.
@@ -111,6 +112,7 @@ On `lean-verified-c-compiler`'s `lvcc-compile` interface (kim-em/lean-verified-c
   with names of 254 and 255 bytes.
 - Must-fail: a unit outside `lean-cc`'s slices (a thread-local object, refused with `lean-cc`'s
   error naming it), a unit that includes `lean.h`, a unit naming a reserved identifier (`__PIE__`),
+  a unit naming `linux` after undefining clang's GNU-mode macro,
   a unit calling `__builtin_constant_p`, a unit declaring `__builtin_popcount`, a unit with a
   label of that name, a unit with an
   unused local (the gate's `-Werror`), one unit with two compilers, an `lvcc` binding in a

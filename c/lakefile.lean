@@ -122,8 +122,12 @@ the image check reads: the object's SHA-256, its verified symbols, and the sourc
 it compiled.
 -/
 
-/-- The pinned clang flags of the `clang` level. -/
-def pinnedFlags : Array String := #["-O2", "-DNDEBUG", "-fPIC", "-std=c11"]
+/-- The pinned clang flags of the `clang` level. The dialect is GNU C17 (`-std=gnu17`), the extern
+C profile's: the toolchain's `lean.h` is not strictly conforming C (`LEAN_CASSERT(…);` leaves a `;`
+at file scope), and GNU C17 is lean-c-frontend's dialect for it and `lean-cc`'s default. GNU modes
+make `asm` a keyword (the scan refuses it in every spelling), predefine `linux` and `unix` as
+macros (`lvccSnapshotProblem?`), and disable trigraphs (`lexProblem?` still refuses them). -/
+def pinnedFlags : Array String := #["-O2", "-DNDEBUG", "-fPIC", "-std=gnu17"]
 
 /-- The C backend's package. -/
 def cPackage : FetchM Package := do
@@ -400,7 +404,7 @@ The unit is preprocessed once (`clang -E`), and that snapshot is what the facet 
 change in between. The scan covers every line that comes from the unit or from a header outside
 the Lean toolchain: no `asm` (an assembler label renames a declaration, so a function never
 checked against EmitC's declaration could take the bound name; top-level `asm` can define or rename
-symbols), no `#pragma` (`weak`, `redefine_extname`), and no attribute (`__attribute__((…))` or
+symbols; in every spelling, `asm`, a keyword in the pinned GNU dialect, `__asm` and `__asm__`), no `#pragma` (`weak`, `redefine_extname`), and no attribute (`__attribute__((…))` or
 `[[…]]`) named `alias`, `ifunc`, `weak`, `weakref`, `symver`, `constructor` or `destructor`. With no
 assembler label, the name of every function is its C identifier, which the forced declarations check
 against EmitC's prototype.
@@ -525,8 +529,10 @@ refuses what it cannot follow instead (fail closed):
 - any byte outside printable ASCII, tab, newline, vertical tab and form feed (so no byte-order mark,
   no carriage return, which clang also reads as a line end, and no non-ASCII text, even in
   comments);
-- trigraphs (`??=`, `??/`, …, which `-std=c11` enables, even in comments and strings), in the
-  raw source, and the digraph `%:`, another spelling of `#`, in the spliced source;
+- trigraphs (`??=`, `??/`, …), in the raw source, even in comments and strings: the pinned
+  `-std=gnu17` disables them (clang warns, and `-Werror` refuses, outside comments), but a
+  strictly conforming dialect would read them, so the scan refuses them whatever the dialect; and
+  the digraph `%:`, another spelling of `#`, in the spliced source;
 - a directive (a line whose first token, after line splicing of `\` and a newline and after
   comments, is `#`) other than an empty one or one of `knownDirectives`: so no `#line`, no
   `# <digits>`, no `#include_next`, `#ident` or `#assert`.
@@ -632,7 +638,10 @@ markers, so `lean-cc` reads no header and evaluates no conditional, and every pr
 clang, the same way for the gate, the scans and the compile. What could still differ is a macro
 that `lean-cc`'s preprocessor predefines and clang does not, which would expand in the snapshot's
 text: so the snapshot may contain no identifier reserved to the implementation (`__x`, `_X`) other
-than the keywords that are not macros (`lvccSnapshotProblem?`), nor `linux`, `unix` or `i386`. And
+than the keywords that are not macros (`lvccSnapshotProblem?`), nor `linux`, `unix` or `i386`. In
+the pinned GNU dialect clang predefines `linux` and `unix` (to 1) and expands them before the
+snapshot, so they reach it only after a unit's `#undef`, and then `lean-cc`'s preprocessor (the host
+gcc's, at the same `-std=gnu17`) would expand them again (`RejectLvcc.UndefLinux`). And
 a builtin survives preprocessing, so the two compilers could give one call two meanings (clang at
 `-O2` folds `__builtin_constant_p` of a `static const` object to 1, lean-cc to 0): the snapshot may
 call only the builtins of fixed arithmetic both compilers agree on (`lvccBuiltins`), and may
@@ -867,7 +876,8 @@ partial def reservedDecls (j : Lean.Json) (acc : Array String := #[]) : Array St
 /-- Why the snapshot `pp` (clang's preprocessed unit) is not one `lean-cc` compiles as clang does,
 if it is not (*One text*): an identifier, in any line (the toolchain's headers included), that
 `lean-cc` could predefine as a macro, a builtin outside `lvccBuiltins`, or a directive other than a
-line marker. -/
+line marker. `linux` and `unix` are macros of clang's too at the pinned `-std=gnu17`, so they are
+in the snapshot only if the unit undefined them, which `lean-cc`'s preprocessor would not see. -/
 def lvccSnapshotProblem? (pp : String) : Option String := Id.run do
   for l in pp.splitOn "\n" do
     if l.startsWith "# " then continue
@@ -2358,7 +2368,7 @@ lean_lib CRejectFacet where
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Stale, `Reject.Missing,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker, `Reject.Constructor, `Reject.BomLine,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph, `Reject.BuiltinFile,
-    `Reject.Time, `Reject.Override, `Reject.OtherExtern]
+    `Reject.Time, `Reject.Override, `Reject.OtherExtern, `Reject.GnuAsm]
   needs := #[reject_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -2367,7 +2377,8 @@ lean_lib CRejectFacet where
 accepted by the attribute but must fail its `verified_extern.o` facet: a unit outside `lean-cc`'s
 slices (`RejectLvcc.ThreadLocal`), a unit that includes `lean.h` (`RejectLvcc.LeanHeader`), one
 unit whose bindings select two compilers (`RejectLvcc.Mixed`), a snapshot that names an
-identifier lean-cc could predefine (`RejectLvcc.Reserved`), one that calls a builtin the two
+identifier lean-cc could predefine (`RejectLvcc.Reserved`, and `RejectLvcc.UndefLinux`, which
+undefines clang's `linux`), one that calls a builtin the two
 compilers evaluate differently (`RejectLvcc.ConstantP`), one that defines a function named as an
 allowed builtin (`RejectLvcc.BuiltinDecl`), and one that only the clang gate refuses (an unused
 local, `RejectLvcc.UnusedLocal`). The script builds each module's facet, not the library's archive
@@ -2381,7 +2392,7 @@ lean_lib CRejectLvcc where
   srcDir := "tests"
   roots := #[`RejectLvcc.ThreadLocal, `RejectLvcc.LeanHeader, `RejectLvcc.Mixed,
     `RejectLvcc.Reserved, `RejectLvcc.ConstantP, `RejectLvcc.BuiltinDecl, `RejectLvcc.UnusedLocal,
-    `RejectLvcc.BuiltinLabel]
+    `RejectLvcc.BuiltinLabel, `RejectLvcc.UndefLinux]
   needs := #[reject_lvcc_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -2391,7 +2402,8 @@ lean_lib CRejectLvcc where
 Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attribute argument named
 `alias` (`Accept.AttrArgs`), an inline unit that includes a sibling named `unit.c`
 (`Accept.SiblingUnit`), and `__FILE__` and `__BASE_FILE__` under the unit's own name
-(`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit). Each module of `CAcceptLvcc`
+(`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit that includes `lean.h`
+(`Accept.LeanHeader`), whose file-scope `;` the pinned GNU dialect takes. Each module of `CAcceptLvcc`
 must pass it too (the script builds each module's facet, not the library's archive): an `lvcc`
 unit whose conditionals clang and lean-cc's own preprocessing would decide differently
 (`Accept.LvccView`), and an `lvcc` unit whose file name begins with `@`, calling two of the
@@ -2403,7 +2415,7 @@ target accept_sources pkg : Array FilePath := cSources pkg "tests/Accept"
 
 lean_lib CAcceptFacet where
   srcDir := "tests"
-  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName]
+  roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader]
   needs := #[accept_sources]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
