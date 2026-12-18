@@ -7,8 +7,9 @@ import VerifiedExternC
 /-! MUST FAIL the `verified_extern.o` facet (scripts/c-backend.sh): an `lvcc` unit that includes
 `lean.h`. After clang's preprocessing, `lean.h` leaves `#pragma clang diagnostic` lines in the
 snapshot, a directive lean-cc would read itself, so the facet refuses the snapshot before lean-cc
-runs. (Read by lean-cc directly, `lean.h` is not inside its slices either: its `LEAN_CASSERT`
-gives `[parse.empty-declaration]`.) -/
+runs. (Read by lean-cc directly, `lean.h` is not inside its slices either: at the pinned
+`-std=gnu17` its file-scope `;` parses, but its atomics give `[profile.atomics]`; at `-std=c11`, its
+`LEAN_CASSERT` gave `[parse.empty-declaration]`.) -/
 
 namespace RejectLvcc.LeanHeader
 

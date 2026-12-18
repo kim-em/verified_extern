@@ -23,7 +23,8 @@
 #   write literally, an inline unit whose source is not a literal, a unit from another module, a
 #   non-scalar signature and a spec with a non-standard axiom; the
 #   `verified_extern.o` facet of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
-#   definition, a unit without the bound symbol, an `alias` attribute, an assembler label, a second
+#   definition, a unit without the bound symbol, an `alias` attribute, an assembler label (spelled
+#   `__asm__`, and `asm`, a keyword in the pinned GNU dialect), a second
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a hand-written unit whose file differs or is missing, a
 #   `#line` directive, a byte-order mark, the digraph `%:` (also split by a line continuation), a
@@ -34,7 +35,7 @@
 # - The `lvcc` must-fail fixtures: the facet of each module of `CRejectLvcc` refuses a unit outside
 #   lean-cc's slices (a thread-local object, with lean-cc's error naming it), a unit that includes
 #   `lean.h`, a unit whose bindings select two compilers, a snapshot naming an identifier lean-cc
-#   could predefine (`__PIE__`), one calling `__builtin_constant_p`, one defining its own
+#   could predefine (`__PIE__`, and `linux` after undefining clang's macro), one calling `__builtin_constant_p`, one defining its own
 #   `__builtin_popcount`, one with a label of that name, and one with an unused local (which only
 #   the clang gate refuses). An `lvcc` unit is refused when it is fetched other than for Lake's own
 #   link of an executable without exported symbols: an executable with `supportInterpreter` (Lake's
@@ -53,7 +54,8 @@
 #   edit of a clang unit (`Stable.Comment`) gives a second record under its own key, beside the
 #   first, unchanged.
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
-#   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name;
+#   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, a
+#   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`);
 #   and of `CAcceptLvcc`: an `lvcc` unit whose conditionals clang and lean-cc's own preprocessing
 #   decide differently (`Accept.LvccView`: lean-cc compiles clang's branch), and an `lvcc` unit in
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
@@ -266,6 +268,7 @@ else
       "verified_extern: the C unit of \`Reject.Undefined\` does not define \`vx_reject_undefined\`" \
       "verified_extern: the C unit \`Reject.SecondName.unit\` of \`Reject.SecondName\` uses the attribute \`alias\`" \
       "verified_extern: the C unit \`Reject.AsmLabel.unit\` of \`Reject.AsmLabel\` uses \`__asm__\`" \
+      "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
       "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
       "verified_extern: the C unit \`Reject.BomLine.unit\` of \`Reject.BomLine\` uses the character U+feff, outside printable ASCII" \
       "verified_extern: the C unit \`Reject.DigraphLine.unit\` of \`Reject.DigraphLine\` uses the digraph \`%:\`" \
@@ -286,7 +289,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning SplitDigraph BuiltinFile Time Override OtherExtern; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Stale Missing LineMarker Constructor BomLine DigraphLine Warning SplitDigraph BuiltinFile Time Override OtherExtern GnuAsm; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -295,7 +298,7 @@ fi
 
 # The `lvcc` must-fail fixtures, a throwaway build of each module's facet (an archive of `lvcc`
 # units is refused as such).
-lvccrej="ThreadLocal LeanHeader Mixed Reserved ConstantP BuiltinDecl BuiltinLabel UnusedLocal"
+lvccrej="ThreadLocal LeanHeader Mixed Reserved ConstantP BuiltinDecl BuiltinLabel UnusedLocal UndefLinux"
 # shellcheck disable=SC2046
 if out=$(LAKE_ARTIFACT_CACHE=false lake build $(for m in $lvccrej; do echo "RejectLvcc.$m:verified_extern.o"; done) 2>&1); then
   fail "CRejectLvcc built"
@@ -305,6 +308,7 @@ else
       "<stdin>:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
       "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the directive \`#pragma clang diagnostic push\`" \
       "verified_extern: the C unit \`RejectLvcc.Reserved.unit\` of \`RejectLvcc.Reserved\` uses, after clang's preprocessing, the identifier \`__PIE__\`, which \`lean-cc\`'s preprocessor may define as a macro" \
+      "verified_extern: the C unit \`RejectLvcc.UndefLinux.unit\` of \`RejectLvcc.UndefLinux\` uses, after clang's preprocessing, the identifier \`linux\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: \`RejectLvcc.Mixed\` binds symbols of its C unit with the compilers [clang, lvcc]" \
       "verified_extern: the C unit \`RejectLvcc.ConstantP.unit\` of \`RejectLvcc.ConstantP\` uses, after clang's preprocessing, the builtin \`__builtin_constant_p\`, which clang and lean-cc are not known to evaluate alike" \
       "verified_extern: the C unit \`RejectLvcc.BuiltinDecl.unit\` of \`RejectLvcc.BuiltinDecl\` declares \`__builtin_popcount\` (a declaration or a label), a name reserved to the implementation; an \`lvcc\` unit may name a builtin only to call it" \
@@ -451,7 +455,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done
