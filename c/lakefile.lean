@@ -114,7 +114,8 @@ For a module `M`, the facet:
    one check of both texts): the same preprocessing tokens; no pragma in either but the inert ones
    of the toolchain's and the frontend's headers (`inertPragma`: so no `STDC FENV_ACCESS`, `pack`,
    …), no `_Pragma` left, no universal character name or other character outside ASCII outside a
-   literal, and no builtin but those both compilers evaluate alike (`clangBuiltins`);
+   literal, and no builtin but those both compilers evaluate alike (`clangBuiltins`); and clang's
+   AST of the unit declares no builtin's name and has no label of one (`unitReservedDecls`);
    preprocesses EmitC's declaration of each bound symbol apart (`preprocessApart`), and compiles
    the declarations' output followed by the unit's, byte for byte, as one snapshot (`-x cpp-output`, `-Wmissing-prototypes -Werror`) with the toolchain's clang at the
    pinned flags, in a cleared environment (`toolEnv`): a definition of another type, or of a
@@ -580,8 +581,8 @@ refuses what it cannot follow instead (fail closed):
   `# <digits>`, no `#include_next`, `#ident` or `#assert`, and no `#pragma` (not even `once`: a
   pragma may mean one thing to clang and another to lean-c-frontend, `STDC FENV_ACCESS` to the
   frontend's AST and nothing to clang's code);
-- the pragma operators `_Pragma` and `__pragma`, anywhere (in comments and literals too, so
-  conservatively).
+- the pragma operators `_Pragma` and `__pragma`, as whole identifiers, anywhere (in comments and
+  literals too, so conservatively).
 A backslash that is followed by spaces and then a newline makes clang warn, which `-Werror` turns
 into an error. -/
 def lexProblem? (src : String) : Option String := Id.run do
@@ -595,8 +596,10 @@ def lexProblem? (src : String) : Option String := Id.run do
   -- Clang splices lines before it reads digraphs, so `%` and `:` can be split by `\` and a newline.
   let spliced := src.replace "\\\n" ""
   if (spliced.splitOn "%:").length > 1 then return some "the digraph `%:`"
-  for op in ["_Pragma", "__pragma"] do
-    if (spliced.splitOn op).length > 1 then return some s!"the pragma operator `{op}`"
+  -- Every maximal run of identifier characters, in comments and literals too.
+  let words := (spliced.split (fun c => !(c.isAlphanum || c == '_' || c == '$'))).toList
+  if let some op := words.find? (fun w => w.toString == "_Pragma" || w.toString == "__pragma") then
+    return some s!"the pragma operator `{op}`"
   let cs := spliced.toList.toArray
   let mut i := 0
   let mut atStart := true
@@ -938,6 +941,25 @@ partial def reservedDecls (j : Lean.Json) (acc : Array String := #[]) : Array St
   | .ok xs => xs.foldl (fun a x => reservedDecls x a) acc
   | .error _ => acc
 
+/-- The names of builtins' name spaces (`builtinPrefixes` in `verified_extern_c_units`): a
+`clang` unit may declare no name with one of these prefixes, nor use one as a label, since clang
+would take the unit's declaration and lean-c-frontend the builtin (`clangDeclProblem?`). -/
+def builtinPrefixes : List String :=
+  ["__builtin", "__atomic_", "__c11_atomic_", "__sync_", "__scoped_atomic_", "__opencl_atomic_",
+    "__hip_atomic_"]
+
+/-- The names reserved to the implementation that the C unit in the snapshot `iFile` declares
+(`reservedDecls`, on clang's AST: `-fsyntax-only -Xclang -ast-dump=json`, at the facet's
+`flags`), for both compilers' checks. -/
+def unitReservedDecls (mod : Lean.Name) (n : String) (cc : FilePath) (flags : Array String)
+    (iFile privDir : FilePath) : JobM (Array String) := do
+  let ast ← runOut cc.toString (#["-fsyntax-only", "-x", "cpp-output",
+    iFile.toString] ++ flags ++ #["-Xclang", "-ast-dump=json"]) (cwd := some privDir)
+  match Lean.Json.parse ast with
+  | .ok j => pure (reservedDecls j)
+  | .error e => error s!"verified_extern: clang's AST of the C unit `{n}` of `{mod}` is not \
+      JSON: {e}"
+
 /-- Why the snapshot `pp` (clang's preprocessed unit) is not one `lean-cc` compiles as clang does,
 if it is not (*One text*): an identifier, in any line (the toolchain's headers included), that
 `lean-cc` could predefine as a macro, a builtin outside `lvccBuiltins`, or a directive other than a
@@ -1047,8 +1069,7 @@ def lvccCompile (mod : Lean.Name) (n : String) (leanCc : LeanCc) (cc : FilePath)
     JobM LvccOut := do
   -- The clang gate: the same snapshot, at the same flags, with no object; its AST, for the names
   -- the unit declares (`reservedDecls`): a builtin's name may only be called.
-  let ast ← runOut cc.toString (#["-fsyntax-only", "-x", "cpp-output",
-    iFile.toString] ++ flags ++ #["-Xclang", "-ast-dump=json"]) (cwd := some privDir)
+  let decls ← unitReservedDecls mod n cc flags iFile privDir
   let (lccFlags, notExpressed) ← match lvccArgs flags with
     | .ok r => pure r
     | .error e => error s!"verified_extern: the C unit `{n}` of `{mod}` cannot be compiled \
@@ -1061,10 +1082,6 @@ def lvccCompile (mod : Lean.Name) (n : String) (leanCc : LeanCc) (cc : FilePath)
   if let some why := lvccSnapshotProblem? snapText then
     error s!"verified_extern: the C unit `{n}` of `{mod}` uses, after clang's \
       preprocessing, {why}; lean-cc compiles clang's snapshot, which must mean the same to both"
-  let decls ← match Lean.Json.parse ast with
-    | .ok j => pure (reservedDecls j)
-    | .error e => error s!"verified_extern: clang's AST of the C unit `{n}` of `{mod}` is not \
-        JSON: {e}"
   if let some d := decls[0]? then
     error s!"verified_extern: the C unit `{n}` of `{mod}` declares `{d}` (a declaration or a \
       label), a name reserved to the implementation; an `lvcc` unit may name a builtin only to \
@@ -1176,7 +1193,14 @@ file of the checkout (not a symbolic link, and no submodule), whose bytes, read 
 (`git hash-object --no-filters`, which reads the files themselves and applies no filter), have
 the tree's blob hash; and git sees no file it does not ignore that the tree does not have (`git
 status --porcelain`: an untracked source Lake could build, or a header beside the frontend's). -/
-def checkoutProblem? (dir : FilePath) (rev what : String) : IO (Option String) := do
+def checkoutProblem? (pkgDir : FilePath) (rev what : String) : IO (Option String) := do
+  -- The repository's root: a package may be a subdirectory of it (Lake's `subDir`), and the
+  -- tree's paths are the root's.
+  let topArgs := #["rev-parse", "--show-toplevel"]
+  let top ← IO.Process.output { cmd := "git", args := topArgs, cwd := pkgDir }
+  unless top.exitCode == 0 do
+    return some s!"{what} ({pkgDir}) is not a git checkout"
+  let dir : FilePath := top.stdout.trimAscii.toString
   let git (args : Array String) : IO (Option String) := do
     let o ← IO.Process.output { cmd := "git", args, cwd := dir }
     return if o.exitCode == 0 then some o.stdout else none
@@ -1226,26 +1250,24 @@ def checkoutProblem? (dir : FilePath) (rev what : String) : IO (Option String) :
       ({st.trimAscii.toString})"
   return none
 
-/-- The pinned `lean-cfront-embed`: the executable of the package `LeanCFrontend` that this
-package requires, which Lake builds from it at the required commit. The facet runs this build and
-no other copy (no path, option or variable selects another). The package's checkout must be at
-`frontendRev` (`git rev-parse HEAD` in its directory), and its files must be that commit's, read
-from the disk (`checkoutProblem?`), and so must those of every package lean-c-frontend requires
-(its `lake-manifest.json`), at the commit this workspace's manifest gives: the units check
-(`verified_extern_c_units`) is built from the same packages, so it is that code too. -/
-def frontendEmbedExe : FetchM LeanExe := do
-  let ws ← getWorkspace
+/-- Why the workspace `ws`'s lean-c-frontend is not the pinned one, if it is not: the package
+`LeanCFrontend`'s checkout must be at `frontendRev` (`git rev-parse HEAD` in its directory), and its
+files must be that commit's, read from the disk (`checkoutProblem?`), and so must those of every
+package lean-c-frontend requires (its `lake-manifest.json`), at the commit the workspace's manifest
+gives: the units check (`verified_extern_c_units`) and `lean-cfront-embed` are built from these
+packages, so they are that code. -/
+def frontendProblem? (ws : Workspace) : IO (Option String) := do
   let some p := ws.findPackageByName? `LeanCFrontend
-    | error "verified_extern: the package `LeanCFrontend` (lean-c-frontend) is not in the workspace"
+    | return some "the package `LeanCFrontend` (lean-c-frontend) is not in the workspace"
   let out ← IO.Process.output { cmd := "git", args := #["rev-parse", "HEAD"], cwd := p.dir }
   let rev := out.stdout.trimAscii.toString
   unless out.exitCode == 0 && rev == frontendRev do
-    error s!"verified_extern: the workspace's `LeanCFrontend` ({p.dir}) is at the commit \
+    return some s!"the workspace's `LeanCFrontend` ({p.dir}) is at the commit \
       `{if out.exitCode == 0 then rev else "unknown: " ++ out.stderr.trimAscii.toString}`, not \
       `{frontendRev}`, which verified_extern's C backend requires; require lean-c-frontend at \
       that commit (or drop your own requirement of it)"
   if let some why ← checkoutProblem? p.dir frontendRev "the workspace's `LeanCFrontend`" then
-    error s!"verified_extern: {why}; verified_extern's C backend runs lean-c-frontend's code at \
+    return some s!"{why}; verified_extern's C backend runs lean-c-frontend's code at \
       `{frontendRev}` only"
   -- The packages lean-c-frontend requires, at the commits the workspace's manifest gives.
   let entries (f : FilePath) : IO (Array Lean.Json) := do
@@ -1255,21 +1277,48 @@ def frontendEmbedExe : FetchM LeanExe := do
   let wsEntries ← entries (ws.root.dir / "lake-manifest.json")
   for d in feDeps do
     let some name := (d.getObjValAs? String "name").toOption
-      | error "verified_extern: lean-c-frontend's `lake-manifest.json` has a package with no name"
+      | return some "lean-c-frontend's `lake-manifest.json` has a package with no name"
     let some e := wsEntries.find? (fun e => (e.getObjValAs? String "name").toOption == some name)
-      | error s!"verified_extern: the workspace's `lake-manifest.json` has no package `{name}`, \
-          which lean-c-frontend requires"
+      | return some s!"the workspace's `lake-manifest.json` has no package `{name}`, which \
+          lean-c-frontend requires"
     let some dep := ws.findPackageByName? name.toName
-      | error s!"verified_extern: the package `{name}`, which lean-c-frontend requires, is not in \
-          the workspace"
+      | return some s!"the package `{name}`, which lean-c-frontend requires, is not in the \
+          workspace"
     let some depRev := (e.getObjValAs? String "rev").toOption
-      | error s!"verified_extern: the workspace's manifest gives no commit for `{name}`"
+      | return some s!"the workspace's manifest gives no commit for `{name}`"
     if let some why ← checkoutProblem? dep.dir depRev s!"the workspace's `{name}`" then
-      error s!"verified_extern: {why}; verified_extern's C backend runs lean-c-frontend's code \
-        (and its dependencies') at the pinned commits only"
+      return some s!"{why}; verified_extern's C backend runs lean-c-frontend's code (and its \
+        dependencies') at the pinned commits only"
+  return none
+
+/-- The check of the workspace's lean-c-frontend (`frontendProblem?`), once per build: the
+facets and `cRecords` all fetch this one job (`frontendEmbedJob`), which Lake runs once in a
+build and never saves, so every build checks the checkouts again. -/
+target frontend_checkout : Unit := do
+  let ws ← getWorkspace
+  Job.async do
+    if let some why ← frontendProblem? ws then error s!"verified_extern: {why}"
+
+/-- The pinned `lean-cfront-embed`: the executable of the package `LeanCFrontend` that this
+package requires, which Lake builds from it at the required commit. The facet runs this build and
+no other copy (no path, option or variable selects another). -/
+def frontendEmbedExe : FetchM LeanExe := do
+  let some p := (← getWorkspace).findPackageByName? `LeanCFrontend
+    | error "verified_extern: the package `LeanCFrontend` (lean-c-frontend) is not in the workspace"
   let some e := p.findLeanExe? `«lean-cfront-embed»
     | error "verified_extern: the package `LeanCFrontend` has no executable `lean-cfront-embed`"
   return e
+
+/-- The pinned `lean-cfront-embed`'s path, once the build's check of lean-c-frontend
+(`frontend_checkout`) has passed. -/
+def frontendEmbedJob : FetchM (Job FilePath) := do
+  let pkg ← cPackage
+  let exe ← (← frontendEmbedExe).exe.fetch
+  if h : pkg.keyName = __name__ then
+    let np : NPackage __name__ := ⟨pkg, h⟩
+    let chk ← fetch (np.toPackage.target `frontend_checkout)
+    return exe.zipWith (fun path _ => path) chk
+  else error s!"verified_extern: the C backend's package is `{pkg.keyName}`, not `{__name__}`"
 
 /-- The toolchain's C flags (`lean.ccFlags`) without its search directories (`-I`, `-isystem`):
 the unit's search list is its manifest's alone (`manifestFlags`). `-nostdinc` is kept, and added if
@@ -1473,7 +1522,7 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
     error s!"verified_extern: Lake's C compiler is `{lean.cc}`, not the toolchain's `{pinnedCc}`"
   let readJob ← (← cExe `verified_extern_c_read).exe.fetch
   let unitsJob ← (← cExe `verified_extern_c_units).exe.fetch
-  let embedJob ← (← frontendEmbedExe).exe.fetch
+  let embedJob ← frontendEmbedJob
   -- 3. The exact artifacts: `M`'s and those of every workspace module it imports, as Lake fetched
   -- them for this build. With Lake's artifact cache on (`LAKE_ARTIFACT_CACHE`) and full
   -- restoration off, a fetched `.olean` may exist only in the cache, so the copy that `LEAN_PATH`
@@ -1681,6 +1730,14 @@ def unitBuild (mod : Module) : FetchM (Job FilePath) := do
     let mut lvccIdSha := ""
     match leanCc? with
     | none =>
+      -- No declaration or label of a builtin's name (`builtinPrefixes`), on clang's AST: clang
+      -- would call the unit's function and lean-c-frontend's elaboration the builtin.
+      if unit?.isSome then
+        let decls ← unitReservedDecls mod.name n lean.cc flags iFile privDir
+        if let some d := decls.find? (fun d => builtinPrefixes.any (d.startsWith ·)) then
+          error s!"verified_extern: the C unit `{n}` of `{mod.name}` declares `{d}` (a \
+            declaration or a label), a builtin's name; a unit may name a builtin only to call it, \
+            since clang would take the unit's declaration and lean-c-frontend the builtin"
       discard <| runOut lean.cc.toString (#["-c", "-x", "cpp-output", iFile.toString, "-o",
         oFile.toString] ++ flags) (cwd := some privDir)
     | some leanCc =>
@@ -2658,7 +2715,7 @@ included, the raw bytes of every recorded file and every query. A library lists 
 drift (or freeze the new record, after `lake exe lean-cfront-embed update`). It runs in the
 package's directory, with Lake's toolchain for the toolchain roots. -/
 def cRecords (pkg : Package) (manifests : Array FilePath) : FetchM (Job Unit) := do
-  let job ← (← frontendEmbedExe).exe.fetch
+  let job ← frontendEmbedJob
   let sysroot ← getLeanSysroot
   job.mapM fun path => do
     let args := #["check", "--sysroot", sysroot.toString] ++ manifests.map (·.toString)
@@ -2749,7 +2806,7 @@ lean_lib CRejectFacet where
     `Reject.Data, `Reject.CallsVerified, `Reject.Whitespace, `Reject.Dialect, `Reject.Debug, `Reject.Payload,
     `Reject.HasIncludeDots, `Reject.HasAttribute, `Reject.AliasRoot,
     `Reject.QueryAlias, `Reject.Fenv, `Reject.PragmaOp, `Reject.ConstantP, `Reject.Ucn,
-    `Reject.NoBitFieldProfile, `Reject.WideBitField,
+    `Reject.NoBitFieldProfile, `Reject.WideBitField, `Reject.ExpectHint, `Reject.PragmaOnce,
     `Reject.InlineSource,
     `Reject.SetAlias, `Reject.AsmLabel, `Reject.LineMarker,
     `Reject.DigraphLine, `Reject.Warning, `Reject.SplitDigraph,
@@ -2782,7 +2839,8 @@ undefines clang's `linux`), one that calls a builtin the two
 compilers evaluate differently (`RejectLvcc.ConstantP`, which the check of both texts refuses
 first, as for a `clang` unit), one that calls a builtin clang and lean-c-frontend evaluate alike
 but lean-cc does not (`RejectLvcc.Expect`), one that defines a function named as an
-allowed builtin (`RejectLvcc.BuiltinDecl`), and one that only the clang gate refuses (an unused
+allowed builtin (`RejectLvcc.BuiltinDecl`, and the same unit bound at the `clang` level,
+`RejectLvcc.ClangBuiltinDecl`, with `RejectLvcc.ClangBuiltinLabel` for a label), and one that only the clang gate refuses (an unused
 local, `RejectLvcc.UnusedLocal`). The script builds each module's facet, not the library's archive
 (which refuses an `lvcc` unit). A wrong pin (`CLvccPin`, below) and the text-anchor audit are
 scripts/c-backend.sh's, and a tampered record and a record that does not match its object are
@@ -2794,7 +2852,8 @@ lean_lib CRejectLvcc where
   srcDir := "tests"
   roots := #[`RejectLvcc.ThreadLocal, `RejectLvcc.LeanHeader, `RejectLvcc.Mixed,
     `RejectLvcc.Reserved, `RejectLvcc.ConstantP, `RejectLvcc.BuiltinDecl, `RejectLvcc.UnusedLocal,
-    `RejectLvcc.BuiltinLabel, `RejectLvcc.UndefLinux, `RejectLvcc.Expect]
+    `RejectLvcc.BuiltinLabel, `RejectLvcc.UndefLinux, `RejectLvcc.Expect,
+    `RejectLvcc.ClangBuiltinDecl, `RejectLvcc.ClangBuiltinLabel]
   extraDepTargets := #[`reject_lvcc_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
@@ -2821,7 +2880,7 @@ lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.LeanHeader,
     `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
-    `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices]
+    `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

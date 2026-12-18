@@ -38,4 +38,13 @@ _Static_assert(_Alignof(__int128) == 16 && _Alignof(double) == 8 && _Alignof(lon
 _Static_assert((signed char)200 == -56, "conversion to a signed type is modular");
 _Static_assert((-8 >> 1) == -4, "right shift of a negative value is arithmetic");
 
-uint64_t vx_accept_impl_choices(uint64_t x) { return x ^ 1; }
+/* A bit-field of a type wider than `int` at its type's full width: its type is `unsigned long`
+   for both, so its arithmetic is done at 64 bits by both. */
+struct full { unsigned long x : 64; };
+_Static_assert(sizeof(struct full) == 8, "a full-width bit-field");
+
+uint64_t vx_accept_impl_choices(uint64_t x) {
+  struct full v = { .x = x };
+  v.x = v.x + 1;
+  return (uint64_t)(v.x - 1) ^ 1;
+}

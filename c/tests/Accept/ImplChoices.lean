@@ -8,7 +8,8 @@ import LeanCFrontendEmbed
 /-! MUST BUILD (scripts/c-backend.sh): `impl_choices.c` asserts the implementation-defined choices
 where lean-c-frontend's GCC-like profile and clang could differ (plain `char`'s signedness, the
 types of enumerations, the layout of structures, packed, aligned and with bit-fields, `long
-double`, integer conversions and shifts); the frontend checks each assertion when it elaborates
+double`, integer conversions and shifts, and an `unsigned long` bit-field of width 64, whose
+value the bound function computes with); the frontend checks each assertion when it elaborates
 the unit, and clang when the facet compiles it, so both agree on each. -/
 
 namespace Accept.ImplChoices

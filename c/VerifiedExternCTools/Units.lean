@@ -299,32 +299,30 @@ def builtinPrefixes : List String :=
   ["__builtin", "__atomic_", "__c11_atomic_", "__sync_", "__scoped_atomic_", "__opencl_atomic_",
     "__hip_atomic_"]
 
-/-- The tokens of the arguments of the call whose `(` is at `ts[i]`, split at its top-level
-commas, and the position past its `)`. -/
-def callArgs (ts : Array String) (i : Nat) : Array (Array String) := Id.run do
-  let mut args : Array (Array String) := #[]
-  let mut cur := #[]
+/-- The position of the `)` that closes the `(` at `ts[i]`, with `(`, `[` and `{` balanced, if
+there is one. -/
+def closing? (ts : Array String) (i : Nat) : Option Nat := Id.run do
   let mut depth := 0
-  let mut j := i
-  while j < ts.size do
-    let t := ts[j]!
-    if t == "(" || t == "[" || t == "{" then
-      depth := depth + 1
-      if depth > 1 then cur := cur.push t
+  for h : j in [i:ts.size] do
+    let t := ts[j]
+    if t == "(" || t == "[" || t == "{" then depth := depth + 1
     else if t == ")" || t == "]" || t == "}" then
+      if depth == 0 then return none
       depth := depth - 1
-      if depth == 0 then return args.push cur
-      cur := cur.push t
-    else if t == "," && depth == 1 then args := args.push cur; cur := #[]
-    else cur := cur.push t
-    j := j + 1
-  return args.push cur
+      if depth == 0 then return if t == ")" then some j else none
+  return none
+
+/-- Whether `t` is a decimal integer literal (with suffixes). -/
+def decimalLiteral (t : String) : Bool :=
+  (t.toList.head?.any (·.isDigit)) && t.toList.all (fun c => c.isDigit || "uUlL".toList.contains c)
 
 /-- Why the builtins of the tokens `ts` (clang's preprocessed unit, which has the frontend's
 tokens) are not ones clang and lean-c-frontend evaluate alike, if they are not: every identifier
 with a builtin prefix (`builtinPrefixes`) must be one of `allowed`; and `__builtin_expect`, whose
-second argument the frontend drops while clang evaluates it, must have an integer constant there
-(a decimal literal, in parentheses or not). -/
+second argument the frontend drops while clang evaluates it, must be called in the one shape
+`__builtin_expect ( … , <decimal literal> )`, the `(` right after its name and the `)` closing it
+(balanced), so that its last argument is that literal. Any other use (`(__builtin_expect)(…)`, a
+parenthesized or computed hint) is refused, fail closed. -/
 def builtinProblem? (ts : Array String) (allowed : Array String) : Option String := Id.run do
   for h : i in [0:ts.size] do
     let t := ts[i]
@@ -333,13 +331,12 @@ def builtinProblem? (ts : Array String) (allowed : Array String) : Option String
       return some s!"the builtin `{t}`, which clang and lean-c-frontend are not known to evaluate \
         alike (a unit may call {", ".intercalate (allowed.toList.map (s!"`{·}`"))} only)"
     if t == "__builtin_expect" then
-      let args := if ts[i+1]? == some "(" then callArgs ts (i + 1) else #[]
-      let hint := (args[1]?.getD #[]).filter (fun u => u != "(" && u != ")")
-      unless args.size == 2 && hint.size == 1 &&
-          (hint[0]!.toList.head?.any (·.isDigit)) &&
-          hint[0]!.toList.all (fun c => c.isDigit || "uUlL".toList.contains c) do
-        return some s!"`__builtin_expect` with a second argument that is not an integer literal \
-          (lean-c-frontend drops it, clang evaluates it)"
+      let ok := ts[i+1]? == some "(" && match closing? ts (i + 1) with
+        | some j => j ≥ i + 5 && ts[j-2]! == "," && decimalLiteral ts[j-1]!
+        | none => false
+      unless ok do
+        return some s!"`__builtin_expect` not called as `__builtin_expect(…, <integer literal>)` \
+          (lean-c-frontend drops its second argument, clang evaluates it)"
   return none
 
 /-- Why the frontend's preprocessed text `fe` and clang's `cl` are not one translation unit to

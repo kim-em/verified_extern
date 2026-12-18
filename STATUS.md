@@ -50,8 +50,9 @@ guarantee.
   the frontend's headers (`once`, `diagnostic push`/`pop`/`ignored`, `clang deprecated`), any
   `_Pragma` left, universal character names and other non-ASCII characters outside literals, and
   every builtin but those clang and the frontend evaluate alike (`clangBuiltins`: `lvccBuiltins`
-  and the ones `lean.h` calls, `__builtin_expect` with a literal hint); a unit and its own headers
-  may have no pragma at all. A manifest must reject `bit-field-type` (GCC's types of bit-fields),
+  and the ones `lean.h` calls, `__builtin_expect` only as `__builtin_expect(…, <literal>)`); a
+  unit and its own headers may have no pragma at all, and no unit may declare a builtin's name or
+  use it as a label (clang's AST). A manifest must reject `bit-field-type` (GCC's types of bit-fields),
   and no bit-field may have a type wider than `int` and a narrower width. EmitC's
   declarations are preprocessed apart from the unit, with the toolchain's headers. Refused: two
   roots at one directory, a file read through an outer root, an include or `__has_include` name
@@ -59,7 +60,8 @@ guarantee.
   `__COUNTER__`, …). The facet refuses a workspace whose `LeanCFrontend` is not at the pinned
   commit, or whose checkout's files (or those of the packages it requires, at the workspace
   manifest's commits) are not that commit's, read from the disk and compared with the commit's
-  blob hashes, with no file flagged `assume-unchanged` or `skip-worktree`. The records are written by `lake exe
+  blob hashes, with no file flagged `assume-unchanged` or `skip-worktree`: one check per build
+  (the target `frontend_checkout`), which the facets and `cRecords` share. The records are written by `lake exe
   lean-cfront-embed update` (and `update-inline`) only, and checked into the repository; a consumer
   library runs the pinned `check` first (`cRecords`, `extraDepTargets`).
   Must-fail: the record drifted (C edited after `update`), a missing or symlinked manifest, a
@@ -67,11 +69,15 @@ guarantee.
   (the record and source of one file, the elaborated program of another), the queries above, a
   query through a manifest macro (caught by the token comparison), two roots at one directory,
   `LeanCFrontend` at another commit, its checkout patched, and patched with the file flagged
-  `assume-unchanged`; `#pragma STDC FENV_ACCESS ON`, `_Pragma("STDC FP_CONTRACT OFF")`, a `clang`
+  `assume-unchanged`, and `hardwarefloat` changed; `#pragma STDC FENV_ACCESS ON`, `#pragma once` in a
+  unit's own header, `__builtin_expect` with a side-effecting hint, a `clang` unit declaring
+  `__builtin_popcount` or using it as a label, `_Pragma("STDC FP_CONTRACT OFF")`, a `clang`
   unit calling `__builtin_constant_p`, an identifier spelled `\u03b1`, a manifest that does not
   reject `bit-field-type`, a 40-bit `unsigned long` bit-field (and the frontend refuses `_Generic`
   of a bit-field); must-build: a unit asserting the implementation-defined choices (plain `char`,
-  enumeration types, structure layout with `packed`, `_Alignas` and bit-fields, `long double`),
+  enumeration types, structure layout with `packed`, `_Alignas` and bit-fields, `long double`, a
+  64-bit `unsigned long` bit-field in use), a `__builtin_expect` whose first argument has a comma
+  in `?:`,
   which both compilers check, a unit branching on a
   macro of `lean.h`, one branching on clang's own predefined macros, an inline unit that includes
   the file at its own logical name, a header whose path starts with an inner root's directory
