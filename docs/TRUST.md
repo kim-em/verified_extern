@@ -28,9 +28,11 @@ carry the guarantee once the statement is real, and what each of them trusts.
   or a failed check, never a wrong guarantee.
 - **The test backend** (`core/tests/VerifiedExternTests/TestBackend.lean`). No library module
   registers it. Its id is not one the reader is given outside the tests.
-- **Clang's preprocessing of a C unit**, at both levels. Clang's preprocessed tokens must be the
-  frontend's own (*The units*), so a difference fails the build. The comparison is trusted, not
-  clang's preprocessor.
+- **Clang's preprocessed tokens**, at both levels. They must be the frontend's own (*The units*),
+  so a difference fails the build: the comparison is trusted, not the token stream clang emits.
+  Clang's account of where the text came from is still trusted: its dependency file, which the
+  facet compares with the record's reads, and its line markers, which decide which lines are the
+  toolchain's or the facet's own and skip the source scan (*The units*).
 - **The consumer's link flags and Lake's link.** The image check refuses any consumer link
   argument, derives the toolchain's link flags itself, and links the image it records itself.
 - **The missing-facet diagnosis** (`verified_extern.facetcheck`). It only makes the error early and
@@ -143,6 +145,9 @@ the source bytes.
   the one these bytes give, as the pinned frontend elaborates them. Trusted: the pinned frontend's
   elaboration and freeze, and the decoder of the literal's shape (`Statement.decode`, which names
   the frontend's constants without importing them).
+- **Clang's dependency file and line markers.** The read-set check trusts clang's `-MD` output to
+  list every file it read, and the source scan (`sourceProblem?`) trusts its line markers to say
+  which file each line came from. Neither is checked by the token comparison.
 - **The record against the disk.** The manifest, found through `Included.manifestPath` and not
   through a symlink, must be the one the record was made with; the record must be the expected one
   checked in beside it, written only by `lean-cfront-embed update` (`update-inline`); and the pinned
@@ -168,7 +173,8 @@ the source bytes.
   commit's tree must be a regular file of the checkout whose bytes (`git hash-object --no-filters`)
   have the tree's blob hash, with no `assume-unchanged` or `skip-worktree` flag, no symlink or
   submodule, and no untracked file git does not ignore. Its dependency `hardwarefloat` gets the same
-  check at the workspace manifest's commit. Trusted: git, and Lake building the frontend from those
+  check at the commit the workspace's `lake-manifest.json` gives, not one this package pins, so a
+  consumer's workspace decides that revision. Trusted: git, and Lake building the frontend from those
   files.
 - **The frontend's headers** are written by the pinned `lean-cfront-embed headers`, and each must
   have the digest it printed and the record's.
@@ -290,6 +296,31 @@ interface (#298, `920b53e6a`, docs/LVCC-COMPILE.md there).
   That waits on the real statement: until then nothing ties a proof to the unit `lean-cc` compiled,
   and an `lvcc` unit trusts the stand-in exactly as a `clang` unit does, except that clang no longer
   compiles it (it still preprocesses and checks it).
+- **What the identity comparison would not settle.** docs/LVCC-COMPILE.md at the pin lists the
+  premises a consumer must meet for `compile_refines`, `compile_no_stuck` and `compile_safe`. These
+  are whole-execution theorems about a linked image, and they exist today. The per-call result a
+  binding needs, carrying a `C.CImplements` proof to the image (`CImplements.toImage`), does not
+  (milestone 8). Even with the identity compared, these premises stay assumptions on this branch,
+  which checks the object's record and audits the link inputs but establishes none of them in the
+  model:
+  - `LinkedFrom`: the objects and the foreign components link into the image the theorem is about.
+    `lean-cc --check-image` would show it for a checked link, but it is not run on Lake's link;
+  - the source units' link well-formedness (`C.Linked.WF`) and the foreign definitions' compatible
+    C types;
+  - the loader and the foreign components' fit (`Open.LinkLoaded`, `objsFit`, `declsFit`,
+    `volsFit`), trusted;
+  - footprint coverage (`Open.footprint` within `E.imageArea`);
+  - intake of every other unit of the link (`compile_no_stuck`), and source safety (`compile_safe`).
+- **Clang's gate.** `lean-cc` replaces clang's code generation only. Clang still parses the
+  snapshot of EmitC's declarations and the unit (`-fsyntax-only`, `-Werror`), which is the check of
+  each definition against its EmitC prototype, and writes the AST dump the reserved-declaration and
+  label check reads. A proof-identity comparison would not replace those checks, so clang's parse
+  and its ABI view of the prototypes stay trusted at `lvcc` object-built.
+- **Source text and AST.** The theorems are about the AST, and an identity match says which AST and
+  options they cover. That this AST is what the C text means still rests on the frontend's
+  elaboration and freeze (docs/LVCC-COMPILE.md, *No claim about the C text*). So an AST-only claim
+  drops the frontend's elaboration from its trusted base; a claim about the C source keeps it, at
+  every level.
 
 ### The link audit and the replay (both compilers)
 
@@ -315,11 +346,16 @@ interface (#298, `920b53e6a`, docs/LVCC-COMPILE.md there).
   - every inventory symbol defined once in the image, and no other verified symbol global.
 
   It publishes the image and `image.json` only after every check passes. Trusted: the script and the
-  checker; `lld`'s trace and map being complete; the ELF and archive readers; the allowlist of
-  toolchain inputs, whose code is the Lean runtime's and the system's; `sha256sum`. A caller object
-  built with `-g` elsewhere can fail the byte comparison; that fails closed. At the `clang` level
-  nothing ties an object's bytes to the proof, and `image.json`'s `level` is `clang` for `lvcc` units
-  too.
+  checker; `lld`'s trace (`--trace`) being complete; the ELF and archive readers; the allowlist of
+  toolchain inputs, whose code is the Lean runtime's and the system's; `sha256sum`. The linker map
+  (`link.map`) is written for diagnosis only, and nothing reads it. A caller object built with `-g`
+  elsewhere can fail the byte comparison; that fails closed. At the `clang` level nothing ties an
+  object's bytes to the proof.
+
+  `image.json` records `status: image-checked` and always `level: "clang"`, for every image,
+  `lvcc` units included; each unit's compiler, and for `lvcc` its record, unit and `lean-cc`
+  digests, are recorded per unit. It certifies the link audit, never milestone 8's proof-to-image
+  check.
 - **`lake run verified_extern_replay --image EXE`** (the script, and
   `c/VerifiedExternCTools/Replay.lean`). It checks every digest in `image.json`, then, one process
   per binding module of the inventory, imports the module from exactly the recorded artifacts, takes
@@ -327,17 +363,26 @@ interface (#298, `920b53e6a`, docs/LVCC-COMPILE.md there).
   declaration, prototype and unit constant (`Kernel.Environment.replay`), and checks the standard
   axioms, the spec's type hash, the decoded statement against the inventory's units and symbol, and
   each unit's identity hash, recomputed from the replayed literal. It requires the same `image.json`
-  before and after. Trusted: the script and the driver, the kernel's replay, and the toolchain's
-  modules in the base.
+  before and after, and writes `replay.json`: `status: replay-checked`, the image's path and digest,
+  the image record's path and digest, and each module's replay record. It records no compiler or
+  guarantee level. Trusted: the script and the driver, the kernel's replay, and the toolchain's
+  modules in the base. **The image record's provenance is trusted too.** The replay takes the
+  image, the inventory, the setup and the artifact digests from the `image.json` it is given, and
+  checks consistency with that record; it neither authenticates who wrote it nor reruns the link
+  audit. So replay evidence (`--record FILE` included) holds only if that record is the unchanged
+  output of a trusted image-check run.
 
 ### The trusted base per level
 
 | Trusted | `clang` | `lvcc`, object-built (milestone 1b) | `lvcc`, image-checked (milestone 8) |
 |---|---|---|---|
-| clang at the pinned flags, on a program the proof shows free of undefined behaviour | yes | no (`compile_refines`), once the proof identity is compared (the caveat above) | no |
-| the C semantics agreeing with clang's x86-64 target (sizes, alignment, implementation-defined behaviour) | yes, beyond the choices checked | no (`compile_refines`) | no (`toImage`) |
+| clang's code generation at the pinned flags, on a program the proof shows free of undefined behaviour | yes | no (`compile_refines`), once the proof identity is compared and the theorem's premises hold (above) | no |
+| clang's gate: its parse of the snapshot, the check against EmitC's prototypes, the AST dump the reserved-name check reads | yes | yes | not built |
+| clang's dependency file and line markers (the read-set check, the source scan) | yes | yes | not built |
+| the C semantics agreeing with clang's x86-64 target (sizes, alignment, implementation-defined behaviour) | yes, beyond the choices checked | no (`compile_refines`, under the same conditions) | no (`toImage`) |
 | clang reading the program the frontend elaborated | the same tokens are checked; clang's parse of them is trusted | no (`lean-cc` elaborates the checked snapshot) | no (`toImage`) |
-| the pinned frontend: its elaboration and freeze, the record replay, its headers, its internal preprocessor and the token comparison | yes | yes, until the proof identity is compared (the caveat above) | no (`toImage`) |
+| the pinned frontend: its elaboration and freeze, the record replay, its headers, its internal preprocessor and the token comparison | yes | yes; for an AST-only claim, not once the proof identity is compared; for a claim about the C text, yes | for an AST-only claim, no (`toImage`); for a claim about the C text, yes |
+| the theorem's remaining premises (`LinkedFrom`, link well-formedness, the loader and foreign fit, footprint coverage) | not applicable | yes, assumed | those `toImage` does not discharge, listed with the C backend |
 | `clangBuiltins`, the refusals and the implementation-defined comparison of *The units* | yes | yes | not built |
 | `lean.h`'s inline functions, as compiled into the unit | by clang | not reachable (refused) | no |
 | the pinned `lean-cc` being the build of `c/lean-cc-rev` (the installer, trust on build) | not used | yes | not built |
@@ -345,13 +390,15 @@ interface (#298, `920b53e6a`, docs/LVCC-COMPILE.md there).
 | the export refusals (`-fvisibility=hidden` not expressed) | not needed (hidden) | the image check; the Lake guards best-effort | not built (kim-em/lean-verified-c-compiler#245) |
 | `lean-verified-c-compiler`'s trusted base | no compiler theorem used | yes | yes |
 | the link, the loader and the Lean runtime's interaction with the unit | yes | yes | no (`toImage`, the startup proof); `lld` and the loader per that trusted base |
-| the link audit and replay drivers, `lld`'s trace, the toolchain's inputs | yes, if image-checked and replayed | yes, if image-checked and replayed | yes |
+| the link audit: its script and checker, `lld`'s trace, the ELF and archive readers, the toolchain's inputs | yes, for an image-checked claim | yes, for an image-checked claim | yes |
+| the replay: its script and driver, the kernel's replay, the toolchain's modules, and the image record's provenance | yes, for a replay-checked claim | yes, for a replay-checked claim | yes |
 | the premises of `CImplements.toImage` that this repository cannot establish | not applicable | not applicable | yes, listed with the C backend |
 
 The manifest records each symbol's compiler, and the reader can require a minimum level for a
-target (`--min-level lvcc`), so a `clang` unit cannot pass for an `lvcc` one. It does not
-distinguish `lvcc` object-built from image-checked: that is the build level, which `image.json`
-and the replay record give.
+target (`--min-level lvcc`), so a `clang` unit cannot pass for an `lvcc` one. That check reads only
+the manifest's compiler selection: it does not distinguish `lvcc` object-built from image-checked.
+Neither record does either: `image.json`'s `level` is always `clang`, and `replay.json` records
+no level, so nothing on this branch can certify milestone 8.
 
 ## The audits
 

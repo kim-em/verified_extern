@@ -30,6 +30,14 @@ levels*): clang by default, which the build trusts, or `lean-cc`, whose
 correctness theorem carries the proof to the linked bytes. The proof is
 the same for both.
 
+**Today, on the `c-backend` branch**, none of this is proved: C bindings
+are built, link-audited and replayed against a stand-in statement
+(`c/StandIn/LeanFFI.lean`, where `LeanCImplements` is `True`), so their
+specs are `trivial` and say nothing about what the C computes. The
+example above, `LeanFnSpec.of` and `c_exec` are planned; the
+guarantees this plan states are the target once the stand-in is
+replaced by `lean-ffi-proofs`' statement.
+
 There are two backends, chosen by the spec's head:
 - **C:** `LeanFFI.LeanCImplements` (from `lean-ffi-proofs`), compiled by
   clang or `lean-cc`;
@@ -44,8 +52,8 @@ compiler actually makes.
 
 | Package | Depends on | Provides |
 |---|---|---|
-| `core/` (Lake package `verified_extern_core`, library `VerifiedExtern`) | `lean-ffi-proofs/core` | the attribute and its backend registry, IR-signature reading and classification, the manifest, `#extern_info`, the command form, the difftest generator |
-| `c/` (Lake package `verified_extern_c`, libraries `VerifiedExternC` and `VerifiedExternCTools`) | `core`, `lean-c-frontend` (Lake package `LeanCFrontend`, pinned), `lean-ffi-proofs/c` | the C backend: the freeze check, the `verified_extern.o` facet, the merged image check and replay |
+| `core/` (Lake package `verified_extern_core`, library `VerifiedExtern`) | planned: `lean-ffi-proofs/core` (none today) | the attribute and its backend registry, IR-signature reading and classification, the manifest, `#extern_info`, the command form (planned), the difftest generator |
+| `c/` (Lake package `verified_extern_c`, libraries `VerifiedExternC` and `VerifiedExternCTools`) | `core`, `lean-c-frontend` (Lake package `LeanCFrontend`, pinned); planned: `lean-ffi-proofs/c` (today the local stand-in library `StandIn`) | the C backend: the freeze check, the `verified_extern.o` facet, the merged image check and replay |
 
 `core/` and `c/` are directories. Lake reuses packages by name, so each
 package has a name distinct from `lean-ffi-proofs`' two. Until
@@ -88,9 +96,10 @@ it through a request to `lean-verified-asm`, which owns the
 
 ## The attribute
 
-`@[verified_extern spec] def f := f.prototype`, and the command form
+`@[verified_extern spec] def f := f.prototype`, and, planned (not
+implemented: only the attribute exists today), the command form
 `verified_extern def f ... implemented_by include_c "f.c" using "c.json"
-at "sym" proof by ...`, which writes the same declarations.
+at "sym" proof by ...`, which will write the same declarations.
 
 Checks, shared by both backends (asm_extern's `Attr.lean` checks, with
 the C additions):
@@ -235,10 +244,12 @@ directories show, as `#asm_extern_info` does.
   `visibility("default")` attribute in source (milestone 6).
 - **The manifest** per declaration: symbol, backend, ownership list, C
   prototype, unit constants, their logical names, manifests and identity
-  hashes, the compiler, the
-  source-model settings the proof assumes (effective default visibility
-  and the other options `lean-verified-c-compiler` milestone 14 makes
-  inputs of `srcOf` and source startup), and the spec's name.
+  hashes, the compiler, and the spec's name. Planned (milestone 8, once
+  the statement carries a proof configuration; the stand-in takes a
+  Lean function, so there is none today): the source-model settings the
+  proof assumes (effective default visibility and the other options
+  `lean-verified-c-compiler` milestone 14 makes inputs of `srcOf` and
+  source startup).
 - **The supported configuration**, checked once per library as
   `asm_extern` checks it: the C backend of Lean, an x86-64 Linux target,
   no compiler-affecting environment variables, and C and link flags in an
@@ -264,10 +275,11 @@ directories show, as `#asm_extern_info` does.
   - `__DATE__` and `__TIME__` are refused;
   - EmitC's declarations are preprocessed apart from the unit, with the
     toolchain's headers only;
-  - `lean-c-frontend` and the packages it requires are at the pinned
-    commits, with their checkouts' files checked byte for byte against
-    the commits' trees and no `assume-unchanged` or `skip-worktree`
-    flag.
+  - `lean-c-frontend` is at the pinned commit, and the packages it
+    requires at the commits the workspace's `lake-manifest.json` gives
+    (so a consumer's workspace decides those), with each checkout's
+    files checked byte for byte against its commit's tree and no
+    `assume-unchanged` or `skip-worktree` flag.
 - **Compilers.** The facet compiles only the frozen extern units, each
   with the compiler its level selects (*Compilers and guarantee levels*).
   Lean-generated callers are compiled by the toolchain's
@@ -305,7 +317,10 @@ directories show, as `#asm_extern_info` does.
   that runs the pinned `lean-cfront-embed check` on its manifests, in
   the library's `extraDepTargets`, so that a change to a C file or a
   header re-elaborates the module and a restored module is revalidated
-  against its record:
+  against its record. `cRecords` is a helper defined in this package's
+  lakefile (`c/lakefile.lean`), not something the dependency brings into
+  scope: a consumer copies it into its own lakefile, or writes the
+  upstream pattern:
 
   ```
   module_data verified_extern.o : FilePath
@@ -349,8 +364,12 @@ how far the guarantee reaches.
 
 - **`clang`** (the default). The facet compiles the frozen unit with the
   toolchain's clang at pinned flags (`-O2 -fPIC -std=gnu17`), with
-  the search list and macros its manifest gives. The
-  guarantee: *the C is proved to compute the Lean definition*; that the
+  the search list and macros its manifest gives. The planned
+  guarantee, once the stand-in is replaced: *the C is proved to compute
+  the Lean definition*. Today a clang build, link audit and replay
+  establish only that the image links the objects the facet compiled
+  from the frozen units and the callers Lean compiled from the checked
+  modules, with the stand-in's trivial specs. That the
   object computes what the C does is trusted (clang, at those flags, on a
   program the proof shows free of undefined behaviour; the C semantics
   agreeing with clang's x86-64 target in sizes, alignment and
@@ -390,7 +409,19 @@ how far the guarantee reaches.
     best-effort guards in the Lake build. Nothing compares the record's
     proof identity with the unit a proof is about until the statement
     stand-in gives way to `C.CImplements` (docs/LVCC-COMPILE.md upstream,
-    assumption 2).
+    assumption 2). The identity comparison is necessary, not enough:
+    `compile_refines`, `compile_no_stuck` and `compile_safe` are about
+    whole executions of a linked image, and docs/LVCC-COMPILE.md also
+    lists `LinkedFrom` (the objects link into the modelled image), the
+    source units' link well-formedness, the loader and the foreign
+    components' fit (`Open.LinkLoaded`), and footprint coverage, which
+    this branch does not discharge: they stay assumptions (docs/TRUST.md).
+    The per-call result a binding needs, carrying `C.CImplements` to the
+    image (`CImplements.toImage`), does not exist yet (milestone 8). So
+    object-built removes clang's code generation from the trusted base
+    only in that conditional sense, and only for the AST: that the AST
+    means what the C text says still rests on the frontend's
+    elaboration.
   - *image-checked* (milestone 8): the image check carries the proof to
     the linked bytes through `CImplements.toImage` (*The trust story*). It
     needs everything that milestone 8 lists. #290 asks for its narrow
@@ -443,17 +474,17 @@ The selector:
     names, even when object and record agree with each other (in
     milestone 1, the replay recomputes the unit's identity hash from the
     replayed literal and compares it with the inventory's). The
-    reader extracts the source-model settings from the bound theorem
-    (`LeanCImplements`' configuration argument) and the driver compares
+    reader will extract the source-model settings from the bound theorem
+    (`LeanCImplements`' configuration argument) and the driver compare
     them with the manifest and with the effective ones in the unit
     record, since two compilations of one AST can differ in symbol
-    reachability;
+    reachability (milestone 8: the stand-in has no such argument);
   - for C units at the `lvcc` level: `lean-cc`'s standalone image check
     against their unit records (milestone 8). At `lvcc` object-built
     (milestone 1b) the link audit runs again `lean-cc --check-ast-record`
     with the pinned `lean-cc` on each `lvcc` unit's record and object,
     and refuses a link that exports symbols with an `lvcc` unit; the
-    record's level stays `clang`;
+    record's `level` is always `clang`, whatever the units' compilers;
   - for every C unit: the object's digest is the one the facet recorded
     for that identity hash and record, its compiler the one its
     bindings' manifests select, and it defines no global symbol other
