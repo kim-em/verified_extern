@@ -8,14 +8,13 @@
 _Static_assert((char)-1 < 0, "plain char is signed");
 _Static_assert(sizeof(wchar_t) == 4 && (wchar_t)-1 < 0, "wchar_t is a signed 32-bit type");
 
-/* An enumeration's compatible type: `unsigned int` with no negative value, `int` with one, and
-   the first wider type that holds every value; its constants are `int` when they fit. */
+/* An enumeration's compatible type: `unsigned int` with no negative value, `int` with one; its
+   constants are `int` when they fit. (A constant outside the range of `int`, which GCC and clang
+   take, makes lean-c-frontend warn, and a warning of the frontend's fails the facet.) */
 enum nonneg { NN_A, NN_B };
 enum neg { NEG_A = -1, NEG_B };
-enum wide { WIDE_A = 0x100000000 };
 _Static_assert(_Generic((enum nonneg)0, unsigned int: 1, default: 0), "enum nonneg is unsigned int");
 _Static_assert(_Generic((enum neg)0, int: 1, default: 0), "enum neg is int");
-_Static_assert(_Generic((enum wide)0, unsigned long: 1, default: 0), "enum wide is unsigned long");
 _Static_assert(_Generic(NN_A, int: 1, default: 0), "an enumeration constant that fits is int");
 _Static_assert(sizeof(enum nonneg) == 4, "no short enums");
 

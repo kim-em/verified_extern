@@ -29,7 +29,13 @@
 #   name at the bound symbol's address (`.set`), a data symbol, a reference to another verified
 #   symbol, a global name with whitespace, a manifest whose dialect is not `gnu17`, a
 #   `#line` directive, the digraph `%:` (also split by a line continuation), a
-#   `#warning` and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
+#   `#warning` (a warning of the frontend's, refused also in a system root's header, where clang
+#   keeps quiet), an enumerator outside `int` (an elaboration warning of the frontend's), a
+#   `#line` in a system root's header split by a backslash, a space and a newline (which clang
+#   splices), after a NUL byte (whitespace to clang) or after a header name with an apostrophe,
+#   a user root's header that a system header's macro makes a system header (the line markers'
+#   flag `3` on a user file), a system root's header whose query clang
+#   answers otherwise changes only the files read (the dependency check), and `__TIME__`, a manifest whose predefined-macro set (lean-c-frontend#279) is not
 #   clang's under the facet's flags (`Reject.PredefModule`, and `Reject.ExplicitUndef`, a name the
 #   set undefines that clang's features header defines), and its reader refuses an
 #   override in a later module (a `@[csimp]` lemma for `Examples.Fnv1a.fnv1a`) and a mismatched
@@ -39,8 +45,7 @@
 #   facet's scans refused when the units were stand-ins. The image-level fixtures are
 #   scripts/c-image.sh's.
 # - The `lvcc` must-fail fixtures: the facet of each module of `CRejectLvcc` refuses a unit outside
-#   lean-cc's slices (a thread-local object, with lean-cc's error naming it), a unit that includes
-#   `lean.h`, a unit whose bindings select two compilers, a snapshot naming an identifier lean-cc
+#   lean-cc's slices (a thread-local object, with lean-cc's error naming it), a unit whose bindings select two compilers, a snapshot naming an identifier lean-cc
 #   could predefine (`__PIE__`, and `linux` after undefining clang's macro), one calling `__builtin_constant_p`, one defining its own
 #   `__builtin_popcount`, one with a label of that name, and one with an unused local (which only
 #   the clang gate refuses). An `lvcc` unit is refused when it is fetched other than for Lake's own
@@ -65,13 +70,12 @@
 #   checkout whose files are not the pinned commit's); and a workspace whose `LeanCFrontend` is at
 #   another commit than the pin (a commit of the same tree, in the copy).
 # - The must-build fixtures of `CAcceptFacet`: an attribute argument named `alias`, an inline unit
-#   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, a
-#   unit that includes `lean.h` (its file-scope `;`, at the pinned `-std=gnu17`), a unit that
+#   that includes a sibling named `unit.c`, `__FILE__` and `__BASE_FILE__` under the unit's name, a unit that
 #   branches on a macro of `lean.h` (`Accept.DeclsApart`: the declarations are preprocessed
 #   apart), one that branches on clang's own predefined macros (`Accept.Predefined`), and an
 #   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
 #   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
-#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations use the toolchain's), and a
+#   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations need no header), and a
 #   unit whose manifest defines macros of several parameters (`Accept.MacroParams`); and of
 #   `CAcceptMachine`, a unit whose manifest has a machine root, `vx_fixture`
 #   (`Accept.MachineRoot`, bound by `machine.local.json`, which this script writes if absent), also
@@ -81,6 +85,13 @@
 #   the file `@lvcc_at.c` calling allowed builtins (`Accept.LvccAt`), and `lvcc` units in files with
 #   249- and 250-byte names (`Accept.LvccLong249`, `Accept.LvccLong250`; 250 is the longest a unit
 #   can have, its expected record's name being 5 bytes longer).
+# - The fixtures of `CGlibc`, in the disposable copy: units that include `lean.h` under
+#   lean-ffi-proofs' header profile (no elementwise builtins, the minimal `<math.h>`: `lean.h` then
+#   includes the frontend's `<math.h>`, and the C library's, under the machine root `vx_usr`, bound
+#   to /usr/include, merged with its multiarch directory if any, in the copy only, with the records
+#   written there for this host's headers). Must build: lean-ffi-proofs' FNV-1a (`Glibc.Fnv1a`)
+#   and `lean.h`'s file-scope `;` at the pinned `-std=gnu17` (`Glibc.LeanHeader`); must fail: an
+#   `lvcc` unit that includes `lean.h` (`Glibc.LvccLeanHeader`).
 # Exit status: 0 if every check passes, 1 otherwise.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -110,6 +121,19 @@ req=$(grep -A1 '^require LeanCFrontend' lakefile.lean | grep -oE '"[0-9a-f]{40}"
 pin=$(grep -E '^def frontendRev' lakefile.lean | grep -oE '"[0-9a-f]{40}"')
 [ -n "$req" ] && [ "$req" = "$pin" ] ||
   fail "the lakefile's \`require LeanCFrontend\` ($req) and \`frontendRev\` ($pin) differ"
+
+# The two copies of the line splicing (the lakefile imports no module of its package): the
+# lakefile's raw lexical scan and the units check's raw query scan splice alike.
+spliceDef() { awk '/^def spliceLines/{p=1} p&&/^$/{exit} p' "$1"; }
+[ -n "$(spliceDef lakefile.lean)" ] &&
+  [ "$(spliceDef lakefile.lean)" = "$(spliceDef VerifiedExternCTools/Units.lean)" ] ||
+  fail "\`spliceLines\` differs between lakefile.lean and VerifiedExternCTools/Units.lean"
+# And of the inert pragmas: the units check drops these, the snapshot scan admits these on a
+# system header's lines.
+inertDef() { awk '/^def inertPragma/{p=1} p&&/^$/{exit} p' "$1"; }
+[ -n "$(inertDef lakefile.lean)" ] &&
+  [ "$(inertDef lakefile.lean)" = "$(inertDef VerifiedExternCTools/Units.lean)" ] ||
+  fail "\`inertPragma\` differs between lakefile.lean and VerifiedExternCTools/Units.lean"
 
 # The pinned lean-cc.
 "$root/scripts/lean-cc-pin.sh" --check || fail "the pinned lean-cc is not installed (scripts/lean-cc-pin.sh)"
@@ -343,7 +367,16 @@ else
       "verified_extern: the C unit \`Reject.GnuAsm.unit\` of \`Reject.GnuAsm\` uses \`asm\`" \
       "verified_extern: the C unit \`Reject.LineMarker.unit\` of \`Reject.LineMarker\` uses the directive \`#line\`" \
       "verified_extern: the C unit \`Reject.DigraphLine.unit\` of \`Reject.DigraphLine\` uses the digraph \`%:\`" \
-      "<stdin>:3:2: error: \"reject: a preprocessor warning\" [-Werror,-W#warnings]" \
+      "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.Warning.unit\`: src/warning.c:3:2: warning: #warning \"reject: a preprocessor warning\" [cpp.warning]" \
+      "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.SysWarning.unit\`: vxsys/vx_sys_warning.h:3:2: warning: #warning \"reject: a warning in a system header\" [cpp.warning]" \
+      "verified_extern: the C unit \`Reject.SysSplice.unit\` of \`Reject.SysSplice\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_splice.h\`" \
+      "verified_extern: the C unit \`Reject.SysApostrophe.unit\` of \`Reject.SysApostrophe\` uses the directive \`#line\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_apos.h\`" \
+      "verified_extern: the C unit \`Reject.SysHeaderPragma.unit\` of \`Reject.SysHeaderPragma\` uses the line marker \`# 4 \"$(pwd)/tests/Reject/user_inc/vx_user_pragma.h\" 3\`, which gives \`$(pwd)/tests/Reject/user_inc/vx_user_pragma.h\`, a user file, the status of a system header, in the unit's" \
+      "verified_extern: the C unit \`Reject.SysNul.unit\` of \`Reject.SysNul\` uses the character U+0, outside printable ASCII, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_nul.h\`" \
+      "verified_extern: the C unit \`Reject.SysNonAscii.unit\` of \`Reject.SysNonAscii\` uses the character U+e9, outside printable ASCII, outside a comment, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_nonascii.h\`" \
+      "verified_extern: the C unit \`Reject.SysImpersonate.unit\` of \`Reject.SysImpersonate\` uses the directive \`#1\`, in \`$(pwd)/tests/Reject/sys_inc/vx_sys_impersonate.h\`" \
+      "verified_extern: the C unit \`Reject.SysQueryRead.unit\` of \`Reject.SysQueryRead\`: clang read the file $(pwd)/tests/Reject/sys_inc/vx_sys_empty.h, which its record does not pin (the frontend did not read it)" \
+      "verified_extern_c_units: lean-c-frontend warns about the unit \`Reject.WideEnum.unit\`: src/wide_enum.c:4:13: warning: enumerator value for 'WIDE_A' is outside the range of int [enum.value-out-of-range]" \
       "verified_extern: the C unit \`Reject.SplitDigraph.unit\` of \`Reject.SplitDigraph\` uses the digraph \`%:\`" \
       "error: expansion of date or time macro is not reproducible [-Werror,-Wdate-time]" \
       "verified_extern: the C unit of \`Reject.SetAlias\` has the symbol \`reject_second_name\` at the address of \`vx_reject_set_alias\`; a verified symbol may have no second name" \
@@ -356,7 +389,7 @@ else
     if has "$out" "$want"; then echo "c-backend: CRejectFacet: refused with \`$want\`"
     else fail "CRejectFacet failed, but not with \`$want\`"; fi
   done
-  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef; do
+  for m in WrongType ExtraGlobal Undefined SecondName AsmLabel SetAlias Data CallsVerified Whitespace Dialect Debug Payload HasIncludeDots HasAttribute AliasRoot QueryAlias LineMarker DigraphLine Warning SplitDigraph Time Override OtherExtern GnuAsm Fenv PragmaOp ConstantP Ucn NoBitFieldProfile WideBitField ExpectHint PragmaOnce PredefModule ExplicitUndef SysWarning SysSplice SysNul SysQueryRead WideEnum SysApostrophe SysHeaderPragma SysNonAscii SysImpersonate; do
     has "$out" "- verified_extern_c/Reject.$m:verified_extern.o" ||
       fail "CRejectFacet: the facet of Reject.$m did not fail"
   done
@@ -365,7 +398,7 @@ fi
 
 # The `lvcc` must-fail fixtures, a throwaway build of each module's facet (an archive of `lvcc`
 # units is refused as such).
-lvccrej="ThreadLocal LeanHeader Mixed Reserved ConstantP BuiltinDecl BuiltinLabel UnusedLocal UndefLinux Expect ClangBuiltinDecl ClangBuiltinLabel"
+lvccrej="ThreadLocal Mixed Reserved ConstantP BuiltinDecl BuiltinLabel UnusedLocal UndefLinux Expect ClangBuiltinDecl ClangBuiltinLabel"
 # shellcheck disable=SC2046
 if out=$(LAKE_ARTIFACT_CACHE=false lake build $(for m in $lvccrej; do echo "RejectLvcc.$m:verified_extern.o"; done) 2>&1); then
   fail "CRejectLvcc built"
@@ -373,7 +406,6 @@ else
   for want in \
       "verified_extern: lean-cc did not compile the C unit \`RejectLvcc.ThreadLocal.unit\` of \`RejectLvcc.ThreadLocal\` (the \`lvcc\` compiler takes units inside lean-cc's current language slices only)" \
       "<stdin>:4:31: error: the global 'last' is thread-local; thread-local storage is a later slice [slice.global]" \
-      "verified_extern: the C unit \`RejectLvcc.LeanHeader.unit\` of \`RejectLvcc.LeanHeader\` uses, after clang's preprocessing, the identifier \`__clang_max_align_nonce1\`" \
       "verified_extern: the C unit \`RejectLvcc.Reserved.unit\` of \`RejectLvcc.Reserved\` uses, after clang's preprocessing, the identifier \`__PIE__\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: the C unit \`RejectLvcc.UndefLinux.unit\` of \`RejectLvcc.UndefLinux\` uses, after clang's preprocessing, the identifier \`linux\`, which \`lean-cc\`'s preprocessor may define as a macro" \
       "verified_extern: \`RejectLvcc.Mixed\` binds symbols of its C unit with the compilers [clang, lvcc]" \
@@ -614,6 +646,43 @@ if out=$(cd "$cons" && lake build Accept.MachineRoot:verified_extern.o 2>&1); th
   echo "c-backend: a consumer workspace builds Accept.MachineRoot with a binding relative to it"
 else fail "a consumer workspace did not build Accept.MachineRoot:"; printf '%s\n' "$out" >&2; fi
 rm -f tests/Accept/machine.local.json
+# The units that include `lean.h` (`CGlibc`), with the C library's headers: the copy has no binding
+# of `vx_usr` and no records (neither is checked in; the records pin this host's headers),
+# so both are written here. The root is one directory, as on this host's C library: where it
+# splits its headers into a multiarch directory (Debian's, Ubuntu's), the copy merges the two, the
+# multiarch one over the other, as clang's search order would take them.
+usrInc=/usr/include
+if [ -d /usr/include/x86_64-linux-gnu ]; then
+  usrInc="$scratch/usr-include"
+  mkdir "$usrInc" && cp -a /usr/include/. "$usrInc/" && cp -a /usr/include/x86_64-linux-gnu/. "$usrInc/"
+fi
+printf '{"format":"cfrontend/roots","version":1,"roots":{"vx_usr":"%s"}}\n' "$usrInc" \
+  > tests/Glibc/lean.local.json
+if ! out=$(lake exe lean-cfront-embed update tests/Glibc/lean.json fnv1a.c lean_header.c \
+    lvcc_lean_header.c 2>&1); then
+  fail "the records of CGlibc could not be written:"; printf '%s\n' "$out" >&2
+else
+  # Each record reads the frontend's minimal `<math.h>` and, through its `#include_next`, the C
+  # library's: the path these fixtures are for.
+  for c in fnv1a.c lean_header.c lvcc_lean_header.c; do
+    for h in frontend/math.h vx_usr/math.h; do
+      jq -e --arg h "$h" 'any(.events[]; .read == $h)' "tests/Glibc/lean.records/$c.json" >/dev/null ||
+        fail "CGlibc: the record of $c does not read $h"
+    done
+  done
+  if out=$(lake build Glibc.Fnv1a:verified_extern.o Glibc.LeanHeader:verified_extern.o 2>&1); then
+    for spec in Fnv1a:vx_glibc_fnv1a LeanHeader:vx_glibc_lean_header; do
+      m=Glibc.${spec%%:*}; s=${spec#*:}
+      obj=$(jq -r .object ".lake/build/verified_extern/$m/unit.json")
+      if nm "$obj" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CGlibc: $s built"
+      else fail "CGlibc: $m does not define $s"; fi
+    done
+  else fail "Glibc.Fnv1a or Glibc.LeanHeader failed:"; printf '%s\n' "$out" >&2; fi
+  want="verified_extern: the C unit \`Glibc.LvccLeanHeader.unit\` of \`Glibc.LvccLeanHeader\` uses, after clang's preprocessing, the identifier \`__clang_max_align_nonce1\`"
+  if out=$(lake build Glibc.LvccLeanHeader:verified_extern.o 2>&1); then fail "Glibc.LvccLeanHeader built"
+  elif has "$out" "$want"; then echo "c-backend: Glibc.LvccLeanHeader: refused as expected"
+  else fail "Glibc.LvccLeanHeader failed, but not with \`$want\`:"; printf '%s\n' "$out" >&2; fi
+fi
 # A workspace whose `LeanCFrontend` is at another commit: a commit of the same tree, which the
 # copy's lake-manifest.json pins, so that Lake takes it as resolved.
 fe=.lake/packages/LeanCFrontend
@@ -638,7 +707,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_lean_header vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_macro_params; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_macro_params; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done

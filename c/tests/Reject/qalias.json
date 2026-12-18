@@ -4,4 +4,4 @@
           {"name":"lean","system":true,"toolchain":"include"},
           {"name":"frontend"},
           {"name":"clang","system":true,"toolchain":"include/clang"}],
- "source":"src","elementwiseBuiltins":true}
+ "source":"src","minimalMath":true}

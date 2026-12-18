@@ -7,8 +7,8 @@ import LeanCFrontendEmbed
 
 /-! MUST BUILD (scripts/c-backend.sh): the unit's manifest, `nostdint.json`, has no root with
 `<stdint.h>` (only the source root and the frontend's), and the unit uses `unsigned long`: the
-facet's declarations of the bound symbols (`uint64_t`) are preprocessed with the toolchain's own
-headers, whatever the unit's manifest gives. -/
+facet's declarations of the bound symbols (`uint64_t`) are preprocessed with no header, their
+types being clang's own predefined type macros, whatever the unit's manifest gives. -/
 
 namespace Accept.NoStdint
 

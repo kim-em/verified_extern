@@ -114,7 +114,8 @@ def plainName (n : String) : Bool :=
 predefined macros and its features header (`__has_builtin`, `__has_feature`, `__has_extension`,
 `__building_module`) do not describe (`__DATE__`, `__TIME__` and `__TIMESTAMP__` are refused by the
 facet's `-Wdate-time`): their answers may differ between the frontend and clang, so
-no file a unit reads may name them (`queryProblem?`). `__has_include` and `__has_include_next`
+neither the unit nor a header of one of its user roots may name them (`queryProblem?`; a system
+root's headers are left to the checks after expansion, see `systemRoot`). `__has_include` and `__has_include_next`
 are not among them: the record holds each of their queries, whose names must be plain
 (`plainName`). -/
 def clangOnlyIdentifier (id : String) : Bool :=
@@ -123,10 +124,33 @@ def clangOnlyIdentifier (id : String) : Bool :=
     id.startsWith "__is_target_" || id.startsWith "__is_identifier" ||
     ["__COUNTER__", "__INCLUDE_LEVEL__", "__FILE_NAME__"].contains id
 
-/-- The first identifier of `text` (after line splicing; in comments and literals too, so
-conservatively) that `clangOnlyIdentifier` refuses. -/
+/-- The source `src` with its lines spliced as clang splices them (translation phase 2): a
+backslash, then any spaces, tabs, vertical tabs and form feeds, then a newline, is removed (clang
+warns about the whitespace only outside system headers). The lakefile's raw lexical scan splices
+with the same definition, word for word (`spliceLines` in `c/lakefile.lean`; scripts/c-backend.sh
+checks that they agree). -/
+def spliceLines (src : String) : String := Id.run do
+  let cs := src.toList.toArray
+  let mut out := ""
+  let mut i := 0
+  while i < cs.size do
+    let c := cs[i]!
+    if c == '\\' then
+      let mut j := i + 1
+      while j < cs.size && (cs[j]! == ' ' || cs[j]! == '\t' || cs[j]! == '\x0b' ||
+          cs[j]! == '\x0c') do
+        j := j + 1
+      if cs[j]? == some '\n' then
+        i := j + 1
+        continue
+    out := out.push c
+    i := i + 1
+  return out
+
+/-- The first identifier of `text` (after line splicing as clang splices, `spliceLines`; in
+comments and literals too, so conservatively) that `clangOnlyIdentifier` refuses. -/
 def queryProblem? (text : String) (also : Array String := #[]) : Option String := Id.run do
-  let cs := (text.replace "\\\n" "").toList.toArray
+  let cs := (spliceLines text).toList.toArray
   let mut i := 0
   while i < cs.size do
     if cs[i]!.isAlpha || cs[i]! == '_' then
@@ -139,6 +163,42 @@ def queryProblem? (text : String) (also : Array String := #[]) : Option String :
       while i < cs.size && (cs[i]!.isAlphanum || cs[i]! == '_') do i := i + 1
     else i := i + 1
   return none
+
+/-- Whether the logical path `p` is in a system root of the manifest `m` (`"system": true`, which
+the toolchain's roots, the frontend's and the C library's machine root `usr` are): the root named by
+its first component.
+
+**Why a system header may name a clang-only query.** The raw-text scan
+(`queryProblem?`) refuses the unit and the headers of its user roots that name a query clang
+answers itself (`__has_attribute`, `__has_cpp_attribute`, `__is_target_*`, `__COUNTER__`, …), whose
+answer may differ from lean-c-frontend's. For a header of a system root the facet relies instead on
+what such an answer can change, all of which the facet checks after expansion:
+- the tokens it leaves in the unit's translation unit, directly or through a macro the header
+  defines and the unit (or a later header) expands: the expansion is in both preprocessed texts,
+  which must be the same tokens, spellings included (`tokensProblem?`); a macro tested only in a
+  later conditional (`#if`, `#ifdef`, `defined`) changes that conditional's tokens in turn, and a
+  `#`-stringified one is a string literal of the texts;
+- the files it reads (an `#include` or `#include_next` taken on one side only): clang's dependency
+  list must be the record's reads, exactly (`readsProblem?` in the facet; `Reject.SysQueryRead`),
+  and every `#include` and `__has_include` query is in the record;
+- a pragma it emits: none but the inert ones may be in either text, and those are dropped from both;
+  no `_Pragma` may be left;
+- a diagnostic: an `#error` fails either side (the frontend then writes no record); a warning
+  changes no token, and clang keeps quiet about one in a system header even under `-Werror`, but
+  any warning of the frontend's preprocessing or elaboration is refused anyway (`checkUnit`: the
+  frontend writes a record for a run that warns, and reports `#warning` in a system header too),
+  so a branch that warns on the frontend's side only fails the facet;
+- the predefined macros: clang's own, which a header might test, are the frontend's set exactly
+  (`macrosProblem?`), so `hostOnly` names are checked there too.
+A macro still defined at the end of the unit, and never expanded, changes nothing clang compiles:
+clang compiles its preprocessed text (`-x cpp-output`), the text compared. So a query answered
+otherwise in a system header either changes the compared tokens or the reads, and is refused, or
+changes nothing that reaches the object. The unit's own files keep the raw-text scan as a second,
+earlier check. -/
+def systemRoot (m : LeanCFrontend.Pinned.Manifest) (p : String) : Bool :=
+  match p.splitOn "/" with
+  | r :: _ :: _ => m.roots.any fun root => root.name == r && root.system
+  | _ => false
 
 /-- The arguments of lean-c-frontend's own command line for a host clang (`ExternalCpp.cppArgs`,
 its external preprocessor, docs/PREPROCESSING.md there) that set the macros: `-undef`, then `-D`
@@ -158,6 +218,7 @@ def frontendMacroArgs (m : LeanCFrontend.Pinned.Manifest) (cc : String) :
     profile := m.profile
     macros := m.macros
     elementwiseBuiltins := m.elementwiseBuiltins
+    minimalMath := m.minimalMath
     hostCC := cc
     cpp := .external }
   let ceE ← (LeanCFrontend.ExternalCpp.probeChecked opts : IO _)
@@ -280,7 +341,10 @@ deprecated` in its output, and lean-c-frontend does; so these are dropped from b
 they are compared. Every other pragma is refused (`pragmaProblem?`): `STDC FENV_ACCESS`,
 `STDC FP_CONTRACT`, `STDC CX_LIMITED_RANGE`, `pack`, `GCC optimize` and the rest change what the
 program means or how it is compiled, to one compiler and not necessarily to the other. (A unit and
-its own headers may have no pragma at all, not even these: `lexProblem?` in the facet.) -/
+its own headers may have no pragma at all, not even these: `lexProblem?` in the facet. On the
+snapshot lines of a system header these are the only directives admitted, by the facet's
+`sourceProblem?`, whose `inertPragma` is this definition, word for word: scripts/c-backend.sh
+checks that they agree.) -/
 def inertPragma (ts : Array String) : Bool :=
   match ts.toList with
   | ["once"] => true
@@ -603,6 +667,14 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
   let pp := LeanCFrontend.InternalCpp.runPure run.env run.file run.source (track := true)
   unless pp.ok do
     throw s!"the pinned frontend does not preprocess {what} again"
+  -- A warning of the frontend's, in its preprocessing or its elaboration, is refused, as clang's
+  -- are (`-Werror`): clang says nothing about a system header, and the frontend (which also keeps
+  -- quiet there, but for `#warning`, which it reports anyway) may warn where clang does not, for
+  -- example in a branch only its own answer to a query takes. The record is written for a run
+  -- that warns, so the warning is looked for here.
+  if let some d := (pp.diagnostics ++ e.diagnostics).find? (·.severity != .note) then
+    throw s!"lean-c-frontend warns about {what}: {d.render}; a unit must preprocess and elaborate \
+      without a warning, on either side"
   IO.FS.writeFile textFile pp.text
   let again : LeanCFrontend.Embed.Included :=
     { elaborated := e, record := run.record, manifestPath := u.manifestPath, source := run.source }
@@ -675,11 +747,17 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
           throw s!"the record of {what} reads `{p}` ({real}), which clang names \
             `{(clangName real).getD real}` (the root whose directory is the longest prefix of its \
             path): a file must be read through the innermost root that holds it"
-        let bytes ← IO.FS.readBinFile real
-        if let some id := (String.fromUTF8? bytes).bind (queryProblem? · hostOnly) then
-          throw s!"{what} reads `{p}`, which names `{id}`: clang evaluates it itself, and its \
-            answer may differ from lean-c-frontend's"
-      reads := reads.push (Json.mkObj [("path", p), ("sha256", h), ("at", at_)])
+        -- The raw-text scan of clang-only queries applies to the unit's own files: those of user
+        -- roots. A header of a system root (the toolchain's, the frontend's, or a machine root's
+        -- such as the C library's `usr`, whose `sys/cdefs.h` tests `__has_attribute`) is left to
+        -- the checks that see what such a query does, after expansion (`systemRoot`'s argument).
+        if !systemRoot m p then
+          let bytes ← IO.FS.readBinFile real
+          if let some id := (String.fromUTF8? bytes).bind (queryProblem? · hostOnly) then
+            throw s!"{what} reads `{p}`, which names `{id}`: clang evaluates it itself, and its \
+              answer may differ from lean-c-frontend's"
+      reads := reads.push (Json.mkObj [("path", p), ("sha256", h), ("at", at_),
+        ("system", systemRoot m p)])
     | .read p none => throw s!"the record of {what} reads `{p}`, which could not be read"
     | .query (.embed ..) => throw s!"{what} uses `#embed` or `__has_embed`, which the C backend \
         does not compile"
@@ -700,7 +778,8 @@ def checkUnit (u : UnitRecord) (value : Expr) (leanFile sysroot cc : String)
   return Json.mkObj [("kind", if file then "file" else "inline"), ("source", text),
     ("manifestFile", manifest), ("record", recPath), ("lookupDir", lookup),
     ("dialect", m.dialect.name), ("roots", Json.arr roots), ("macros", Json.arr macros),
-    ("macroArgs", Json.arr (macroArgs.map Json.str)), ("frontendText", textFile.toString),
+    ("macroArgs", Json.arr (macroArgs.map Json.str)), ("minimalMath", m.minimalMath),
+    ("frontendText", textFile.toString),
     ("predefinesFile", preFile.toString),
     ("reads", Json.arr reads)]
 
