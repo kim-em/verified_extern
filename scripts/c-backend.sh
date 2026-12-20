@@ -22,7 +22,11 @@
 # - The facet's environment: `--no-build`, `LEAN_CC` and `CPATH` are refused.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
 #   write literally, an inline unit that is another constant, a unit from another module, a
-#   non-scalar signature and a spec with a non-standard axiom; the
+#   non-scalar signature, a spec with a non-standard axiom, and statements not of the shape
+#   `LeanCImplements units sym (LeanFnSpec.of sig f)`: another head (a definition unfolding to
+#   `LeanCImplements`), a spec that is not literally `LeanFnSpec.of sig f`, a signature that is not
+#   a literal, an `f` that is not the declaration, and a signature that is not the declaration's
+#   type; the
 #   `verified_extern.o` facet of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label (spelled
 #   `__asm__`, and `asm`, a keyword in the pinned GNU dialect), a second
@@ -335,6 +339,14 @@ for spec in "bom_line.c|src/bom_line.c:1:4: error: expected ';' after declaratio
 done
 expectLean CrossModule "c backend: the unit \`Examples.Fnv1a.unit\` is declared in another module; milestone 1's units must be declared in the binding's own module"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
+# The statement's shape, `LeanCImplements units sym (LeanFnSpec.of sig f)` (lean-ffi-proofs
+# decision 18 a).
+expectLean WrongHead "verified_extern: no backend is registered for \`Reject.WrongHead.Impl\`, the head of the statement of \`Reject.WrongHead.f.spec\`"
+expectLean SpecNotOf "the spec must be \`LeanFFI.LeanFnSpec.of sig f\`, literally, but it is"
+expectLean SigNotLiteral "the signature must be a literal \`LeanFFI.LeanSig.mk [args] res\`"
+# (`has` matches one line: these two errors print expressions on lines of their own.)
+expectLean NotTheDecl "not \`Reject.NotTheDecl.f\`"
+expectLean SigMismatch "but \`Reject.SigMismatch.f\` has the type"
 expectLean Axiom "verified_extern: \`Reject.Axiom.double.spec\` depends on [Reject.Axiom.trustMe]; only \`propext\`, \`Classical.choice\` and \`Quot.sound\` are allowed"
 
 # The facet's must-fail fixtures: the library's native objects, a throwaway build.
