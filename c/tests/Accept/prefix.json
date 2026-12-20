@@ -1,0 +1,9 @@
+{"format":"cfrontend/manifest","version":1,"target":"x86_64-linux","dialect":"gnu17","reject":["bit-field-type"],
+ "macros":[{"define":"NDEBUG"}],
+ "roots":[{"name":"src","package":".","search":false},
+          {"name":"outer","package":"prefix_outer"},
+          {"name":"inner","package":"prefix_outer/include"},
+          {"name":"lean","system":true,"toolchain":"include"},
+          {"name":"frontend"},
+          {"name":"clang","system":true,"toolchain":"include/clang"}],
+ "source":"src","minimalMath":true}

@@ -1,0 +1,16 @@
+{"format":"cfrontend/record","version":1,"manifest":"225dde98ee784e9b4724f427dc63d15348c5f50c8cce4d53cfc9951342d6950c","main":"src/sys_query_read.c","predefines":"3708a1ce198becc98035ffc56d1f25e44f44f9b3d122216532fa8f28b0603a95","events":[
+{"read":"src/sys_query_read.c","sha256":"936652a03da8bae266ca6605f9e75c53903d4b546d7acae6a4756ef4f11f0278"},
+{"identity":"src/sys_query_read.c","canonical":"src/sys_query_read.c"},
+{"lookup":"vxsys/stdint.h","found":false},
+{"lookup":"lean/stdint.h","found":false},
+{"lookup":"frontend/stdint.h","found":false},
+{"lookup":"clang/stdint.h","found":true},
+{"identity":"clang/stdint.h","canonical":"lean/clang/stdint.h"},
+{"query":"#include","name":"stdint.h","quoted":false,"start":0,"found":"clang/stdint.h"},
+{"read":"clang/stdint.h","sha256":"5e0ab094f39830fafd0ecde083d329c423378ff325142a52700b17773977f6c3"},
+{"query":"__has_include_next","name":"stdint.h","quoted":false,"start":4,"found":null},
+{"lookup":"vxsys/vx_sys_query.h","found":true},
+{"identity":"vxsys/vx_sys_query.h","canonical":"src/sys_inc/vx_sys_query.h"},
+{"query":"#include","name":"vx_sys_query.h","quoted":false,"start":0,"found":"vxsys/vx_sys_query.h"},
+{"read":"vxsys/vx_sys_query.h","sha256":"087ebd7336cbbe8c2ebd01b2b5d3e509bf60e24069a99a3e96e3be6c89b0e5d6"}
+]}
