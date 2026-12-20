@@ -9,7 +9,17 @@ defines `LeanFFI.LeanCImplements` as `True`, until `lean-ffi-proofs` publishes t
 milestone 1; decision 9 a). The stand-in has the real one's final shape (lean-ffi-proofs decision
 18 a), `LeanCImplements units sym (LeanFnSpec.of sig f)`, and the backend decodes it as it will the
 real one (an explicit literal signature `sig`, checked against `f`'s type), but its `LeanFnSpec.of`
-specifies nothing. Every C binding's spec is proved by `trivial`, so a C binding says
+specifies nothing.
+
+**`LeanCImplementsFrom`: an assumption the binding's user takes on.** The backend also accepts
+`LeanCImplementsFrom Inv units sym spec` (manifests record the backend `VerifiedExternC.cFrom`),
+which is the statement relative to the memory invariant `Inv`: once real, it covers a call only
+from memory where `Inv` holds. Nothing in verified_extern checks that `Inv` holds when Lean code
+calls the binding: the backend reads `Inv` as any term of its type and constrains it no further.
+So a `From` binding's guarantee is conditional, and `Inv` is an assumption that whoever uses the
+binding takes on. Today these are lvcc #799's interim invariants (`ConsBelowFn L`-style, of the
+link `L`), needed because plain `C.CImplements` does not hold of bodies with locals or internal
+calls at the pinned lvcc. Every C binding's spec is proved by `trivial`, so a C binding says
 nothing yet about what its C computes. The C backend's entries below describe the checks that will
 carry the guarantee once the statement is real, and what each of them trusts.
 

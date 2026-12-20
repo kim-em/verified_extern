@@ -38,7 +38,12 @@ and includes the C library's; the facet writes that header set, `headers --minim
 guarantee. It has the real statement's final shape (lean-ffi-proofs decision 18 a),
 `LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`: the backend decodes the
 literal signature and checks it against `f`'s type, so replacing the stand-in is deleting it and
-requiring lean-ffi-proofs' `c` package.
+requiring lean-ffi-proofs' `c` package. It also accepts `LeanCImplementsFrom Inv units sym spec`
+(registration `VerifiedExternC.cFrom`), the form lean-ffi-proofs' FNV-1a and SipHash-1-3 take
+for bodies with locals or internal calls (lvcc #799); its guarantee is conditional on `Inv`
+holding at the call (`Accept.ImplFrom`, `Accept.ImplFromConst`; the stand-in's `Inv` is over a
+stand-in memory type, `LeanFFI.StandIn.Mem`, which becomes lvcc's `VerifiedCC.C.Mem` at the
+swap).
 
 - The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
   unit with the toolchain's clang at the pinned flags (`-O2 -fPIC -std=gnu17`, GNU C17, the extern

@@ -39,7 +39,13 @@ stand-in has the real statement's final shape (lean-ffi-proofs decision
 an explicit literal `LeanSig` of milestone 1's scalar types and the C
 backend checks that it is `f`'s type, for example
 `LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`; the
-example above, with an object argument, is milestone 2's. The
+example above, with an object argument, is milestone 2's. A body with
+locals or internal calls is stated relative to a memory invariant,
+`LeanCImplementsFrom Inv units sym spec` (lvcc #799: plain
+`C.CImplements` does not hold of such bodies at the pinned lvcc; today
+`Inv` is one of #799's interim `ConsBelowFn L`-style invariants), which
+the backend accepts as well, under its own registration. A `From`
+binding's guarantee is conditional on `Inv` holding at the call. The
 example's proof, the real `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
 replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
