@@ -15,7 +15,8 @@ def f.prototype (x : UInt64) : UInt64 := x
 
 noncomputable def unit := include_c "symlink.c" using "symlink.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_drift_symlink" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_drift_symlink"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

@@ -35,7 +35,25 @@ profile: `gnu17`, `NDEBUG`, `bit-field-type` rejected, no elementwise builtins, 
 `"minimalMath": true` (the frontend's `<math.h>` defines `isnan` and `signbit` only, on bit tests,
 and includes the C library's; the facet writes that header set, `headers --minimal-math`). The binding's statement is still the stand-in
 `c/StandIn/LeanFFI.lean`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a
-guarantee.
+guarantee. It has the real statement's final shape (lean-ffi-proofs decision 18 a),
+`LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`: the backend decodes the
+literal signature and checks it against `f`'s type. The heads and argument positions are upstream's,
+so the decoder needs no change at the swap; the swap itself also replaces the backend's import and
+the `StandIn` library (and CI's audit of it) by lean-ffi-proofs' `c` package, the `From`
+fixtures' stand-in memory type by lvcc's `VerifiedCC.C.Mem`, and the examples' `trivial` proofs by
+real ones (under `LeanCImplementsFrom` where needed: upstream's FNV-1a and SipHash-1-3 use it, the
+examples here use the plain head). The must-fail fixtures that no real proof can reach
+(`Reject.Undefined` binds a symbol its unit does not define, which the real statement refuses)
+keep a test-only copy of today's stand-in, under its own head and backend id, which only the
+fixture libraries register and the facet and reader accept only where a library opts in
+(planned, not built; `c/StandIn/LeanFFI.lean`). The backend also accepts
+`LeanCImplementsFrom Inv units sym spec`
+(registration `VerifiedExternC.cFrom`), the form lean-ffi-proofs' FNV-1a and SipHash-1-3 take
+for bodies with locals or internal calls (lvcc #799); its guarantee is conditional on `Inv`
+holding in every memory the call's environment operations can produce (`Accept.ImplFrom`,
+`Accept.ImplFromConst`; the stand-in's `Inv` is over a
+stand-in memory type, `LeanFFI.StandIn.Mem`, which becomes lvcc's `VerifiedCC.C.Mem` at the
+swap).
 
 - The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
   unit with the toolchain's clang at the pinned flags (`-O2 -fPIC -std=gnu17`, GNU C17, the extern

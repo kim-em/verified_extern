@@ -6,7 +6,8 @@ import VerifiedExternC
 import LeanCFrontendEmbed
 
 /-! MUST FAIL the attribute (scripts/c-backend.sh): a borrowed `ByteArray` parameter; the C
-backend takes scalar signatures only until milestones 2–4. -/
+backend takes scalar signatures only until milestones 2–4. (No `LeanSig` describes `f`'s type, so
+the spec is about another function; the backend refuses the IR signature first.) -/
 
 namespace Reject.NotScalar
 
@@ -14,7 +15,8 @@ def f.prototype (b : @& ByteArray) : UInt64 := b.size.toUInt64
 
 noncomputable def unit := include_c "scalar.c" using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ fun x => x) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

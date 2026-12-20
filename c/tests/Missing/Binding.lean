@@ -18,7 +18,8 @@ uint64_t vx_missing_quadruple(uint64_t x) { return 4 * x; }
 "# using "c.json"
 
 theorem quadruple.spec :
-    LeanFFI.LeanCImplements [unit] "vx_missing_quadruple" quadruple.prototype := trivial
+    LeanFFI.LeanCImplements [unit] "vx_missing_quadruple"
+      (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ quadruple.prototype) := trivial
 
 @[verified_extern quadruple.spec] def quadruple := quadruple.prototype
 

@@ -18,7 +18,8 @@ def f.prototype (x : UInt64) : UInt64 := x
 
 noncomputable def unit := include_c "sys_header_pragma.c" using "sysuser.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_sys_header_pragma" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_sys_header_pragma"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

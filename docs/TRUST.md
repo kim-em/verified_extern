@@ -6,7 +6,31 @@ at the `lvcc` level object-built (milestones 1 and 1b), with its link audit and 
 
 **Nothing is proved yet.** The C backend's statement is a stand-in: `c/StandIn/LeanFFI.lean`
 defines `LeanFFI.LeanCImplements` as `True`, until `lean-ffi-proofs` publishes the real one (its
-milestone 1; decision 9 a). Every C binding's spec is proved by `trivial`, so a C binding says
+milestone 1; decision 9 a). The stand-in has the real one's final shape (lean-ffi-proofs decision
+18 a), `LeanCImplements units sym (LeanFnSpec.of sig f)`, and the backend decodes it as it will the
+real one (an explicit literal signature `sig`, checked against `f`'s type), but its
+`LeanFnSpec.of` specifies nothing. The decoder needs no change at the swap; the imports, the
+fixtures' stand-in memory type and every proof do.
+
+**`LeanCImplementsFrom`: an assumption the binding's user takes on.** The backend also accepts
+`LeanCImplementsFrom Inv units sym spec` (manifests record the backend `VerifiedExternC.cFrom`),
+which is the statement relative to the memory invariant `Inv`. Once real, it covers a call only
+when `Inv` holds in every memory the call's own environment operations can produce, not merely
+in the memory before them: lvcc's `C.CImplementsFrom` (at `00d3b2ff`) assumes
+`∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁` of the waiting memory `m` and the `ops` of the
+call's `callIn` (upstream's `LeanCImplementsFrom` passes `Mem.EnvClosed ∧ Inv`); with no
+operations, that is the entry memory. It re-establishes `Inv` (`KeepsInv`) at each handoff to the
+environment inside the invocation that `Yields`: an external call, or an `asm` block that may
+access memory beyond its operands (nested callbacks' handoffs included), whether or not the
+environment's contract permits a callback there. So it is kept at the external calls of
+upstream's milestone-1 `LeanEnv`, whose contract forbids every callback. It is also
+re-established after the invocation's return. Nothing in
+verified_extern checks the entry condition on `Inv` when Lean code calls the binding: the backend reads `Inv` as
+any term of its type and constrains it no further.
+So a `From` binding's guarantee is conditional, and `Inv` is an assumption that whoever uses the
+binding takes on. Today these are lvcc #799's interim invariants (`ConsBelowFn L`-style, of the
+link `L`), needed because plain `C.CImplements` does not hold of bodies with locals or internal
+calls at the pinned lvcc. Every C binding's spec is proved by `trivial`, so a C binding says
 nothing yet about what its C computes. The C backend's entries below describe the checks that will
 carry the guarantee once the statement is real, and what each of them trusts.
 

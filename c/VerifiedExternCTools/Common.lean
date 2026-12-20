@@ -15,6 +15,9 @@ namespace VerifiedExternC
 /-- The backend's id (`VerifiedExternC.backend`). -/
 def backendId : Name := `VerifiedExternC.c
 
+/-- The id of its `LeanCImplementsFrom` registration (`VerifiedExternC.backendFrom`). -/
+def backendFromId : Name := `VerifiedExternC.cFrom
+
 /-- The manifest's unit constants (`Statement.fields`, core's `nameFromJson?`). -/
 def manifestUnits (m : Manifest) : Except String (Array Name) := do
   let some (_, .arr us) := m.backendFields.find? (·.1 == "units")
@@ -25,8 +28,8 @@ def manifestUnits (m : Manifest) : Except String (Array Name) := do
 
 /-- The C backend's validator. It re-derives the binding from the spec's statement in the final
 environment (`Statement.decode`, as the backend does in the attribute) and compares it with the
-manifest: the symbol, the units with their files and source hashes, the declaration, the scalar
-signature and the compiler (`clang` or `lvcc`). -/
+manifest: the symbol, the units with their files and source hashes, the scalar signature, the
+spec's signature and declaration (`Statement.checkDecl`) and the compiler (`clang` or `lvcc`). -/
 def cValidator : Validator where
   id := backendId
   symbolPrefix := VerifiedExternC.symbolPrefix
@@ -45,10 +48,17 @@ def cValidator : Validator where
         throw s!"the spec `{m.spec}` gives the {k} {v.compress}, but the manifest of `{m.decl}` \
           records {(m.backendFields.lookup k).map (·.compress)}"
     if let .error e := scalarOnly m.signature then throw s!"`{m.decl}`: {e}"
+    if let some e ← (runMeta env do (← s.checkDecl m.decl).mapM (·.toString) : IO _) then
+      throw s!"the spec `{m.spec}` of `{m.decl}`: {e}"
     unless m.compiler == some `clang || m.compiler == some `lvcc do
       throw s!"`{m.decl}` records the compiler {m.compiler}; the C backend builds with `clang` or \
         `lvcc` only"
-    let ok ← (runMeta env (withTransparency .all <| isDefEq s.fn (mkConst m.decl)) : IO _)
-    unless ok do throw s!"the spec `{m.spec}` is not about `{m.decl}`"
+
+/-- The validator of `LeanCImplementsFrom` bindings: the same checks (the reader checks that the
+statement's head is the one this id is registered for). -/
+def cFromValidator : Validator := { cValidator with id := backendFromId }
+
+/-- The C backend's validators. -/
+def cValidators : List Validator := [cValidator, cFromValidator]
 
 end VerifiedExternC

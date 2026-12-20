@@ -39,7 +39,8 @@ def siphash13.prototype (k0 k1 m : UInt64) : UInt64 :=
 
 noncomputable def unit := include_c "siphash13.c" using "c.json"
 
-theorem siphash13.spec : LeanFFI.LeanCImplements [unit] "vx_siphash13" siphash13.prototype :=
+theorem siphash13.spec : LeanFFI.LeanCImplements [unit] "vx_siphash13"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64, .uint64, .uint64], .uint64⟩ siphash13.prototype) :=
   trivial
 
 @[verified_extern siphash13.spec] def siphash13 := siphash13.prototype

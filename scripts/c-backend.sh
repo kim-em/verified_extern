@@ -22,7 +22,13 @@
 # - The facet's environment: `--no-build`, `LEAN_CC` and `CPATH` are refused.
 # - The must-fail fixtures in c/tests/Reject: the attribute refuses a unit that `include_c` did not
 #   write literally, an inline unit that is another constant, a unit from another module, a
-#   non-scalar signature and a spec with a non-standard axiom; the
+#   non-scalar signature, a spec with a non-standard axiom, and statements not of the shape
+#   `LeanCImplements units sym (LeanFnSpec.of sig f)`: another head (a definition unfolding to
+#   `LeanCImplements`), a spec that is not literally `LeanFnSpec.of sig f`, a signature that is not
+#   a literal, an `f` that is not the declaration, and a signature that is not the declaration's
+#   type (also a structure wrapping the scalar, `Reject.StructWrapper`), and (the decoder alone,
+#   `Reject.FromArity`, `Reject.ImplementsArity`) `LeanCImplementsFrom` and `LeanCImplements` at
+#   the wrong arity; the
 #   `verified_extern.o` facet of the fixture library `CRejectFacet` refuses a definition whose type differs from EmitC's prototype, an extra global
 #   definition, a unit without the bound symbol, an `alias` attribute, an assembler label (spelled
 #   `__asm__`, and `asm`, a keyword in the pinned GNU dialect), a second
@@ -76,7 +82,10 @@
 #   inline unit that includes the file at its own logical name (`Accept.InlineSelf`), a header
 #   whose path starts with an inner root's directory name (`Accept.PrefixSep`), and a unit whose
 #   manifest has no `<stdint.h>` (`Accept.NoStdint`: the declarations need no header), and a
-#   unit whose manifest defines macros of several parameters (`Accept.MacroParams`); and of
+#   unit whose manifest defines macros of several parameters (`Accept.MacroParams`), and bindings
+#   stated with `LeanCImplementsFrom Inv`, an applied and a constant `Inv` (`Accept.ImplFrom`,
+#   `Accept.ImplFromConst`), and a declaration whose type spells the scalar through aliases
+#   (`Accept.Alias`); and of
 #   `CAcceptMachine`, a unit whose manifest has a machine root, `vx_fixture`
 #   (`Accept.MachineRoot`, bound by `machine.local.json`, which this script writes if absent), also
 #   built from a consumer workspace that requires this package, with a binding relative to it;
@@ -335,6 +344,34 @@ for spec in "bom_line.c|src/bom_line.c:1:4: error: expected ';' after declaratio
 done
 expectLean CrossModule "c backend: the unit \`Examples.Fnv1a.unit\` is declared in another module; milestone 1's units must be declared in the binding's own module"
 expectLean NotScalar "c backend: parameter 1 is \`borrowed\`; the C backend takes scalar signatures only"
+# The statement's shape, `LeanCImplements units sym (LeanFnSpec.of sig f)` (lean-ffi-proofs
+# decision 18 a).
+expectLean WrongHead "verified_extern: no backend is registered for \`Reject.WrongHead.Impl\`, the head of the statement of \`Reject.WrongHead.f.spec\`"
+expectLean SpecNotOf "the spec must be \`LeanFFI.LeanFnSpec.of sig f\`, literally, but it is"
+expectLean SigNotLiteral "the signature must be a literal \`LeanFFI.LeanSig.mk [args] res\`"
+# (`has` matches one line: these two errors print expressions on lines of their own.)
+expectLean NotTheDecl "not \`Reject.NotTheDecl.f\`"
+expectLean SigMismatch "but \`Reject.SigMismatch.f\` has the type"
+# The decoder on statements of the wrong arity, built by hand (none elaborates).
+# The decoder on statements of the wrong arity, built by hand (none elaborates): one case per file,
+# each with one error, which must be the arity error at its own head.
+arity="the statement is neither \`LeanFFI.LeanCImplements units sym spec\`, with its three arguments, nor \`LeanFFI.LeanCImplementsFrom Inv units sym spec\`, with its four, but"
+expectArity() {
+  f=$1; head=$2
+  if out=$(TMPDIR="$tmp" lake lean "tests/Reject/$f.lean" 2>&1); then
+    fail "tests/Reject/$f.lean was accepted"; return
+  fi
+  errs=$(printf '%s\n' "$out" | grep -F "tests/Reject/$f.lean:" | grep -F ": error: " || true)
+  if [ "$(printf '%s\n' "$errs" | grep -c .)" != 1 ] || ! has "$errs" "$arity" ||
+      ! printf '%s\n' "$out" | grep -A1 -F -- "$arity" | grep -F -- "$head" >/dev/null; then
+    fail "tests/Reject/$f.lean was not rejected with exactly the arity error at \`$head\`:"
+    printf '%s\n' "$out" >&2; return
+  fi
+  echo "c-backend: tests/Reject/$f.lean: rejected as expected"
+}
+expectArity FromArity "  LeanFFI.LeanCImplementsFrom [unit] \"vx_reject_scalar\""
+expectArity ImplementsArity "  @LeanFFI.LeanCImplements Inv [unit] \"vx_reject_scalar\""
+expectLean StructWrapper "but \`Reject.StructWrapper.f\` has the type"
 expectLean Axiom "verified_extern: \`Reject.Axiom.double.spec\` depends on [Reject.Axiom.trustMe]; only \`propext\`, \`Classical.choice\` and \`Quot.sound\` are allowed"
 
 # The facet's must-fail fixtures: the library's native objects, a throwaway build.
@@ -707,7 +744,7 @@ chmod -R u+w "$scratch" && rm -rf "$scratch"
 # The facet's must-build fixtures, a throwaway build.
 if out=$(LAKE_ARTIFACT_CACHE=false lake build CAcceptFacet:static 2>&1); then
   syms=$(nm -A .lake/build/lib/libverified__extern__c_CAcceptFacet.a)
-  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_macro_params; do
+  for s in vx_accept_attr_args vx_accept_sibling_unit vx_accept_file_name vx_accept_decls_apart vx_accept_predefined vx_accept_inline_self vx_accept_prefix_sep vx_accept_no_stdint vx_accept_impl_choices vx_accept_expect vx_accept_macro_params vx_accept_impl_from vx_accept_impl_from_const vx_accept_alias; do
     if printf '%s\n' "$syms" | grep -E " T $s\$" >/dev/null; then echo "c-backend: CAcceptFacet: $s built"
     else fail "CAcceptFacet does not define $s"; fi
   done

@@ -17,7 +17,8 @@ def fnv1a.prototype (w : UInt64) : UInt64 :=
 
 noncomputable def unit := include_c "fnv1a.c" using "c.json"
 
-theorem fnv1a.spec : LeanFFI.LeanCImplements [unit] "vx_fnv1a_word" fnv1a.prototype := trivial
+theorem fnv1a.spec : LeanFFI.LeanCImplements [unit] "vx_fnv1a_word"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ fnv1a.prototype) := trivial
 
 @[verified_extern fnv1a.spec] def fnv1a := fnv1a.prototype
 

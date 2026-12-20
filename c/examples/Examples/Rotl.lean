@@ -25,7 +25,8 @@ static uint64_t rotate(uint64_t x, unsigned s) { return s == 0 ? x : (x << s) | 
 uint64_t vx_rotl(uint64_t x, uint8_t n) { return rotate(x, n % 64u); }
 "# using "c.json"
 
-theorem rotl.spec : LeanFFI.LeanCImplements [unit] "vx_rotl" rotl.prototype := trivial
+theorem rotl.spec : LeanFFI.LeanCImplements [unit] "vx_rotl"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64, .uint8], .uint64⟩ rotl.prototype) := trivial
 
 set_option verified_extern.compiler "lvcc" in
 @[verified_extern rotl.spec] def rotl := rotl.prototype

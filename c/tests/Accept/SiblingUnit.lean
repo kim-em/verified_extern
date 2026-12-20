@@ -23,7 +23,8 @@ _Static_assert(sizeof(__FILE__) == sizeof("src/SiblingUnit.Accept.SiblingUnit.un
 uint64_t vx_accept_sibling_unit(uint64_t x) { return accept_sibling(x); }
 "# using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_sibling_unit" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_sibling_unit"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

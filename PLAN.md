@@ -34,7 +34,25 @@ the same for both.
 are built, link-audited and replayed against a stand-in statement
 (`c/StandIn/LeanFFI.lean`, where `LeanCImplements` is `True`), so their
 specs are `trivial` and say nothing about what the C computes. The
-example above, `LeanFnSpec.of` and `c_exec` are planned; the
+stand-in has the real statement's final shape (lean-ffi-proofs decision
+18 a), `LeanCImplements units sym (LeanFnSpec.of sig f)`, where `sig` is
+an explicit literal `LeanSig` of milestone 1's scalar types and the C
+backend checks that it is `f`'s type, for example
+`LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`; the
+example above, with an object argument, is milestone 2's. A body with
+locals or internal calls is stated relative to a memory invariant,
+`LeanCImplementsFrom Inv units sym spec` (lvcc #799: plain
+`C.CImplements` does not hold of such bodies at the pinned lvcc; today
+`Inv` is one of #799's interim `ConsBelowFn L`-style invariants), which
+the backend accepts as well, under its own registration. A `From`
+binding's guarantee is conditional on `Inv`: lvcc's `C.CImplementsFrom`
+covers a call only if `Inv` holds in every memory the call's own
+environment operations can produce (with none, the entry memory), and
+re-establishes it at each handoff to the environment that `Yields` (an
+external call, or an `asm` block that may access memory beyond its
+operands), whether or not the contract lets the environment call back
+there, and after the return. The
+example's proof, the real `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
 replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
 integration branch, to be merged back into `main` once the stand-in can
@@ -68,7 +86,19 @@ package has a name distinct from `lean-ffi-proofs`' two. Until
 `lean-ffi-proofs` publishes `LeanCImplements`, `c/` uses a stand-in
 (`c/StandIn/LeanFFI.lean`, decision 9 a), in which `LeanCImplements` is
 `True`: nothing is proved yet, and the C backend's checks are exercised
-on trivial specs.
+on trivial specs. The stand-in has the real definitions' names and
+signatures (lean-ffi-proofs decision 18 a), so the C backend's decoder
+needs no change when it is replaced. Replacing it still means: the
+backend's import and the `StandIn` library (and CI's audit of it) become
+`lean-ffi-proofs`' `c` package, the `From` fixtures' stand-in memory type
+becomes lvcc's `VerifiedCC.C.Mem`, and the examples' `trivial` proofs
+become real ones, under `LeanCImplementsFrom` where the body needs it
+(as upstream's FNV-1a and SipHash-1-3 do). The must-fail fixtures whose
+statements are false (`Reject.Undefined` binds a symbol its unit does
+not define) cannot be proved at all: they move to a test-only copy of the
+stand-in, under its own head and backend id, registered only by a module
+the fixture libraries import and accepted by the facet and reader only
+where a library opts in (planned; `c/StandIn/LeanFFI.lean`).
 
 The assembly backend registers from `asm_extern`, which requires `core`
 (decision Q-C, *Relationship with asm_extern*). Names are proposals.
@@ -136,8 +166,12 @@ the C additions):
 
 **The bound spec.** The theorem must prove the prototype, not just some
 function with the right ownership. For the C backend, its `LeanFnSpec`
-must be `LeanFnSpec.of f.prototype` (lean-ffi-proofs, *The statement*),
-or a spec proved to imply it, whose `Pre` holds for every list of
+must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*;
+`sig`, the explicit signature, is a literal that the backend checks is
+the prototype's type; the backend reads that application syntactically,
+so a spec proved to imply it cannot be bound directly today: the
+implication is used to prove a theorem stated in the required shape),
+whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every
 supported ABI argument tuple a Lean caller can pass, with its reachable

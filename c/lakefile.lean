@@ -2310,7 +2310,8 @@ def cBindingsOf (a : ModuleOutputArtifacts) (lvccOnly := false) :
       let some (.lit (.strVal text)) := c.value? | continue
       let some j := (Lean.Json.parse text).toOption | continue
       let backend := (j.getObjVal? "backend").toOption.map (·.compress)
-      unless backend == some "[\"VerifiedExternC\",\"c\"]" do continue
+      unless backend == some "[\"VerifiedExternC\",\"c\"]" ||
+        backend == some "[\"VerifiedExternC\",\"cFrom\"]" do continue
       if lvccOnly && (j.getObjVal? "compiler").toOption.map (·.compress) != some "[\"lvcc\"]" then
         continue
       let sym := ((j.getObjValAs? String "symbol").toOption).getD "?"
@@ -3163,7 +3164,10 @@ Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attrib
 `alias` (`Accept.AttrArgs`), an inline unit that includes a sibling named `unit.c`
 (`Accept.SiblingUnit`), and `__FILE__` and `__BASE_FILE__` under the unit's own name
 (`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit whose manifest
-defines macros with several parameters (`Accept.MacroParams`). `CAcceptMachine` holds a unit whose
+defines macros with several parameters (`Accept.MacroParams`), and bindings stated with
+`LeanCImplementsFrom Inv`, an applied and a constant `Inv` (`Accept.ImplFrom`,
+`Accept.ImplFromConst`), and a declaration whose type spells `UInt64` through aliases
+(`Accept.Alias`). `CAcceptMachine` holds a unit whose
 manifest has a machine root (`Accept.MachineRoot`, bound by `machine.local.json`, which
 scripts/c-backend.sh writes). Each module of `CAcceptLvcc`
 must pass it too (the script builds each module's facet, not the library's archive): an `lvcc`
@@ -3182,7 +3186,7 @@ lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
     `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect,
-    `Accept.MacroParams]
+    `Accept.MacroParams, `Accept.ImplFrom, `Accept.ImplFromConst, `Accept.Alias]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]

@@ -21,7 +21,8 @@ noncomputable def unit := inline_c r#"
 uint64_t vx_accept_inline_self(uint64_t x) { return accept_inline_self(x); }
 "# using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_inline_self" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_inline_self"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

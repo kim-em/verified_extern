@@ -833,7 +833,7 @@ def main (args : List String) : IO UInt32 := do
     let owner := env.header.moduleNames[i]!
     for n in env.header.moduleData[i]!.constNames do
       unless (match n with | .str _ s => s == manifestSuffix | _ => false) do continue
-      if let .error e ← (checkOne env csimp [cValidator] owner n).run then
+      if let .error e ← (checkOne env csimp cValidators owner n).run then
         IO.eprintln s!"verified_extern_c_units: {owner}: {e}"; return 1
       let some (.defnInfo { value := .lit (.strVal text), .. }) := env.find? n
         | IO.eprintln s!"verified_extern_c_units: `{n}` is not a string literal"; return 1

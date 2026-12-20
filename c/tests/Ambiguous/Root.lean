@@ -21,7 +21,8 @@ noncomputable def unit := inline_c r#"
 uint64_t vx_ambiguous_root(uint64_t x) { return x + 5; }
 "# using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_ambiguous_root" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_ambiguous_root"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 
