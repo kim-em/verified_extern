@@ -21,7 +21,8 @@ the replay (`verified_extern_c_replay`, against the replayed environment):
   `spec` (2). `LeanCImplementsFrom` has exactly its four: the invariant `Inv` (index 0), then
   `units`, `sym` and `spec`. `Inv` is any term of its type, a constant or an application (lvcc
   #799's `ConsBelowFn L`): the decoder keeps it and constrains it no further. A `From` binding's
-  guarantee holds only for calls from memory where `Inv` holds, which its user assumes.
+  guarantee covers only calls where `Inv` holds in every memory the call's environment operations
+  can produce (`StandIn.LeanFFI`), which its user assumes.
 - `units` is a list literal of constants, each a **C unit**: a definition of type
   `LeanCFrontend.Embed.Included` whose value is literally what lean-c-frontend's `include_c "f.c"
   using "M.json"` or `inline_c ⸨c| … ⸩ using "M.json"` writes (the freeze, `Embed.freezeLit`): a
@@ -196,11 +197,17 @@ def Statement.sigType (s : Statement) : Expr :=
   s.args.foldr (fun a b => .forallE `x (mkConst a) b .default) (mkConst s.res)
 
 /-- The checks of the statement against the declaration `decl` (in the backend and the
-validator), as an error message if one fails: the signature `sig` is `decl`'s Lean type (up to
-reducible unfolding), and `f` is `decl` (up to definitional equality). -/
+validator), as an error message if one fails: the signature `sig` is `decl`'s Lean type, and `f`
+is `decl`, both up to definitional equality at transparency `.all`. That is the transparency at
+which the compiler reads a type for its IR signature (`toLCNFType`'s `whnfEta`), so a type alias
+(`def Word := UInt64`; also an irreducible one, though `LeanFnSpec.of` then needs `f` unfolded
+to elaborate) is accepted exactly when the compiler sees through it
+to the same scalar (`Accept.Alias`). A structure wrapper is not an alias: the compiler represents
+a one-field structure by its field, but it is not definitionally the scalar, so no `LeanSig`
+describes it (`Reject.StructWrapper`). -/
 def Statement.checkDecl (s : Statement) (decl : Name) : MetaM (Option MessageData) := do
   let declTy := (← getConstInfo decl).type
-  unless ← withReducible <| isDefEq s.sigType declTy do
+  unless ← withTransparency .all <| isDefEq s.sigType declTy do
     return some m!"the spec's signature describes{indentExpr s.sigType}\nbut `{decl}` has the \
       type{indentExpr declTy}"
   unless ← withTransparency .all <| isDefEq s.fn (mkConst decl) do

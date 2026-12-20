@@ -7,7 +7,7 @@ import LeanCFrontendEmbed
 
 /-! MUST BUILD (scripts/c-backend.sh): a binding stated with `LeanCImplementsFrom Inv`, relative to
 an invariant that is a constant, as lvcc #799's interim `ConsBelow` is. The guarantee is conditional
-on `Inv` holding at the call. -/
+on `Inv` holding after the call's environment operations (`StandIn.LeanFFI`). -/
 
 namespace Accept.ImplFromConst
 

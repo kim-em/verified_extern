@@ -7,8 +7,9 @@ import LeanCFrontendEmbed
 
 /-! MUST BUILD (scripts/c-backend.sh): a binding stated with `LeanCImplementsFrom Inv`, relative to
 an invariant that is an application, as lvcc #799's interim `ConsBelowFn L` of the link `L` is (the
-backend registration `VerifiedExternC.cFrom`). The guarantee is conditional on `Inv` holding at
-the call; the decoder does not constrain `Inv` beyond its type. -/
+backend registration `VerifiedExternC.cFrom`). The guarantee is conditional on `Inv` holding
+after the call's environment operations (`StandIn.LeanFFI`); the decoder does not constrain `Inv`
+beyond its type. -/
 
 namespace Accept.ImplFrom
 

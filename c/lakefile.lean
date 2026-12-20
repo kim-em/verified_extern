@@ -3166,7 +3166,8 @@ Each module of `CAcceptFacet` must pass its `verified_extern.o` facet: an attrib
 (`Accept.FileName`, and `Accept.SiblingUnit` for an inline unit), and a unit whose manifest
 defines macros with several parameters (`Accept.MacroParams`), and bindings stated with
 `LeanCImplementsFrom Inv`, an applied and a constant `Inv` (`Accept.ImplFrom`,
-`Accept.ImplFromConst`). `CAcceptMachine` holds a unit whose
+`Accept.ImplFromConst`), and a declaration whose type spells `UInt64` through aliases
+(`Accept.Alias`). `CAcceptMachine` holds a unit whose
 manifest has a machine root (`Accept.MachineRoot`, bound by `machine.local.json`, which
 scripts/c-backend.sh writes). Each module of `CAcceptLvcc`
 must pass it too (the script builds each module's facet, not the library's archive): an `lvcc`
@@ -3185,7 +3186,7 @@ lean_lib CAcceptFacet where
   srcDir := "tests"
   roots := #[`Accept.AttrArgs, `Accept.SiblingUnit, `Accept.FileName, `Accept.DeclsApart, `Accept.Predefined, `Accept.InlineSelf,
     `Accept.PrefixSep, `Accept.NoStdint, `Accept.ImplChoices, `Accept.Expect,
-    `Accept.MacroParams, `Accept.ImplFrom, `Accept.ImplFromConst]
+    `Accept.MacroParams, `Accept.ImplFrom, `Accept.ImplFromConst, `Accept.Alias]
   extraDepTargets := #[`accept_records]
   nativeFacets := fun shouldExport =>
     #[if shouldExport then Module.oExportFacet else Module.oFacet, `module.verified_extern.o]
