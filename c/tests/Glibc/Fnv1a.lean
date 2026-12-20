@@ -26,7 +26,8 @@ def f.prototype (w : UInt64) : UInt64 := Id.run do
 
 noncomputable def unit := include_c "fnv1a.c" using "lean.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_glibc_fnv1a" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_glibc_fnv1a"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

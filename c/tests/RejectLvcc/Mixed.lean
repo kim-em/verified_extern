@@ -16,8 +16,10 @@ def g.prototype (x : UInt64) : UInt64 := x + 1
 
 noncomputable def unit := include_c "mixed.c" using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_mixed_f" f.prototype := trivial
-theorem g.spec : LeanFFI.LeanCImplements [unit] "vx_reject_mixed_g" g.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_mixed_f"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
+theorem g.spec : LeanFFI.LeanCImplements [unit] "vx_reject_mixed_g"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ g.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 @[verified_extern (compiler := lvcc) g.spec] def g := g.prototype

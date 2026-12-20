@@ -15,7 +15,8 @@ def f.prototype (x : UInt64) : UInt64 := if x > 1 then x else 0
 
 noncomputable def unit := include_c "expect.c" using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_expect" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_expect"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

@@ -4,7 +4,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 module
 
-public import StandIn.LeanFFI
 public import Lean.Meta.Basic
 public import VerifiedExtern.Signature
 public import VerifiedExtern.Manifest
@@ -12,10 +11,13 @@ public import VerifiedExtern.Manifest
 /-!
 # Reading a C backend statement
 
-`LeanFFI.LeanCImplements units sym f`, decoded the same way by the backend
-(`VerifiedExternC.Backend`, in the attribute) and by its validator (`cValidator`, in the reader,
-against the final environment):
+`LeanFFI.LeanCImplements units sym (LeanFFI.LeanFnSpec.of sig f)`, the shape of lean-ffi-proofs
+decision 18 (a), decoded the same way by the backend (`VerifiedExternC.Backend`, in the
+attribute), by its validator (`cValidator`, in the reader, against the final environment) and by
+the replay (`verified_extern_c_replay`, against the replayed environment):
 
+- `LeanCImplements` has exactly its three explicit arguments: `units` (index 0), `sym` (1) and
+  `spec` (2).
 - `units` is a list literal of constants, each a **C unit**: a definition of type
   `LeanCFrontend.Embed.Included` whose value is literally what lean-c-frontend's `include_c "f.c"
   using "M.json"` or `inline_c ⸨c| … ⸩ using "M.json"` writes (the freeze, `Embed.freezeLit`): a
@@ -28,12 +30,17 @@ against the final environment):
   the statement is about. Milestone 1 allows exactly one unit (PLAN.md, *The `verified_extern.o`
   facet*: one per module).
 - `sym` reduces to a string literal.
+- `spec` is syntactically `LeanFnSpec.of sig f` (its two arguments; nothing is unfolded), where
+  `sig` is a literal signature, `LeanSig.mk [LeanTy.x, …] LeanTy.y` (as `⟨[.x, …], .y⟩`
+  elaborates). `f` is read as it stands; the backend and the validator check that it is the
+  declaration and that `sig` is the declaration's Lean type (`Statement.checkDecl`).
 
-**The module system.** This file is a `module`, and lean-c-frontend's are not, so it cannot import
-them: it names the frontend's constants (`includedMk`, `recordMk`) without importing them, and reads
-the literal's shape only. Everything that needs the frontend's code (the manifest, the expected
-record, the replay against the disk) is in the C backend's tools (`VerifiedExternCTools.Units`),
-which are not modules and import it.
+**The module system.** This file is a `module`, and neither lean-c-frontend's files nor
+lean-ffi-proofs' (today, the stand-in `StandIn.LeanFFI`) are, so it cannot import them: it names
+their constants (`includedMk`, `recordMk`, `implementsName`, `fnSpecOf`, `sigMk`, `leanTys`)
+without importing them, and reads the literals' shape only. Everything that needs the frontend's
+code (the manifest, the expected record, the replay against the disk) is in the C backend's tools
+(`VerifiedExternCTools.Units`), which are not modules and import it.
 -/
 
 open Lean Meta VerifiedExtern
@@ -50,6 +57,22 @@ def includedMk : Name := `LeanCFrontend.Embed.Included.mk
 
 /-- `LeanCFrontend.Pinned.Record.mk`. -/
 def recordMk : Name := `LeanCFrontend.Pinned.Record.mk
+
+/-- `LeanFFI.LeanCImplements`, the statement's head (named, not imported: see above). -/
+def implementsName : Name := `LeanFFI.LeanCImplements
+
+/-- `LeanFFI.LeanFnSpec.of`. -/
+def fnSpecOf : Name := `LeanFFI.LeanFnSpec.of
+
+/-- `LeanFFI.LeanSig.mk`. -/
+def sigMk : Name := `LeanFFI.LeanSig.mk
+
+/-- The constructors of `LeanFFI.LeanTy`, each with the Lean type it stands for (`LeanTy.type`). -/
+def leanTys : List (Name × Name) :=
+  [(`LeanFFI.LeanTy.uint8, ``UInt8), (`LeanFFI.LeanTy.uint16, ``UInt16),
+   (`LeanFFI.LeanTy.uint32, ``UInt32), (`LeanFFI.LeanTy.uint64, ``UInt64),
+   (`LeanFFI.LeanTy.usize, ``USize), (`LeanFFI.LeanTy.bool, ``Bool),
+   (`LeanFFI.LeanTy.float, ``Float)]
 
 /-- A C unit, as the statement names it: its constant and the parts of its literal the backend
 reads. -/
@@ -81,16 +104,20 @@ def UnitRecord.hash (u : UnitRecord) : String :=
 structure Statement where
   units : Array UnitRecord
   symbol : String
-  /-- The Lean function the statement is about. -/
+  /-- The Lean types of the signature's arguments (`sig.args`, by `LeanTy.type`). -/
+  args : Array Name
+  /-- The Lean type of its result (`sig.res`). -/
+  res : Name
+  /-- The Lean function the statement is about: `f` of `LeanFnSpec.of sig f`, as it stands. -/
   fn : Expr
 
 /-- The elements of a list literal `[a, b, …]` (`List.cons a (List.cons b … List.nil)`). -/
-partial def listElems (e : Expr) : MetaM (Array Expr) := do
+partial def listElems (what : String) (e : Expr) : MetaM (Array Expr) := do
   let e := e.consumeMData
   if e.isAppOfArity ``List.nil 1 then return #[]
   if e.isAppOfArity ``List.cons 3 then
-    return #[e.appFn!.appArg!] ++ (← listElems e.appArg!)
-  throwError "the units must be a list literal, `[u]`, but they are{indentExpr e}"
+    return #[e.appFn!.appArg!] ++ (← listElems what e.appArg!)
+  throwError "{what} must be a list literal, but they are{indentExpr e}"
 
 /-- The body of a chain of `let`s (the freeze's types). -/
 partial def letBody (e : Expr) : Expr :=
@@ -116,24 +143,56 @@ def unitRecord (c : Name) : MetaM UnitRecord := do
       (record.getArg! 0 |>.consumeMData, record.getArg! 1 |>.consumeMData) | bad
   return { const := c, manifestPath, manifestDigest, main, record, source }
 
-/-- Decode `LeanCImplements units sym f`. -/
+/-- The Lean type of a literal `LeanTy` constructor (`what` names it in errors). -/
+def leanTy (what : String) (e : Expr) : MetaM Name := do
+  if let .const c [] := e.consumeMData then
+    if let some (_, ty) := leanTys.find? (·.1 == c) then return ty
+  throwError "{what} must be a `LeanFFI.LeanTy` constructor, literally (`.uint64`, …), but it \
+    is{indentExpr e}"
+
+/-- Decode `LeanCImplements units sym (LeanFnSpec.of sig f)`. -/
 def Statement.decode (stmt : Expr) : MetaM Statement := do
-  unless stmt.isAppOfArity ``LeanFFI.LeanCImplements 5 do
-    throwError "the statement is not `LeanCImplements units sym f`"
+  unless stmt.isAppOfArity implementsName 3 do
+    throwError "the statement is not `{implementsName} units sym spec`, with its three arguments, \
+      but{indentExpr stmt}"
   let args := stmt.getAppArgs
-  unless args[1]!.consumeMData == mkConst includedType do
-    throwError "the units must be a list of `{includedType}`, but their type is{indentExpr args[1]!}"
   let mut units := #[]
-  for u in ← listElems args[2]! do
+  for u in ← listElems "the units" args[0]! do
     let .const c _ := u.consumeMData
       | throwError "each unit must be a constant defined by `include_c` or `inline_c`, but one \
           is{indentExpr u}"
     units := units.push (← unitRecord c)
   unless units.size == 1 do
     throwError "the statement names {units.size} units; milestone 1 allows exactly one"
-  let .lit (.strVal symbol) ← whnf args[3]!
-    | throwError "the symbol must be a string literal, but it is{indentExpr args[3]!}"
-  return { units, symbol, fn := args[4]! }
+  let .lit (.strVal symbol) ← whnf args[1]!
+    | throwError "the symbol must be a string literal, but it is{indentExpr args[1]!}"
+  let spec := args[2]!.consumeMData
+  unless spec.isAppOfArity fnSpecOf 2 do
+    throwError "the spec must be `{fnSpecOf} sig f`, literally, but it is{indentExpr spec}"
+  let sig := spec.getArg! 0 |>.consumeMData
+  unless sig.isAppOfArity sigMk 2 do
+    throwError "the signature must be a literal `{sigMk} [args] res` (`⟨[.uint64], .uint64⟩`), \
+      but it is{indentExpr sig}"
+  let argTys ← (← listElems "the signature's arguments" (sig.getArg! 0)).mapM
+    (leanTy "each argument of the signature")
+  let res ← leanTy "the signature's result" (sig.getArg! 1)
+  return { units, symbol, args := argTys, res, fn := spec.getArg! 1 }
+
+/-- The Lean type the signature describes (`LeanSig.Fn sig`). -/
+def Statement.sigType (s : Statement) : Expr :=
+  s.args.foldr (fun a b => .forallE `x (mkConst a) b .default) (mkConst s.res)
+
+/-- The checks of the statement against the declaration `decl` (in the backend and the
+validator), as an error message if one fails: the signature `sig` is `decl`'s Lean type (up to
+reducible unfolding), and `f` is `decl` (up to definitional equality). -/
+def Statement.checkDecl (s : Statement) (decl : Name) : MetaM (Option MessageData) := do
+  let declTy := (← getConstInfo decl).type
+  unless ← withReducible <| isDefEq s.sigType declTy do
+    return some m!"the spec's signature describes{indentExpr s.sigType}\nbut `{decl}` has the \
+      type{indentExpr declTy}"
+  unless ← withTransparency .all <| isDefEq s.fn (mkConst decl) do
+    return some m!"the statement is about{indentExpr s.fn}\nnot `{decl}`"
+  return none
 
 /-- Milestone 1's units are declared in the binding's own module: the facet finds a unit's manifest
 from that module's Lake package (decision 10). The check, for the declaration `decl` in `env`: a unit declared in another module, if any. -/

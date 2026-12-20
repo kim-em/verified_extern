@@ -17,7 +17,8 @@ def mix.prototype (a b : UInt64) : UInt64 := (a + b) ^^^ (b <<< 3)
 
 noncomputable def unit := include_c "mix.c" using "c.json"
 
-theorem mix.spec : LeanFFI.LeanCImplements [unit] "vx_mix" mix.prototype := trivial
+theorem mix.spec : LeanFFI.LeanCImplements [unit] "vx_mix"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64, .uint64], .uint64⟩ mix.prototype) := trivial
 
 @[verified_extern (compiler := lvcc) mix.spec] def mix := mix.prototype
 

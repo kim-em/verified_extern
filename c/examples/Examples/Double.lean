@@ -19,7 +19,8 @@ noncomputable def unit := inline_c r#"
 uint64_t vx_double(uint64_t x) { return x + x; }
 "# using "c.json"
 
-theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_double" double.prototype := trivial
+theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_double"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ double.prototype) := trivial
 
 @[verified_extern double.spec] def double := double.prototype
 

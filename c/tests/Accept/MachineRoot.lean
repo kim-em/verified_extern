@@ -20,7 +20,8 @@ def f.prototype (x : UInt64) : UInt64 := x + 3
 
 noncomputable def unit := include_c "machine_root.c" using "machine.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_machine_root" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_machine_root"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

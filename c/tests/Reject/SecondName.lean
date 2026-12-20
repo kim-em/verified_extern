@@ -14,7 +14,8 @@ def f.prototype (x : UInt64) : UInt64 := x
 
 noncomputable def unit := include_c "second_name.c" using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_second_name" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_second_name"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

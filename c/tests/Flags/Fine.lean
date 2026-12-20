@@ -18,7 +18,8 @@ noncomputable def unit := inline_c r#"
 uint64_t vx_reject_flags(uint64_t x) { return x; }
 "# using "c.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_flags" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_flags"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

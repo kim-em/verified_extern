@@ -15,9 +15,11 @@ def double.prototype (x : UInt64) : UInt64 := 2 * x
 -- A file unit: `lean-cfront-embed update-inline` writes no record for a file that fails to elaborate.
 noncomputable def unit := include_c "axiom.c" using "c.json"
 
-axiom trustMe : LeanFFI.LeanCImplements [unit] "vx_reject_axiom" double.prototype
+axiom trustMe : LeanFFI.LeanCImplements [unit] "vx_reject_axiom"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ double.prototype)
 
-theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_reject_axiom" double.prototype := trustMe
+theorem double.spec : LeanFFI.LeanCImplements [unit] "vx_reject_axiom"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ double.prototype) := trustMe
 
 @[verified_extern double.spec] def double := double.prototype
 

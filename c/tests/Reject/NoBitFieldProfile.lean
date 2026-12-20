@@ -15,7 +15,8 @@ def f.prototype (x : UInt64) : UInt64 := x
 
 noncomputable def unit := include_c "no_bit_field_profile.c" using "nobf.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_no_bit_field_profile" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_no_bit_field_profile"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

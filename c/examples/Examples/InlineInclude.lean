@@ -21,7 +21,8 @@ noncomputable def unit := inline_c r#"
 uint64_t vx_triple(uint64_t x) { return VX_TRIPLE(x); }
 "# using "c.json"
 
-theorem triple.spec : LeanFFI.LeanCImplements [unit] "vx_triple" triple.prototype := trivial
+theorem triple.spec : LeanFFI.LeanCImplements [unit] "vx_triple"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ triple.prototype) := trivial
 
 @[verified_extern triple.spec] def triple := triple.prototype
 

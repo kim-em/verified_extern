@@ -13,7 +13,7 @@ namespace Reject.CrossModule
 def f.prototype (w : UInt64) : UInt64 := Examples.Fnv1a.fnv1a.prototype w
 
 theorem f.spec : LeanFFI.LeanCImplements [Examples.Fnv1a.unit] "vx_reject_cross_module"
-    f.prototype := trivial
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

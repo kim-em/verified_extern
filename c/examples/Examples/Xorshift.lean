@@ -24,7 +24,8 @@ def xorshift64.prototype (x : UInt64) : UInt64 :=
 
 noncomputable def unit := include_c "xorshift.c" using "c.json"
 
-theorem xorshift64.spec : LeanFFI.LeanCImplements [unit] "vx_xorshift64" xorshift64.prototype :=
+theorem xorshift64.spec : LeanFFI.LeanCImplements [unit] "vx_xorshift64"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ xorshift64.prototype) :=
   trivial
 
 @[verified_extern xorshift64.spec] def xorshift64 := xorshift64.prototype

@@ -16,7 +16,8 @@ def f.prototype (x : UInt64) : UInt64 := x + 6
 
 noncomputable def unit := include_c "prefix_sep.c" using "prefix.json"
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_prefix_sep" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_accept_prefix_sep"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 

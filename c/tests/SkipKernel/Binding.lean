@@ -20,7 +20,8 @@ uint64_t vx_skip_kernel_triple(uint64_t x) { return 3 * x; }
 "# using "c.json"
 
 theorem triple.spec :
-    LeanFFI.LeanCImplements [unit] "vx_skip_kernel_triple" triple.prototype :=
+    LeanFFI.LeanCImplements [unit] "vx_skip_kernel_triple"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ triple.prototype) :=
   SkipKernel.bogus.elim
 
 @[verified_extern triple.spec] def triple := triple.prototype

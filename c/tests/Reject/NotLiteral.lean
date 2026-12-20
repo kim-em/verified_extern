@@ -16,7 +16,8 @@ noncomputable def frozen := include_c "scalar.c" using "c.json"
 
 noncomputable def unit : LeanCFrontend.Embed.Included := { frozen with source := frozen.source }
 
-theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar" f.prototype := trivial
+theorem f.spec : LeanFFI.LeanCImplements [unit] "vx_reject_scalar"
+    (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f.prototype) := trivial
 
 @[verified_extern f.spec] def f := f.prototype
 
