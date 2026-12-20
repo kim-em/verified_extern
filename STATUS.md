@@ -37,11 +37,15 @@ and includes the C library's; the facet writes that header set, `headers --minim
 `c/StandIn/LeanFFI.lean`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a
 guarantee. It has the real statement's final shape (lean-ffi-proofs decision 18 a),
 `LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`: the backend decodes the
-literal signature and checks it against `f`'s type, so replacing the stand-in is deleting it and
-requiring lean-ffi-proofs' `c` package. It also accepts `LeanCImplementsFrom Inv units sym spec`
+literal signature and checks it against `f`'s type. The heads and argument positions are upstream's,
+so the decoder needs no change at the swap; the swap itself also replaces the backend's import and
+the `StandIn` library (and CI's audit of it) by lean-ffi-proofs' `c` package, the `From`
+fixtures' stand-in memory type by lvcc's `VerifiedCC.C.Mem`, and the `trivial` proofs by real
+ones (under `LeanCImplementsFrom` where needed: upstream's FNV-1a and SipHash-1-3 use it, the
+examples here use the plain head). It also accepts `LeanCImplementsFrom Inv units sym spec`
 (registration `VerifiedExternC.cFrom`), the form lean-ffi-proofs' FNV-1a and SipHash-1-3 take
 for bodies with locals or internal calls (lvcc #799); its guarantee is conditional on `Inv`
-holding at the call (`Accept.ImplFrom`, `Accept.ImplFromConst`; the stand-in's `Inv` is over a
+holding in every memory the call's environment operations can produce (`Accept.ImplFrom`, `Accept.ImplFromConst`; the stand-in's `Inv` is over a
 stand-in memory type, `LeanFFI.StandIn.Mem`, which becomes lvcc's `VerifiedCC.C.Mem` at the
 swap).
 

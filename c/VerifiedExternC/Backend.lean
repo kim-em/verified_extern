@@ -14,8 +14,9 @@ import StandIn.LeanFFI
 `spec : LeanFFI.LeanCImplementsFrom Inv [u] "vx_f" (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`,
 binds `f` to the symbol `vx_f` of the C unit `u` (lean-c-frontend's `include_c` or `inline_c`).
 The two heads are two registrations, `VerifiedExternC.c` and `VerifiedExternC.cFrom`, with the
-same checks. A `From` binding's guarantee holds only for calls from memory where `Inv` holds: an
-assumption its user takes on, which no check here discharges. The backend's checks, on top of the shared ones (`VerifiedExtern.Attr`):
+same checks. A `From` binding's guarantee covers only calls where `Inv` holds in every memory the
+call's environment operations can produce (`StandIn.LeanFFI`): an assumption its user takes on,
+which no check here discharges. The backend's checks, on top of the shared ones (`VerifiedExtern.Attr`):
 - the statement decodes (`Statement.decode`): one C unit, a literal symbol, a spec
   `LeanFnSpec.of sig f` with a literal signature `sig`;
 - `f`'s IR signature is all scalars (milestone 1; objects are milestones 2–4);

@@ -45,7 +45,11 @@ locals or internal calls is stated relative to a memory invariant,
 `C.CImplements` does not hold of such bodies at the pinned lvcc; today
 `Inv` is one of #799's interim `ConsBelowFn L`-style invariants), which
 the backend accepts as well, under its own registration. A `From`
-binding's guarantee is conditional on `Inv` holding at the call. The
+binding's guarantee is conditional on `Inv`: lvcc's `C.CImplementsFrom`
+covers a call only if `Inv` holds in every memory the call's own
+environment operations can produce (with none, the entry memory), and
+re-establishes it at each handoff to the environment where a callback is
+admissible and after the return. The
 example's proof, the real `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
 replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
@@ -81,8 +85,13 @@ package has a name distinct from `lean-ffi-proofs`' two. Until
 (`c/StandIn/LeanFFI.lean`, decision 9 a), in which `LeanCImplements` is
 `True`: nothing is proved yet, and the C backend's checks are exercised
 on trivial specs. The stand-in has the real definitions' names and
-signatures (lean-ffi-proofs decision 18 a), so replacing it is deleting
-it and requiring `lean-ffi-proofs`' `c` package.
+signatures (lean-ffi-proofs decision 18 a), so the C backend's decoder
+needs no change when it is replaced. Replacing it still means: the
+backend's import and the `StandIn` library (and CI's audit of it) become
+`lean-ffi-proofs`' `c` package, the `From` fixtures' stand-in memory type
+becomes lvcc's `VerifiedCC.C.Mem`, and the `trivial` proofs become real
+ones, under `LeanCImplementsFrom` where the body needs it (as upstream's
+FNV-1a and SipHash-1-3 do).
 
 The assembly backend registers from `asm_extern`, which requires `core`
 (decision Q-C, *Relationship with asm_extern*). Names are proposals.
@@ -152,8 +161,10 @@ the C additions):
 function with the right ownership. For the C backend, its `LeanFnSpec`
 must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*;
 `sig`, the explicit signature, is a literal that the backend checks is
-the prototype's type),
-or a spec proved to imply it, whose `Pre` holds for every list of
+the prototype's type; the backend reads that application syntactically,
+so a spec proved to imply it cannot be bound directly today: the
+implication is used to prove a theorem stated in the required shape),
+whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every
 supported ABI argument tuple a Lean caller can pass, with its reachable

@@ -12,8 +12,13 @@ stand-ins shaped like their planned interfaces; this one is replaced by the real
 published (STATUS.md, *Waiting on*), and this file is deleted.
 
 It has the real one's final shape (lean-ffi-proofs decision 18 a), with the same names in the
-same namespaces, so that the swap is: delete this file and its library, and require
-lean-ffi-proofs' `c` package. A binding states
+same namespaces and the same argument positions, so that the C backend's decoder
+(`VerifiedExternC.Statement`) needs no change at the swap. The swap itself is more: the backend's
+import of this file and the `StandIn` library (and CI's audit of it) become lean-ffi-proofs' `c`
+package; the `From` fixtures' `LeanFFI.StandIn.Mem` becomes lvcc's `VerifiedCC.C.Mem`; and every
+`trivial` proof becomes a real one, under the head the proof needs (upstream's FNV-1a and
+SipHash-1-3 are `LeanCImplementsFrom`, which the examples here state as `LeanCImplements`). A
+binding states
 
 ```
 LeanFFI.LeanCImplements [u] "vx_f" (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)
@@ -36,12 +41,16 @@ The real `LeanCImplements units sym spec` states that the units' slice intake re
 that `sym` has exactly one definition in them, and that, for every admissible image area, they
 implement `spec` at `sym` for a Lean caller in `lean-verified-c-compiler`'s C semantics
 (`C.CImplements`). The real `LeanCImplementsFrom Inv units sym spec` states the same relative to
-the memory invariant `Inv` (`C.CImplementsFrom`): the call is covered only from entries whose
-memory satisfies `Inv`, and it re-establishes `Inv`. Plain `C.CImplements` does not hold of
+the memory invariant `Inv`. `C.CImplementsFrom` (lvcc `00d3b2ff`, `VerifiedCCSpec/C/CallSpec.lean`) does not ask for `Inv` at the
+waiting memory before the call: it covers a call in only if `Inv` (upstream: `Mem.EnvClosed ∧ Inv`)
+holds in every memory the call's own environment operations (the `ops` of its `callIn`, every
+outcome `EnvOps` permits) can produce; with no operations, that is the entry memory. In return it
+re-establishes `Inv` at each point inside the invocation where control passes to the environment
+with a callback admissible, and after the invocation's return. Plain `C.CImplements` does not hold of
 bodies with locals or internal calls at the pinned lvcc (lvcc #799), so such bindings state
 `LeanCImplementsFrom`, with lvcc #799's interim invariants (`ConsBelowFn L`, of the link `L`, or a
-constant such as `ConsBelow`). A `From` binding's guarantee is conditional on `Inv` holding at
-the call: an assumption its user takes on, which nothing here checks.
+constant such as `ConsBelow`). A `From` binding's guarantee is conditional on that condition on
+`Inv` at each call: an assumption its user takes on, which nothing here checks.
 
 This stand-in states nothing (`LeanCImplements` and `LeanCImplementsFrom` are `True`), and its
 `LeanFnSpec` keeps the signature only: everything built on it checks the plumbing, not a proof.
