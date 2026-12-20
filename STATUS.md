@@ -40,12 +40,18 @@ guarantee. It has the real statement's final shape (lean-ffi-proofs decision 18 
 literal signature and checks it against `f`'s type. The heads and argument positions are upstream's,
 so the decoder needs no change at the swap; the swap itself also replaces the backend's import and
 the `StandIn` library (and CI's audit of it) by lean-ffi-proofs' `c` package, the `From`
-fixtures' stand-in memory type by lvcc's `VerifiedCC.C.Mem`, and the `trivial` proofs by real
-ones (under `LeanCImplementsFrom` where needed: upstream's FNV-1a and SipHash-1-3 use it, the
-examples here use the plain head). It also accepts `LeanCImplementsFrom Inv units sym spec`
+fixtures' stand-in memory type by lvcc's `VerifiedCC.C.Mem`, and the examples' `trivial` proofs by
+real ones (under `LeanCImplementsFrom` where needed: upstream's FNV-1a and SipHash-1-3 use it, the
+examples here use the plain head). The must-fail fixtures that no real proof can reach
+(`Reject.Undefined` binds a symbol its unit does not define, which the real statement refuses)
+keep a test-only copy of today's stand-in, under its own head and backend id, which only the
+fixture libraries register and the facet and reader accept only where a library opts in
+(planned, not built; `c/StandIn/LeanFFI.lean`). The backend also accepts
+`LeanCImplementsFrom Inv units sym spec`
 (registration `VerifiedExternC.cFrom`), the form lean-ffi-proofs' FNV-1a and SipHash-1-3 take
 for bodies with locals or internal calls (lvcc #799); its guarantee is conditional on `Inv`
-holding in every memory the call's environment operations can produce (`Accept.ImplFrom`, `Accept.ImplFromConst`; the stand-in's `Inv` is over a
+holding in every memory the call's environment operations can produce (`Accept.ImplFrom`,
+`Accept.ImplFromConst`; the stand-in's `Inv` is over a
 stand-in memory type, `LeanFFI.StandIn.Mem`, which becomes lvcc's `VerifiedCC.C.Mem` at the
 swap).
 

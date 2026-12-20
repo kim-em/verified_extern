@@ -19,9 +19,14 @@ when `Inv` holds in every memory the call's own environment operations can produ
 in the memory before them: lvcc's `C.CImplementsFrom` (at `00d3b2ff`) assumes
 `∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁` of the waiting memory `m` and the `ops` of the
 call's `callIn` (upstream's `LeanCImplementsFrom` passes `Mem.EnvClosed ∧ Inv`); with no
-operations, that is the entry memory. It re-establishes `Inv` at each handoff to the environment
-inside the invocation where a callback is admissible, and after the return. Nothing in
-verified_extern checks that condition when Lean code calls the binding: the backend reads `Inv` as any term of its type and constrains it no further.
+operations, that is the entry memory. It re-establishes `Inv` (`KeepsInv`) at each handoff to the
+environment inside the invocation that `Yields`: an external call, or an `asm` block that may
+access memory beyond its operands (nested callbacks' handoffs included), whether or not the
+environment's contract permits a callback there. So it is kept at the external calls of
+upstream's milestone-1 `LeanEnv`, whose contract forbids every callback. It is also
+re-established after the invocation's return. Nothing in
+verified_extern checks the entry condition on `Inv` when Lean code calls the binding: the backend reads `Inv` as
+any term of its type and constrains it no further.
 So a `From` binding's guarantee is conditional, and `Inv` is an assumption that whoever uses the
 binding takes on. Today these are lvcc #799's interim invariants (`ConsBelowFn L`-style, of the
 link `L`), needed because plain `C.CImplements` does not hold of bodies with locals or internal

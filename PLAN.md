@@ -48,8 +48,10 @@ the backend accepts as well, under its own registration. A `From`
 binding's guarantee is conditional on `Inv`: lvcc's `C.CImplementsFrom`
 covers a call only if `Inv` holds in every memory the call's own
 environment operations can produce (with none, the entry memory), and
-re-establishes it at each handoff to the environment where a callback is
-admissible and after the return. The
+re-establishes it at each handoff to the environment that `Yields` (an
+external call, or an `asm` block that may access memory beyond its
+operands), whether or not the contract lets the environment call back
+there, and after the return. The
 example's proof, the real `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
 replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
@@ -89,9 +91,14 @@ signatures (lean-ffi-proofs decision 18 a), so the C backend's decoder
 needs no change when it is replaced. Replacing it still means: the
 backend's import and the `StandIn` library (and CI's audit of it) become
 `lean-ffi-proofs`' `c` package, the `From` fixtures' stand-in memory type
-becomes lvcc's `VerifiedCC.C.Mem`, and the `trivial` proofs become real
-ones, under `LeanCImplementsFrom` where the body needs it (as upstream's
-FNV-1a and SipHash-1-3 do).
+becomes lvcc's `VerifiedCC.C.Mem`, and the examples' `trivial` proofs
+become real ones, under `LeanCImplementsFrom` where the body needs it
+(as upstream's FNV-1a and SipHash-1-3 do). The must-fail fixtures whose
+statements are false (`Reject.Undefined` binds a symbol its unit does
+not define) cannot be proved at all: they move to a test-only copy of the
+stand-in, under its own head and backend id, registered only by a module
+the fixture libraries import and accepted by the facet and reader only
+where a library opts in (planned; `c/StandIn/LeanFFI.lean`).
 
 The assembly backend registers from `asm_extern`, which requires `core`
 (decision Q-C, *Relationship with asm_extern*). Names are proposals.
