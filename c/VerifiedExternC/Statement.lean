@@ -11,13 +11,17 @@ public import VerifiedExtern.Manifest
 /-!
 # Reading a C backend statement
 
-`LeanFFI.LeanCImplements units sym (LeanFFI.LeanFnSpec.of sig f)`, the shape of lean-ffi-proofs
-decision 18 (a), decoded the same way by the backend (`VerifiedExternC.Backend`, in the
+`LeanFFI.LeanCImplements units sym (LeanFFI.LeanFnSpec.of sig f)`, or
+`LeanFFI.LeanCImplementsFrom Inv units sym (LeanFFI.LeanFnSpec.of sig f)`, the shapes of
+lean-ffi-proofs decision 18 (a), decoded the same way by the backend (`VerifiedExternC.Backend`, in the
 attribute), by its validator (`cValidator`, in the reader, against the final environment) and by
 the replay (`verified_extern_c_replay`, against the replayed environment):
 
 - `LeanCImplements` has exactly its three explicit arguments: `units` (index 0), `sym` (1) and
-  `spec` (2).
+  `spec` (2). `LeanCImplementsFrom` has exactly its four: the invariant `Inv` (index 0), then
+  `units`, `sym` and `spec`. `Inv` is any term of its type, a constant or an application (lvcc
+  #799's `ConsBelowFn L`): the decoder keeps it and constrains it no further. A `From` binding's
+  guarantee holds only for calls from memory where `Inv` holds, which its user assumes.
 - `units` is a list literal of constants, each a **C unit**: a definition of type
   `LeanCFrontend.Embed.Included` whose value is literally what lean-c-frontend's `include_c "f.c"
   using "M.json"` or `inline_c ⸨c| … ⸩ using "M.json"` writes (the freeze, `Embed.freezeLit`): a
@@ -37,7 +41,7 @@ the replay (`verified_extern_c_replay`, against the replayed environment):
 
 **The module system.** This file is a `module`, and neither lean-c-frontend's files nor
 lean-ffi-proofs' (today, the stand-in `StandIn.LeanFFI`) are, so it cannot import them: it names
-their constants (`includedMk`, `recordMk`, `implementsName`, `fnSpecOf`, `sigMk`, `leanTys`)
+their constants (`includedMk`, `recordMk`, `implementsName`, `implementsFromName`, `fnSpecOf`, `sigMk`, `leanTys`)
 without importing them, and reads the literals' shape only. Everything that needs the frontend's
 code (the manifest, the expected record, the replay against the disk) is in the C backend's tools
 (`VerifiedExternCTools.Units`), which are not modules and import it.
@@ -60,6 +64,9 @@ def recordMk : Name := `LeanCFrontend.Pinned.Record.mk
 
 /-- `LeanFFI.LeanCImplements`, the statement's head (named, not imported: see above). -/
 def implementsName : Name := `LeanFFI.LeanCImplements
+
+/-- `LeanFFI.LeanCImplementsFrom`, the head relative to an invariant. -/
+def implementsFromName : Name := `LeanFFI.LeanCImplementsFrom
 
 /-- `LeanFFI.LeanFnSpec.of`. -/
 def fnSpecOf : Name := `LeanFFI.LeanFnSpec.of
@@ -104,6 +111,8 @@ def UnitRecord.hash (u : UnitRecord) : String :=
 structure Statement where
   units : Array UnitRecord
   symbol : String
+  /-- `Inv` of `LeanCImplementsFrom Inv …`, as it stands; `none` for `LeanCImplements`. -/
+  inv? : Option Expr
   /-- The Lean types of the signature's arguments (`sig.args`, by `LeanTy.type`). -/
   args : Array Name
   /-- The Lean type of its result (`sig.res`). -/
@@ -150,12 +159,16 @@ def leanTy (what : String) (e : Expr) : MetaM Name := do
   throwError "{what} must be a `LeanFFI.LeanTy` constructor, literally (`.uint64`, …), but it \
     is{indentExpr e}"
 
-/-- Decode `LeanCImplements units sym (LeanFnSpec.of sig f)`. -/
+/-- Decode `LeanCImplements units sym (LeanFnSpec.of sig f)` or
+`LeanCImplementsFrom Inv units sym (LeanFnSpec.of sig f)`. -/
 def Statement.decode (stmt : Expr) : MetaM Statement := do
-  unless stmt.isAppOfArity implementsName 3 do
-    throwError "the statement is not `{implementsName} units sym spec`, with its three arguments, \
-      but{indentExpr stmt}"
-  let args := stmt.getAppArgs
+  let (inv?, args) ←
+    if stmt.isAppOfArity implementsName 3 then pure (none, stmt.getAppArgs)
+    else if stmt.isAppOfArity implementsFromName 4 then
+      let all := stmt.getAppArgs
+      pure (some all[0]!, all.extract 1 4)
+    else throwError "the statement is neither `{implementsName} units sym spec`, with its three \
+      arguments, nor `{implementsFromName} Inv units sym spec`, with its four, but{indentExpr stmt}"
   let mut units := #[]
   for u in ← listElems "the units" args[0]! do
     let .const c _ := u.consumeMData
@@ -176,7 +189,7 @@ def Statement.decode (stmt : Expr) : MetaM Statement := do
   let argTys ← (← listElems "the signature's arguments" (sig.getArg! 0)).mapM
     (leanTy "each argument of the signature")
   let res ← leanTy "the signature's result" (sig.getArg! 1)
-  return { units, symbol, args := argTys, res, fn := spec.getArg! 1 }
+  return { units, symbol, inv?, args := argTys, res, fn := spec.getArg! 1 }
 
 /-- The Lean type the signature describes (`LeanSig.Fn sig`). -/
 def Statement.sigType (s : Statement) : Expr :=

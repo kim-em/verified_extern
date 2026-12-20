@@ -26,16 +26,25 @@ LeanFFI.LeanCImplements [u] "vx_f" (LeanFFI.LeanFnSpec.of ⟨[.uint64], .uint64�
 - `LeanSig` (`args`, `res`), of `LeanTy`s, Lean's unboxed scalars (`LeanTy.type`), and
   `LeanSig.Fn`, the type of the Lean function a signature describes:
   `LeanSig.Fn ⟨[.uint64], .uint64⟩` is `UInt64 → UInt64`.
+- `LeanCImplementsFrom (Inv : VerifiedCC.C.Mem → Prop) (units : List LeanCFrontend.Embed.Included)
+  (sym : String) (spec : LeanFnSpec) : Prop`: four explicit arguments and no implicit ones (`Inv`
+  at index 0, `units` at 1, `sym` at 2, `spec` at 3). This stand-in cannot name lvcc's
+  `VerifiedCC.C.Mem`, so `Inv` is over a stand-in type, `LeanFFI.StandIn.Mem`, at the same
+  position; a binding's `Inv` names lvcc's memory after the swap.
 
 The real `LeanCImplements units sym spec` states that the units' slice intake rejects nothing,
 that `sym` has exactly one definition in them, and that, for every admissible image area, they
 implement `spec` at `sym` for a Lean caller in `lean-verified-c-compiler`'s C semantics
-(`C.CImplements`). Upstream also has `LeanCImplementsFrom Inv units sym spec`, relative to a
-memory invariant `Inv`, for bodies that declare locals; the C backend does not read it yet, so it
-has no stand-in here.
+(`C.CImplements`). The real `LeanCImplementsFrom Inv units sym spec` states the same relative to
+the memory invariant `Inv` (`C.CImplementsFrom`): the call is covered only from entries whose
+memory satisfies `Inv`, and it re-establishes `Inv`. Plain `C.CImplements` does not hold of
+bodies with locals or internal calls at the pinned lvcc (lvcc #799), so such bindings state
+`LeanCImplementsFrom`, with lvcc #799's interim invariants (`ConsBelowFn L`, of the link `L`, or a
+constant such as `ConsBelow`). A `From` binding's guarantee is conditional on `Inv` holding at
+the call: an assumption its user takes on, which nothing here checks.
 
-This stand-in states nothing (`LeanCImplements` is `True`), and its `LeanFnSpec` keeps the
-signature only: everything built on it checks the plumbing, not a proof.
+This stand-in states nothing (`LeanCImplements` and `LeanCImplementsFrom` are `True`), and its
+`LeanFnSpec` keeps the signature only: everything built on it checks the plumbing, not a proof.
 
 **The module system.** Like the real one, this file is not a `module`: it names lean-c-frontend's
 `Embed.Included`, and the frontend's files are not modules. So no `module` can import it: the C
@@ -94,6 +103,18 @@ structure LeanFnSpec where
 
 /-- STAND-IN: the spec of the Lean function `f` at the signature `sig`. It forgets `f`. -/
 def LeanFnSpec.of (sig : LeanSig) (_f : sig.Fn) : LeanFnSpec := ⟨sig⟩
+
+namespace StandIn
+
+/-- STAND-IN for lvcc's `VerifiedCC.C.Mem`, the C memory that `LeanCImplementsFrom`'s invariant
+is about. -/
+opaque Mem : Type
+
+end StandIn
+
+/-- STAND-IN: states nothing. -/
+def LeanCImplementsFrom (_Inv : StandIn.Mem → Prop) (_units : List LeanCFrontend.Embed.Included)
+    (_sym : String) (_spec : LeanFnSpec) : Prop := True
 
 /-- STAND-IN: states nothing. -/
 def LeanCImplements (_units : List LeanCFrontend.Embed.Included) (_sym : String)

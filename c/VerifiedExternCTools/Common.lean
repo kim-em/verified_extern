@@ -15,6 +15,9 @@ namespace VerifiedExternC
 /-- The backend's id (`VerifiedExternC.backend`). -/
 def backendId : Name := `VerifiedExternC.c
 
+/-- The id of its `LeanCImplementsFrom` registration (`VerifiedExternC.backendFrom`). -/
+def backendFromId : Name := `VerifiedExternC.cFrom
+
 /-- The manifest's unit constants (`Statement.fields`, core's `nameFromJson?`). -/
 def manifestUnits (m : Manifest) : Except String (Array Name) := do
   let some (_, .arr us) := m.backendFields.find? (·.1 == "units")
@@ -50,5 +53,12 @@ def cValidator : Validator where
     unless m.compiler == some `clang || m.compiler == some `lvcc do
       throw s!"`{m.decl}` records the compiler {m.compiler}; the C backend builds with `clang` or \
         `lvcc` only"
+
+/-- The validator of `LeanCImplementsFrom` bindings: the same checks (the reader checks that the
+statement's head is the one this id is registered for). -/
+def cFromValidator : Validator := { cValidator with id := backendFromId }
+
+/-- The C backend's validators. -/
+def cValidators : List Validator := [cValidator, cFromValidator]
 
 end VerifiedExternC
