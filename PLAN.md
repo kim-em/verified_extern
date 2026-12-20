@@ -34,7 +34,13 @@ the same for both.
 are built, link-audited and replayed against a stand-in statement
 (`c/StandIn/LeanFFI.lean`, where `LeanCImplements` is `True`), so their
 specs are `trivial` and say nothing about what the C computes. The
-example above, `LeanFnSpec.of` and `c_exec` are planned; the
+stand-in has the real statement's final shape (lean-ffi-proofs decision
+18 a), `LeanCImplements units sym (LeanFnSpec.of sig f)`, where `sig` is
+an explicit literal `LeanSig` of milestone 1's scalar types and the C
+backend checks that it is `f`'s type, for example
+`LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`; the
+example above, with an object argument, is milestone 2's. The
+example's proof, the real `LeanFnSpec.of` and `c_exec` are planned; the
 guarantees this plan states are the target once the stand-in is
 replaced by `lean-ffi-proofs`' statement. `c-backend` is a temporary
 integration branch, to be merged back into `main` once the stand-in can
@@ -68,7 +74,9 @@ package has a name distinct from `lean-ffi-proofs`' two. Until
 `lean-ffi-proofs` publishes `LeanCImplements`, `c/` uses a stand-in
 (`c/StandIn/LeanFFI.lean`, decision 9 a), in which `LeanCImplements` is
 `True`: nothing is proved yet, and the C backend's checks are exercised
-on trivial specs.
+on trivial specs. The stand-in has the real definitions' names and
+signatures (lean-ffi-proofs decision 18 a), so replacing it is deleting
+it and requiring `lean-ffi-proofs`' `c` package.
 
 The assembly backend registers from `asm_extern`, which requires `core`
 (decision Q-C, *Relationship with asm_extern*). Names are proposals.
@@ -136,7 +144,9 @@ the C additions):
 
 **The bound spec.** The theorem must prove the prototype, not just some
 function with the right ownership. For the C backend, its `LeanFnSpec`
-must be `LeanFnSpec.of f.prototype` (lean-ffi-proofs, *The statement*),
+must be `LeanFnSpec.of sig f.prototype` (lean-ffi-proofs, *The statement*;
+`sig`, the explicit signature, is a literal that the backend checks is
+the prototype's type),
 or a spec proved to imply it, whose `Pre` holds for every list of
 arguments that represent Lean values. It also needs lean-ffi-proofs'
 coverage proof for the actual Lean signature, at the ABI: every

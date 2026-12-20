@@ -35,7 +35,10 @@ profile: `gnu17`, `NDEBUG`, `bit-field-type` rejected, no elementwise builtins, 
 `"minimalMath": true` (the frontend's `<math.h>` defines `isnan` and `signbit` only, on bit tests,
 and includes the C library's; the facet writes that header set, `headers --minimal-math`). The binding's statement is still the stand-in
 `c/StandIn/LeanFFI.lean`, whose proofs are trivial (decision 9 a): it checks the plumbing, not a
-guarantee.
+guarantee. It has the real statement's final shape (lean-ffi-proofs decision 18 a),
+`LeanCImplements [u] "vx_f" (LeanFnSpec.of ⟨[.uint64], .uint64⟩ f)`: the backend decodes the
+literal signature and checks it against `f`'s type, so replacing the stand-in is deleting it and
+requiring lean-ffi-proofs' `c` package.
 
 - The backend, its reader and the `verified_extern.o` facet, which compiles each module's frozen C
   unit with the toolchain's clang at the pinned flags (`-O2 -fPIC -std=gnu17`, GNU C17, the extern

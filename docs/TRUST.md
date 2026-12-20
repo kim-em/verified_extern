@@ -6,7 +6,10 @@ at the `lvcc` level object-built (milestones 1 and 1b), with its link audit and 
 
 **Nothing is proved yet.** The C backend's statement is a stand-in: `c/StandIn/LeanFFI.lean`
 defines `LeanFFI.LeanCImplements` as `True`, until `lean-ffi-proofs` publishes the real one (its
-milestone 1; decision 9 a). Every C binding's spec is proved by `trivial`, so a C binding says
+milestone 1; decision 9 a). The stand-in has the real one's final shape (lean-ffi-proofs decision
+18 a), `LeanCImplements units sym (LeanFnSpec.of sig f)`, and the backend decodes it as it will the
+real one (an explicit literal signature `sig`, checked against `f`'s type), but its `LeanFnSpec.of`
+specifies nothing. Every C binding's spec is proved by `trivial`, so a C binding says
 nothing yet about what its C computes. The C backend's entries below describe the checks that will
 carry the guarantee once the statement is real, and what each of them trusts.
 
